@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../theme/app_design.dart';
+import '../widgets/error_result.dart';
 
 class S12DisputeClaimScreen extends StatefulWidget {
   final ApiService api;
@@ -21,11 +23,18 @@ class S12DisputeClaimScreen extends StatefulWidget {
 
 class _S12DisputeClaimScreenState extends State<S12DisputeClaimScreen> {
   final _reasonController = TextEditingController(
-    text: 'I am the registered student for this index number. The previous registration was done without my authorization.',
+    text:
+        'I am the registered student for this index number. The previous registration was done without my authorization.',
   );
   bool _isSubmitting = false;
   bool _claimSubmitted = false;
   String? _errorMessage;
+
+  @override
+  void dispose() {
+    _reasonController.dispose();
+    super.dispose();
+  }
 
   void _submitClaim() async {
     final reason = _reasonController.text.trim();
@@ -48,7 +57,8 @@ class _S12DisputeClaimScreenState extends State<S12DisputeClaimScreen> {
       );
       setState(() => _claimSubmitted = true);
     } catch (e) {
-      setState(() => _errorMessage = e.toString().replaceAll('Exception: ', ''));
+      setState(
+          () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -57,131 +67,337 @@ class _S12DisputeClaimScreenState extends State<S12DisputeClaimScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF9FAFB),
-      appBar: AppBar(
-        title: const Text('Index number taken', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16)),
-        backgroundColor: Colors.white,
-        elevation: 0.5,
-        foregroundColor: Colors.black87,
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+      backgroundColor: kAppBg,
+      body: SafeArea(
         child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Container(
-              padding: const EdgeInsets.all(18),
-              decoration: BoxDecoration(
-                color: const Color(0xFFFFFBEB),
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: const Color(0xFFFDE68A)),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+            // ── Top Navigation Bar ───────────────────────────────────────────
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Row(
                 children: [
-                  Row(
-                    children: const [
-                      Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706), size: 24),
-                      SizedBox(width: 8),
-                      Text(
-                        'Index number already registered',
-                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: Color(0xFF92400E)),
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: const BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: Colors.white,
+                        boxShadow: kCardShadow,
                       ),
-                    ],
+                      child: const Icon(
+                        Icons.chevron_left_rounded,
+                        color: kAppBlack,
+                        size: 26,
+                      ),
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Index number ${widget.indexNumber} is already associated with an active student profile.',
-                    style: const TextStyle(fontSize: 13, color: Color(0xFF78350F), height: 1.4),
+                  const Expanded(
+                    child: Text(
+                      'Identity Dispute',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontSize: 17,
+                        fontWeight: FontWeight.w700,
+                        color: kAppBlack,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
                   ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'If this is your genuine student ID, submit an identity claim below. The campus administrator will verify your Student ID card and resolve the dispute in person.',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF92400E), height: 1.4),
-                  ),
+                  const SizedBox(width: 44),
                 ],
               ),
             ),
 
-            const SizedBox(height: 20),
-
-            if (_errorMessage != null) ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEE2E2),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFF87171)),
-                ),
-                child: Text(_errorMessage!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 13)),
-              ),
-              const SizedBox(height: 16),
-            ],
-
-            if (!_claimSubmitted) ...[
-              const Text('Explanation for the administrator', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              TextField(
-                controller: _reasonController,
-                maxLines: 4,
-                decoration: InputDecoration(
-                  hintText: 'Describe your situation...',
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton.icon(
-                onPressed: _isSubmitting ? null : _submitClaim,
-                icon: const Icon(Icons.shield, color: Colors.white),
-                label: const Text('This index number is mine', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F766E),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-              ),
-              const SizedBox(height: 12),
-              OutlinedButton(
-                onPressed: () => Navigator.pop(context),
-                style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                child: const Text('Cancel & try a different index', style: TextStyle(color: Color(0xFF4B5563))),
-              ),
-            ] else ...[
-              Container(
-                padding: const EdgeInsets.all(16),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFD1FAE5),
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: const Color(0xFF10B981)),
-                ),
+            Expanded(
+              child: SingleChildScrollView(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text('Dispute case opened', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 14, color: Color(0xFF065F46))),
-                    SizedBox(height: 6),
-                    Text(
-                      'Check-in is temporarily locked for this index number until an administrator reviews your case in person. Until then, your lecturer can record attendance manually with an excuse note.',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF047857), height: 1.4),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    // ── Primary Dispute Warning Card ─────────────────────────
+                    Container(
+                      padding: const EdgeInsets.all(22),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: BorderRadius.circular(22),
+                        boxShadow: kCardShadow,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: Color(0xFFFEF3C7),
+                                ),
+                                child: const Icon(
+                                  Icons.warning_amber_rounded,
+                                  color: Color(0xFFD97706),
+                                  size: 24,
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text(
+                                      'Index Already Registered',
+                                      style: TextStyle(
+                                        fontSize: 16,
+                                        fontWeight: FontWeight.w700,
+                                        color: kAppBlack,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      'Index Number: ${widget.indexNumber}',
+                                      style: const TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFFD97706),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 16),
+                          Text(
+                            'Student Index ${widget.indexNumber} is already associated with an existing active profile.',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              color: Color(0xFF4B5563),
+                              height: 1.45,
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'If this is your legal identity, file a verified claim below. Campus administration will review your Student ID and resolve ownership in person.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Color(0xFF6B7280),
+                              height: 1.4,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    const SizedBox(height: 16),
+
+                    if (_errorMessage != null) ...[
+                      AppErrorState(
+                        title: 'Claim could not be submitted',
+                        message: _errorMessage!,
+                        onAction: () => setState(() => _errorMessage = null),
+                      ),
+                      const SizedBox(height: 16),
+                    ],
+
+                    if (!_claimSubmitted) ...[
+                      // Claim Input Card
+                      Container(
+                        padding: const EdgeInsets.all(20),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(22),
+                          boxShadow: kCardShadow,
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Explanation for Campus Administrator',
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                                color: kAppBlack,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: _reasonController,
+                              maxLines: 4,
+                              style: const TextStyle(
+                                  fontSize: 13, color: kAppBlack, height: 1.4),
+                              decoration: InputDecoration(
+                                hintText:
+                                    'Explain why you are the rightful owner of this student index...',
+                                hintStyle: const TextStyle(
+                                    fontSize: 12.5, color: Color(0xFF9CA3AF)),
+                                filled: true,
+                                fillColor: const Color(0xFFF8F9FA),
+                                contentPadding: const EdgeInsets.all(16),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                  borderSide: BorderSide.none,
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                  borderSide: BorderSide.none,
+                                ),
+                                focusedBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(16),
+                                  borderSide: const BorderSide(
+                                      color: kAppBlack, width: 1.5),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            if (widget.fullName.isNotEmpty) ...[
+                              Text(
+                                'Claimant: ${widget.fullName} (${widget.email})',
+                                style: const TextStyle(
+                                    fontSize: 11.5, color: Color(0xFF6B7280)),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 20),
+
+                      // Submit Button (Sleek Black Pill)
+                      ElevatedButton.icon(
+                        onPressed: _isSubmitting ? null : _submitClaim,
+                        icon: _isSubmitting
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                    color: Colors.white, strokeWidth: 2),
+                              )
+                            : const Icon(Icons.shield_rounded,
+                                color: Colors.white, size: 20),
+                        label: const Text(
+                          'This Index Number Is Mine',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: -0.2,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: kAppBlack,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          minimumSize: const Size.fromHeight(54),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(28)),
+                        ),
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      OutlinedButton(
+                        onPressed: () => Navigator.pop(context),
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          side: const BorderSide(color: Color(0xFFE5E7EB)),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(28)),
+                        ),
+                        child: const Text(
+                          'Cancel & Try a Different Index',
+                          style: TextStyle(
+                            color: Color(0xFF4B5563),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ] else ...[
+                      // Submitted Confirmation Card
+                      Container(
+                        padding: const EdgeInsets.all(22),
+                        decoration: BoxDecoration(
+                          color: Colors.white,
+                          borderRadius: BorderRadius.circular(22),
+                          boxShadow: kCardShadow,
+                        ),
+                        child: Column(
+                          children: [
+                            Container(
+                              width: 54,
+                              height: 54,
+                              decoration: const BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: kAppBlack,
+                              ),
+                              child: const Icon(
+                                Icons.check_rounded,
+                                color: Colors.white,
+                                size: 28,
+                              ),
+                            ),
+                            const SizedBox(height: 16),
+                            const Text(
+                              'Dispute Case Logged',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: kAppBlack,
+                                letterSpacing: -0.4,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            const Text(
+                              'Attendance registration is temporarily locked for this index number while campus administration verifies ownership.\n\nYour lecturer has been notified to record your presence manually under administrative exception.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 13,
+                                color: Color(0xFF4B5563),
+                                height: 1.45,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 20),
+
+                      ElevatedButton(
+                        onPressed: () => Navigator.pop(context),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: kAppBlack,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          minimumSize: const Size.fromHeight(54),
+                          shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(28)),
+                        ),
+                        child: const Text(
+                          'Return to Login',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 20),
+
+                    // Act 843 notice
+                    const Center(
+                      child: Text(
+                        'Ghana Data Protection Act 2012 (Act 843) compliant · Tamper-proof audit logs',
+                        textAlign: TextAlign.center,
+                        style:
+                            TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
+                      ),
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 20),
-              ElevatedButton(
-                onPressed: () => Navigator.pop(context),
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F766E),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                child: const Text('Return to Login', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-              ),
-            ],
+            ),
           ],
         ),
       ),

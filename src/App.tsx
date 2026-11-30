@@ -306,27 +306,24 @@ function SignInPage() {
   };
 
   return (
-    <AuthFrame>
-      <div className="w-full max-w-md rounded-2xl border bg-card p-7 shadow-sm sm:p-8">
-        <div className="eyebrow">Institutional Sign In</div>
-        <h2 className="mt-1 font-serif text-xl font-bold">
-          {challengeId ? 'Two-factor verification' : 'Welcome back'}
-        </h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          {challengeId
-            ? 'Enter the 6-digit verification code for your administrator account.'
-            : 'Use your institutional email to sign in to the Lecturer Workspace or Admin Portal.'}
-        </p>
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800 flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-8">
+        <div className="text-center mb-8">
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Welcome Back</h1>
+          <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+            Sign in with your student index number or university email
+          </p>
+        </div>
 
         {!challengeId && (
-          <div className="mt-4 grid grid-cols-2 gap-1.5 rounded-xl bg-muted/60 p-1">
+          <div className="grid grid-cols-2 gap-2 rounded-lg bg-gray-100 dark:bg-gray-700 p-1 mb-6">
             <button
               type="button"
               onClick={() => switchRole('lecturer')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`rounded-md px-3 py-2 text-sm font-medium transition cursor-pointer ${
                 effectiveType === 'lecturer'
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-sm'
+                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
               }`}
               data-testid="button-role-lecturer"
             >
@@ -335,10 +332,10 @@ function SignInPage() {
             <button
               type="button"
               onClick={() => switchRole('admin')}
-              className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${
+              className={`rounded-md px-3 py-2 text-sm font-medium transition cursor-pointer ${
                 effectiveType === 'admin'
-                  ? 'bg-background text-foreground shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-sm'
+                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
               }`}
               data-testid="button-role-admin"
             >
@@ -347,8 +344,8 @@ function SignInPage() {
           </div>
         )}
 
-        {!challengeId && needsAdminSetup && (
-          <div className="mt-4 flex items-start gap-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-900 dark:text-emerald-200">
+        {needsAdminSetup && (
+          <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/20 p-3 text-xs text-emerald-900 dark:text-emerald-200 mb-4">
             <KeyRound size={15} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
             <div>
               <strong className="block font-semibold">First-run Admin setup</strong>
@@ -358,254 +355,306 @@ function SignInPage() {
         )}
 
         {resetSuccessMsg && (
-          <div className="mt-4 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-900 dark:text-emerald-200">
+          <div className="rounded-lg border border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/20 p-3 text-xs text-emerald-900 dark:text-emerald-200 mb-4">
             {resetSuccessMsg}
           </div>
         )}
 
-        {formError && <div className="mt-4"><InlineError text={formError} /></div>}
+        {formError && (
+          <div className="mb-4 rounded-lg bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 p-3 text-sm text-red-600 dark:text-red-400">
+            {formError}
+          </div>
+        )}
 
-        {!challengeId && effectiveType === 'lecturer' && resetMode ? (
-          <div className="mt-5 space-y-4">
-            <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
-              {resetMode === 'request'
-                ? 'Enter your institutional lecturer email to generate a 6-digit password reset code.'
-                : 'Enter the 6-digit reset code and choose a new password (6+ characters).'}
-              {resetHint && (
-                <span className="mt-1.5 block font-mono text-[11px] font-semibold text-primary">
-                  Preview reset code: {resetHint}
+        {challengeId ? (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/20 p-3 text-sm text-gray-900 dark:text-gray-100">
+              A verification challenge was issued for <strong>{email}</strong>.
+              {previewCodeHint && (
+                <span className="mt-1 block font-mono text-xs text-blue-600 dark:text-blue-400">
+                  Preview verification code: {previewCodeHint}
                 </span>
               )}
             </div>
-
-            {resetMode === 'request' ? (
-              <>
-                <label className="block text-xs font-semibold">
-                  Institutional email
-                  <input
-                    className="field mt-1.5"
-                    type="email"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="mensah@school.edu.gh"
-                    required
-                    data-testid="input-reset-email"
-                  />
-                </label>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetMode(null);
-                      setFormError('');
-                    }}
-                    className="btn btn-outline flex-1"
-                  >
-                    Back
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBusy || !email.trim()}
-                    onClick={() => {
-                      setFormError('');
-                      resetRequestMutation.mutate(email.trim());
-                    }}
-                    className="btn btn-primary flex-1"
-                    data-testid="button-send-reset-code"
-                  >
-                    {resetRequestMutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
-                    Send reset code
-                  </button>
-                </div>
-              </>
-            ) : (
-              <>
-                <label className="block text-xs font-semibold">
-                  6-digit reset code
-                  <input
-                    className="field mt-1.5 font-mono text-center tracking-widest"
-                    value={resetCode}
-                    onChange={(e) => setResetCode(e.target.value)}
-                    maxLength={6}
-                    placeholder="123456"
-                    data-testid="input-reset-code"
-                  />
-                </label>
-                <label className="block text-xs font-semibold">
-                  New password (6+ characters)
-                  <input
-                    className="field mt-1.5"
-                    type="password"
-                    value={resetNewPassword}
-                    onChange={(e) => setResetNewPassword(e.target.value)}
-                    placeholder="Enter new password"
-                    data-testid="input-reset-new-password"
-                  />
-                </label>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setResetMode(null);
-                      setFormError('');
-                    }}
-                    className="btn btn-outline flex-1"
-                  >
-                    Cancel
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isBusy || !resetCode.trim() || resetNewPassword.length < 6}
-                    onClick={() => {
-                      setFormError('');
-                      resetConfirmMutation.mutate({
-                        email: email.trim(),
-                        code: resetCode.trim(),
-                        newPassword: resetNewPassword,
-                      });
-                    }}
-                    className="btn btn-primary flex-1"
-                    data-testid="button-confirm-reset-password"
-                  >
-                    {resetConfirmMutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
-                    Update password
-                  </button>
-                </div>
-              </>
-            )}
-          </div>
-        ) : (
-        <form onSubmit={handleSignIn} className="mt-5 space-y-4">
-          {challengeId ? (
-            <>
-              <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-foreground">
-                A verification challenge was issued for <strong>{email}</strong>.
-                {previewCodeHint && (
-                  <span className="mt-1 block font-mono text-[11px] text-primary">
-                    Preview verification code: {previewCodeHint}
-                  </span>
-                )}
-              </div>
-              <label className="block text-xs font-semibold">
-                6-digit verification code
-                <input
-                  className="field mt-1.5 font-mono text-center tracking-widest"
-                  value={twoFactorCode}
-                  onChange={(e) => setTwoFactorCode(e.target.value)}
-                  placeholder="123456"
-                  maxLength={6}
-                  required
-                  data-testid="input-signin-2fa"
-                />
-              </label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChallengeId(null);
-                    setTwoFactorCode('');
-                    setFormError('');
-                  }}
-                  className="btn btn-outline flex-1"
-                >
-                  Back
-                </button>
-                <button
-                  type="submit"
-                  disabled={isBusy}
-                  className="btn btn-primary flex-1"
-                  data-testid="button-verify-2fa-submit"
-                >
-                  {isBusy ? <LoaderCircle size={15} className="animate-spin" /> : null}
-                  Verify & Sign in
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <label className="block text-xs font-semibold">
-                Institutional email
-                <input
-                  className="field mt-1.5"
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder={effectiveType === 'admin' ? 'admin@school.edu.gh' : 'mensah@school.edu.gh'}
-                  required
-                  data-testid="input-signin-email"
-                />
-              </label>
-              <div className="block text-xs font-semibold">
-                <div className="flex items-center justify-between gap-2">
-                  <span>
-                    {needsAdminSetup
-                      ? 'Create admin password (6+ chars)'
-                      : effectiveType === 'admin'
-                        ? 'Administrator password'
-                        : 'Password (optional for demo lecturer)'}
-                  </span>
-                  {effectiveType === 'lecturer' && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setFormError('');
-                        setResetSuccessMsg('');
-                        setResetMode('request');
-                      }}
-                      className="text-[11px] font-semibold text-primary hover:underline cursor-pointer"
-                      data-testid="button-forgot-password"
-                    >
-                      Forgot / reset password?
-                    </button>
-                  )}
-                </div>
-                <div className="relative mt-1.5">
-                  <input
-                    className="field pr-10"
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder={
-                      needsAdminSetup
-                        ? 'Choose password (6+ characters)'
-                        : effectiveType === 'lecturer'
-                          ? 'Enter password or leave blank for demo'
-                          : 'Enter your password'
-                    }
-                    required={effectiveType === 'admin' && !needsAdminSetup}
-                    data-testid="input-signin-password"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
-                  >
-                    {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                  </button>
-                </div>
-              </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">6-digit verification code</label>
+              <input
+                className="field font-mono text-center tracking-widest"
+                value={twoFactorCode}
+                onChange={(e) => setTwoFactorCode(e.target.value)}
+                placeholder="123456"
+                maxLength={6}
+                required
+                data-testid="input-signin-2fa"
+              />
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setChallengeId(null);
+                  setTwoFactorCode('');
+                  setFormError('');
+                }}
+                className="btn btn-outline flex-1"
+              >
+                Back
+              </button>
               <button
                 type="submit"
                 disabled={isBusy}
-                className="btn btn-primary w-full"
-                data-testid="button-sign-in-submit"
+                className="btn btn-primary flex-1"
+                data-testid="button-verify-2fa-submit"
               >
                 {isBusy ? <LoaderCircle size={15} className="animate-spin" /> : null}
-                {needsAdminSetup
-                  ? 'Set Password & Open Admin Portal'
-                  : effectiveType === 'admin'
-                    ? 'Sign in to Admin Portal'
-                    : 'Sign in'}
-                <ArrowRight size={15} />
+                Verify & Sign in
               </button>
-            </>
-          )}
-        </form>
+            </div>
+          </div>
+        ) : (
+          <form onSubmit={handleSignIn} className="space-y-4">
+            {effectiveType === 'lecturer' && resetMode ? (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 p-3 text-xs text-gray-600 dark:text-gray-400">
+                  {resetMode === 'request'
+                    ? 'Enter your institutional lecturer email to generate a 6-digit password reset code.'
+                    : 'Enter the 6-digit reset code and choose a new password (6+ characters).'}
+                  {resetHint && (
+                    <span className="mt-1.5 block font-mono text-[11px] font-semibold text-blue-600 dark:text-blue-400">
+                      Preview reset code: {resetHint}
+                    </span>
+                  )}
+                </div>
+
+                {resetMode === 'request' ? (
+                  <>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Institutional email</label>
+                      <input
+                        className="field"
+                        type="email"
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="mensah@school.edu.gh"
+                        required
+                        data-testid="input-reset-email"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetMode(null);
+                          setFormError('');
+                        }}
+                        className="btn btn-outline flex-1"
+                      >
+                        Back
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy || !email.trim()}
+                        onClick={() => {
+                          setFormError('');
+                          resetRequestMutation.mutate(email.trim());
+                        }}
+                        className="btn btn-primary flex-1"
+                        data-testid="button-send-reset-code"
+                      >
+                        {resetRequestMutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
+                        Send reset code
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">6-digit reset code</label>
+                      <input
+                        className="field font-mono text-center tracking-widest"
+                        value={resetCode}
+                        onChange={(e) => setResetCode(e.target.value)}
+                        maxLength={6}
+                        placeholder="123456"
+                        data-testid="input-reset-code"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">New password (6+ characters)</label>
+                      <input
+                        className="field"
+                        type="password"
+                        value={resetNewPassword}
+                        onChange={(e) => setResetNewPassword(e.target.value)}
+                        placeholder="Enter new password"
+                        data-testid="input-reset-new-password"
+                      />
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setResetMode(null);
+                          setFormError('');
+                        }}
+                        className="btn btn-outline flex-1"
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        disabled={isBusy || !resetCode.trim() || resetNewPassword.length < 6}
+                        onClick={() => {
+                          setFormError('');
+                          resetConfirmMutation.mutate({
+                            email: email.trim(),
+                            code: resetCode.trim(),
+                            newPassword: resetNewPassword,
+                          });
+                        }}
+                        className="btn btn-primary flex-1"
+                        data-testid="button-confirm-reset-password"
+                      >
+                        {resetConfirmMutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
+                        Update password
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            ) : (
+              <>
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email Address</label>
+                  <input
+                    className="field"
+                    type="email"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder={effectiveType === 'admin' ? 'admin@school.edu.gh' : 'mensah@school.edu.gh'}
+                    required
+                    data-testid="input-signin-email"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
+                      {needsAdminSetup
+                        ? 'Create admin password (6+ chars)'
+                        : effectiveType === 'admin'
+                          ? 'Administrator password'
+                          : 'Password (optional for demo lecturer)'}
+                    </label>
+                    {effectiveType === 'lecturer' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormError('');
+                          setResetSuccessMsg('');
+                          setResetMode('request');
+                        }}
+                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        data-testid="button-forgot-password"
+                      >
+                        Forgot Password?
+                      </button>
+                    )}
+                  </div>
+                  <div className="relative">
+                    <input
+                      className="field pr-10"
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={
+                        needsAdminSetup
+                          ? 'Choose password (6+ characters)'
+                          : effectiveType === 'lecturer'
+                            ? 'Enter password or leave blank for demo'
+                            : 'Enter your password'
+                      }
+                      required={effectiveType === 'admin' && !needsAdminSetup}
+                      data-testid="input-signin-password"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-gray-400 hover:text-gray-600 dark:hover:text-gray-300"
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    >
+                      {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    id="remember"
+                    className="rounded border-gray-300"
+                  />
+                  <label htmlFor="remember" className="text-sm text-gray-600 dark:text-gray-400">
+                    Remember me
+                  </label>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={isBusy}
+                  className="btn btn-primary w-full"
+                  data-testid="button-sign-in-submit"
+                >
+                  {isBusy ? <LoaderCircle size={15} className="animate-spin" /> : null}
+                  {needsAdminSetup
+                    ? 'Set Password & Open Admin Portal'
+                    : effectiveType === 'admin'
+                      ? 'Sign in to Admin Portal'
+                      : 'Sign In'}
+                  <ArrowRight size={15} />
+                </button>
+              </>
+            )}
+          </form>
         )}
 
         {!challengeId && (
-          <div className="mt-4 border-t pt-4 space-y-2.5">
+          <div className="mt-6">
+            <div className="relative my-6">
+              <div className="absolute inset-0 flex items-center">
+                <div className="w-full border-t border-gray-200 dark:border-gray-700"></div>
+              </div>
+              <div className="relative flex justify-center text-xs">
+                <span className="px-2 bg-white dark:bg-gray-800 text-gray-500 dark:text-gray-400">or continue with</span>
+              </div>
+            </div>
+            
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
+                <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                  <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                  <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.84.81-.81z"/>
+                  <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                </svg>
+                <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Google</span>
+              </div>
+              
+              <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
+                <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
+                  <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8.98-.2 1.92-.86 3.25-.75 1.54.13 2.7.74 3.46 1.84-3.19 1.92-2.68 5.72.79 6.84-1.18 3.14-2.7 5.15-4.58 3.26zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
+                </svg>
+                <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Apple</span>
+              </div>
+            </div>
+            
+            <p className="mt-4 text-xs text-center text-gray-500 dark:text-gray-400">
+              Third-party logins are disabled for enhanced security and biometric verification.
+            </p>
+          </div>
+        )}
+
+        {!challengeId && (
+          <div className="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4 space-y-2.5">
             <button
               type="button"
               disabled={isBusy}
@@ -642,21 +691,415 @@ function SignInPage() {
               </button>
             )}
 
-            <p className="pt-1 text-center text-xs text-muted-foreground">
+            <p className="pt-2 text-center text-sm text-gray-600 dark:text-gray-400">
               New lecturer?{' '}
-              <Link href="/sign-up" className="font-semibold text-primary underline">
+              <Link href="/sign-up" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">
                 Create your account
               </Link>
             </p>
             <div className="pt-1 text-center">
-              <Link href="/student" className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 hover:underline dark:text-emerald-400" data-testid="link-signin-student-app">
+              <Link href="/student" className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:underline dark:text-emerald-400" data-testid="link-signin-student-app">
                 <Smartphone size={13} /> Open Student Mobile App (12 Screens Simulator)
               </Link>
             </div>
           </div>
         )}
       </div>
-    </AuthFrame>
+    </div>
+  );
+            <div className="space-y-6">
+              <h2 className="text-2xl font-bold text-center">Two-Factor Verification</h2>
+              <p className="text-center text-muted-foreground">
+                Enter the 6-digit verification code for your administrator account.
+              </p>
+              <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">
+                A verification challenge was issued for <strong>{email}</strong>.
+                {previewCodeHint && (
+                  <span className="mt-1 block font-mono text-xs text-primary">
+                    Preview verification code: {previewCodeHint}
+                  </span>
+                )}
+              </div>
+              <label className="block text-sm font-medium">
+                6-digit verification code
+                <input
+                  className="field mt-1.5 font-mono text-center tracking-widest"
+                  value={twoFactorCode}
+                  onChange={(e) => setTwoFactorCode(e.target.value)}
+                  placeholder="123456"
+                  maxLength={6}
+                  required
+                  data-testid="input-signin-2fa"
+                />
+              </label>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setChallengeId(null);
+                    setTwoFactorCode('');
+                    setFormError('');
+                  }}
+                  className="btn btn-outline flex-1"
+                >
+                  Back
+                </button>
+                <button
+                  type="submit"
+                  disabled={isBusy}
+                  className="btn btn-primary flex-1"
+                  data-testid="button-verify-2fa-submit"
+                >
+                  {isBusy ? <LoaderCircle size={15} className="animate-spin" /> : null}
+                  Verify & Sign in
+                </button>
+              </div>
+            </div>
+          ) : (
+            <form onSubmit={handleSignIn} className="space-y-4">
+              <h2 className="text-2xl font-bold text-center">Sign In</h2>
+              
+              {!challengeId && (
+                <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/50 p-1">
+                  <button
+                    type="button"
+                    onClick={() => switchRole('lecturer')}
+                    className={`rounded-md px-3 py-2 text-sm font-medium transition cursor-pointer ${
+                      effectiveType === 'lecturer'
+                        ? 'bg-background text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                    data-testid="button-role-lecturer"
+                  >
+                    Lecturer
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => switchRole('admin')}
+                    className={`rounded-md px-3 py-2 text-sm font-medium transition cursor-pointer ${
+                      effectiveType === 'admin'
+                        ? 'bg-background text-foreground shadow-sm'
+                        : 'text-muted-foreground hover:text-foreground'
+                    }`}
+                    data-testid="button-role-admin"
+                  >
+                    Administrator
+                  </button>
+                </div>
+              )}
+
+              {needsAdminSetup && (
+                <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-900 dark:text-emerald-200">
+                  <KeyRound size={15} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+                  <div>
+                    <strong className="block font-semibold">First-run Admin setup</strong>
+                    <span>Choose a password (6+ chars) to claim admin access, or click Demo below.</span>
+                  </div>
+                </div>
+              )}
+
+              {resetSuccessMsg && (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-900 dark:text-emerald-200">
+                  {resetSuccessMsg}
+                </div>
+              )}
+
+              {formError && <div className="mt-4"><InlineError text={formError} /></div>}
+
+              {effectiveType === 'lecturer' && resetMode ? (
+                <div className="space-y-4">
+                  <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
+                    {resetMode === 'request'
+                      ? 'Enter your institutional lecturer email to generate a 6-digit password reset code.'
+                      : 'Enter the 6-digit reset code and choose a new password (6+ characters).'}
+                    {resetHint && (
+                      <span className="mt-1.5 block font-mono text-[11px] font-semibold text-primary">
+                        Preview reset code: {resetHint}
+                      </span>
+                    )}
+                  </div>
+
+                  {resetMode === 'request' ? (
+                    <>
+                      <label className="block text-sm font-medium">
+                        Institutional email
+                        <input
+                          className="field mt-1.5"
+                          type="email"
+                          value={email}
+                          onChange={(e) => setEmail(e.target.value)}
+                          placeholder="mensah@school.edu.gh"
+                          required
+                          data-testid="input-reset-email"
+                        />
+                      </label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetMode(null);
+                            setFormError('');
+                          }}
+                          className="btn btn-outline flex-1"
+                        >
+                          Back
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || !email.trim()}
+                          onClick={() => {
+                            setFormError('');
+                            resetRequestMutation.mutate(email.trim());
+                          }}
+                          className="btn btn-primary flex-1"
+                          data-testid="button-send-reset-code"
+                        >
+                          {resetRequestMutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
+                          Send reset code
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <label className="block text-sm font-medium">
+                        6-digit reset code
+                        <input
+                          className="field mt-1.5 font-mono text-center tracking-widest"
+                          value={resetCode}
+                          onChange={(e) => setResetCode(e.target.value)}
+                          maxLength={6}
+                          placeholder="123456"
+                          data-testid="input-reset-code"
+                        />
+                      </label>
+                      <label className="block text-sm font-medium">
+                        New password (6+ characters)
+                        <input
+                          className="field mt-1.5"
+                          type="password"
+                          value={resetNewPassword}
+                          onChange={(e) => setResetNewPassword(e.target.value)}
+                          placeholder="Enter new password"
+                          data-testid="input-reset-new-password"
+                        />
+                      </label>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setResetMode(null);
+                            setFormError('');
+                          }}
+                          className="btn btn-outline flex-1"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy || !resetCode.trim() || resetNewPassword.length < 6}
+                          onClick={() => {
+                            setFormError('');
+                            resetConfirmMutation.mutate({
+                              email: email.trim(),
+                              code: resetCode.trim(),
+                              newPassword: resetNewPassword,
+                            });
+                          }}
+                          className="btn btn-primary flex-1"
+                          data-testid="button-confirm-reset-password"
+                        >
+                          {resetConfirmMutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
+                          Update password
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <div>
+                    <label className="block text-sm font-medium mb-1">Email Address</label>
+                    <input
+                      className="field"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder={effectiveType === 'admin' ? 'admin@school.edu.gh' : 'mensah@school.edu.gh'}
+                      required
+                      data-testid="input-signin-email"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-sm font-medium">
+                        {needsAdminSetup
+                          ? 'Create admin password (6+ chars)'
+                          : effectiveType === 'admin'
+                            ? 'Administrator password'
+                            : 'Password (optional for demo lecturer)'}
+                      </label>
+                      {effectiveType === 'lecturer' && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setFormError('');
+                            setResetSuccessMsg('');
+                            setResetMode('request');
+                          }}
+                          className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                          data-testid="button-forgot-password"
+                        >
+                          Forgot Password?
+                        </button>
+                      )}
+                    </div>
+                    <div className="relative">
+                      <input
+                        className="field pr-10"
+                        type={showPassword ? 'text' : 'password'}
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder={
+                          needsAdminSetup
+                            ? 'Choose password (6+ characters)'
+                            : effectiveType === 'lecturer'
+                              ? 'Enter password or leave blank for demo'
+                              : 'Enter your password'
+                        }
+                        required={effectiveType === 'admin' && !needsAdminSetup}
+                        data-testid="input-signin-password"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      >
+                        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      id="remember"
+                      className="rounded border-gray-300"
+                    />
+                    <label htmlFor="remember" className="text-sm text-muted-foreground">
+                      Remember me
+                    </label>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={isBusy}
+                    className="btn btn-primary w-full"
+                    data-testid="button-sign-in-submit"
+                  >
+                    {isBusy ? <LoaderCircle size={15} className="animate-spin" /> : null}
+                    {needsAdminSetup
+                      ? 'Set Password & Open Admin Portal'
+                      : effectiveType === 'admin'
+                        ? 'Sign in to Admin Portal'
+                        : 'Sign In'}
+                    <ArrowRight size={15} />
+                  </button>
+                </>
+              )}
+            </form>
+          )}
+
+          {!challengeId && (
+            <div className="mt-6">
+              <div className="relative my-6">
+                <div className="absolute inset-0 flex items-center">
+                  <div className="w-full border-t border-border"></div>
+                </div>
+                <div className="relative flex justify-center text-xs">
+                  <span className="px-2 bg-white dark:bg-gray-800 text-muted-foreground">or continue with</span>
+                </div>
+              </div>
+              
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
+                  <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                    <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                    <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.84.81-.81z"/>
+                    <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+                  </svg>
+                  <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Google</span>
+                </div>
+                
+                <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
+                  <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8.98-.2 1.92-.86 3.25-.75 1.54.13 2.7.74 3.46 1.84-3.19 1.92-2.68 5.72.79 6.84-1.18 3.14-2.7 5.15-4.58 3.26zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
+                  </svg>
+                  <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Apple</span>
+                </div>
+              </div>
+              
+              <p className="mt-4 text-xs text-center text-muted-foreground">
+                Third-party logins are disabled for enhanced security and biometric verification.
+              </p>
+            </div>
+          )}
+
+          {!challengeId && (
+            <div className="mt-6 border-t pt-4 space-y-2.5">
+              <button
+                type="button"
+                disabled={isBusy}
+                className="btn btn-outline w-full"
+                onClick={() => {
+                  setFormError('');
+                  loginMutation.mutate({
+                    email: 'mensah@school.edu.gh',
+                    accountType: 'lecturer',
+                    demo: true,
+                  });
+                }}
+                data-testid="button-mock-sign-in"
+              >
+                Continue as Dr. Kwesi Mensah (Lecturer) <ArrowRight size={15} />
+              </button>
+
+              {previewDemoAvailable && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  className="btn btn-outline w-full"
+                  onClick={() => {
+                    setFormError('');
+                    loginMutation.mutate({
+                      email: 'admin@school.edu.gh',
+                      accountType: 'admin',
+                      demo: true,
+                    });
+                  }}
+                  data-testid="button-mock-admin-from-signin"
+                >
+                  Continue as Super Admin (Demo) <ArrowRight size={15} />
+                </button>
+              )}
+
+              <p className="pt-2 text-center text-sm text-muted-foreground">
+                New lecturer?{' '}
+                <Link href="/sign-up" className="font-semibold text-primary underline">
+                  Create your account
+                </Link>
+              </p>
+              <div className="pt-1 text-center">
+                <Link href="/student" className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:underline dark:text-emerald-400" data-testid="link-signin-student-app">
+                  <Smartphone size={13} /> Open Student Mobile App (12 Screens Simulator)
+                </Link>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -674,6 +1117,7 @@ function SignUpPage() {
   const [password, setPassword] = useState('');
   const [selectedDepartments, setSelectedDepartments] = useState<string[]>([]);
   const [formError, setFormError] = useState('');
+  const [agreeToTerms, setAgreeToTerms] = useState(false);
 
   const availableDepartments = learnedDepts.data ?? [];
 
@@ -732,109 +1176,74 @@ function SignUpPage() {
   };
 
   return (
-    <AuthFrame>
-      <div className="w-full max-w-lg rounded-2xl border bg-card p-6 shadow-sm sm:p-8">
-        <div className="eyebrow">Lecturer onboarding</div>
-        <h2 className="mt-1 font-serif text-xl font-bold">Create your lecturer account</h2>
-        <p className="mt-1 text-xs text-muted-foreground">
-          Access is instant. Your institution admin reviews lecturer accounts later.
-        </p>
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800 flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-8">
+        <div className="text-center mb-8">
+          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Create your account</h1>
+          <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
+            Join our biometric attendance system for secure class registration
+          </p>
+        </div>
 
-        <form onSubmit={handleRegister} className="mt-5 space-y-4">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs font-semibold">
-              Staff ID
-              <input
-                className="field mt-1.5 font-mono"
-                value={staffId}
-                onChange={(e) => setStaffId(e.target.value)}
-                placeholder="TTU-0412"
-                required
-                data-testid="input-register-staff-id"
-              />
-            </label>
-            <label className="block text-xs font-semibold">
-              Phone number
-              <input
-                className="field mt-1.5"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
-                placeholder="+233 24 555 0198"
-                required
-                data-testid="input-register-phone"
-              />
-            </label>
+        {formError && (
+          <div className="mb-4 rounded-lg bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 p-3 text-sm text-red-600 dark:text-red-400">
+            {formError}
           </div>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-xs font-semibold">
-              Full name
-              <input
-                className="field mt-1.5"
-                value={fullName}
-                onChange={(e) => setFullName(e.target.value)}
-                placeholder="Dr. Kwesi Mensah"
-                required
-                data-testid="input-register-fullname"
-              />
-            </label>
-            <label className="block text-xs font-semibold">
-              Institutional email
-              <input
-                className="field mt-1.5"
-                type="email"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="mensah@school.edu.gh"
-                required
-                data-testid="input-register-email"
-              />
-            </label>
+        )}
+
+        <form onSubmit={handleRegister} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Full Name</label>
+            <input
+              className="field"
+              value={fullName}
+              onChange={(e) => setFullName(e.target.value)}
+              placeholder="Dr. Kwesi Mensah"
+              required
+              data-testid="input-register-fullname"
+            />
           </div>
           <div>
-            <span className="block text-xs font-semibold">Departments (admin-managed active list)</span>
-            {learnedDepts.isLoading ? (
-              <div className="mt-2 h-8 animate-pulse rounded bg-muted" />
-            ) : (
-              <div className="mt-2 flex flex-wrap gap-1.5">
-                {availableDepartments.map((dept) => {
-                  const selected = selectedDepartments.includes(dept);
-                  return (
-                    <button
-                      key={dept}
-                      type="button"
-                      onClick={() => toggleDepartment(dept)}
-                      className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
-                        selected
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'bg-background text-muted-foreground hover:text-foreground'
-                      }`}
-                      data-testid={`button-dept-${dept.toLowerCase().replace(/[^a-z0-9]+/g, '-')}`}
-                    >
-                      {dept}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          <label className="block text-xs font-semibold">
-            Password (optional, 6+ characters)
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email Address</label>
             <input
-              className="field mt-1.5"
+              className="field"
+              type="email"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              placeholder="mensah@school.edu.gh"
+              required
+              data-testid="input-register-email"
+            />
+          </div>
+          <div>
+            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Password (optional, 6+ characters)</label>
+            <input
+              className="field"
               type="password"
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Set a sign-in password"
               data-testid="input-register-password"
             />
-          </label>
+          </div>
 
-          {formError && <InlineError text={formError} />}
+          <div className="flex items-start gap-2">
+            <input
+              type="checkbox"
+              id="terms"
+              checked={agreeToTerms}
+              onChange={(e) => setAgreeToTerms(e.target.checked)}
+              className="mt-0.5 rounded border-gray-300"
+              required
+            />
+            <label htmlFor="terms" className="text-sm text-gray-600 dark:text-gray-400">
+              I agree to the <Link href="#" className="text-blue-600 dark:text-blue-400 hover:underline">Terms & Privacy Policy</Link>
+            </label>
+          </div>
 
           <button
             type="submit"
-            disabled={register.isPending}
+            disabled={register.isPending || !agreeToTerms}
             className="btn btn-primary w-full"
             data-testid="button-register-submit"
           >
@@ -843,7 +1252,41 @@ function SignUpPage() {
           </button>
         </form>
 
-        <div className="mt-4 border-t pt-4">
+        <div className="mt-6">
+          <div className="relative my-6">
+            <div className="absolute inset-0 flex items-center">
+              <div className="w-full border-t border-gray-200 dark:border-gray-700"></div>
+            </div>
+            <div className="relative flex justify-center text-xs">
+              <span className="px-2 bg-white dark:bg-gray-800 text-gray-500 dark:text-gray-400">or continue with</span>
+            </div>
+          </div>
+          
+          <div className="grid grid-cols-2 gap-3">
+            <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
+              <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
+                <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
+                <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.84.81-.81z"/>
+                <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
+              </svg>
+              <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Google</span>
+            </div>
+            
+            <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
+              <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8.98-.2 1.92-.86 3.25-.75 1.54.13 2.7.74 3.46 1.84-3.19 1.92-2.68 5.72.79 6.84-1.18 3.14-2.7 5.15-4.58 3.26zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
+              </svg>
+              <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Apple</span>
+            </div>
+          </div>
+          
+          <p className="mt-4 text-xs text-center text-gray-500 dark:text-gray-400">
+            Third-party logins are disabled for enhanced security and biometric verification.
+          </p>
+        </div>
+
+        <div className="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4">
           <button
             type="button"
             className="btn btn-outline w-full"
@@ -856,15 +1299,15 @@ function SignUpPage() {
           >
             Continue with demo account <ArrowRight size={15} />
           </button>
-          <p className="mt-4 text-center text-xs text-muted-foreground">
+          <p className="mt-4 text-center text-sm text-gray-600 dark:text-gray-400">
             Already registered?{' '}
-            <Link href="/sign-in" className="font-semibold text-primary underline">
+            <Link href="/sign-in" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">
               Sign in
             </Link>
           </p>
         </div>
       </div>
-    </AuthFrame>
+    </div>
   );
 }
 

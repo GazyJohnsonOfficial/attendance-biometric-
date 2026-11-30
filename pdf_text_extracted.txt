@@ -1,0 +1,3409 @@
+--- PAGE 1 ---
+DEVELOPMENT BUILD DOCUMENT
+DESIGN AND IMPLEMENTATION OF
+BIOMETRIC CLASS ATTENDANCE
+BASED MANAGEMENT SYSTEM FOR
+ANDROID USERS
+Scenario  ·  System architecture  ·  Features  ·  Security
+Implementation plan  ·  Screen layouts
+VERSION
+1.1, updated draft for review
+DATE
+25 November 2026
+PLATFORMS
+Android app (Flutter), web dashboard (React), Django REST API
+FIRST RELEASE
+Pilot with one class, then one department
+
+--- PAGE 2 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 2
+Contents
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 4
+1. Introduction and Scope
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 4
+1.1 Problem statement
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 4
+1.2 Objectives
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 4
+1.3 Scope
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 5
+1.4 Users and roles
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 5
+1.5 Assumptions and constraints
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 5
+1.6 What changed from version 1.0
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 6
+2. System Scenario
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 6
+2.1 End-to-end journey
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 6
+2.2 Step-by-step scenario
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 7
+2.3 Attendance statuses
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 8
+2.4 What cheating attempts look like
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 9
+2.5 Real-world exceptions
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 10
+3. Features
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 12
+Non-functional requirements
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 13
+4. System Architecture
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 13
+4.1 Overview
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 14
+4.2 Technology stack
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 14
+4.3 Component responsibilities
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 15
+4.4 Attendance verification pipeline
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 16
+4.5 Check-in sequence
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 17
+4.6 Rotating code design
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 17
+4.7 Registration, identity and photo release
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 18
+4.8 Deployment architecture
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 20
+5. Data Model
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 20
+5.1 Table notes
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 21
+5.2 Flags
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 22
+5.3 Design rules
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 23
+6. API Design
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 25
+6.1 Session creation contract
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 25
+6.2 Check-in contract
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 26
+7. Security Design
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 26
+7.1 Threat model
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 27
+7.2 Authentication and sessions
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 27
+7.3 Biometric data protection
+
+--- PAGE 3 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 3
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 27
+7.4 Privacy and legal
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 28
+7.5 Infrastructure security
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 28
+7.6 Secure development and testing
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 28
+7.7 Logging, monitoring and incident response
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 28
+7.8 Pre-pilot security checklist
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 30
+8. Implementation Plan
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 30
+8.1 Approach
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 30
+8.2 Phases and timeline
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 31
+8.3 First sprint checklist
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 31
+8.4 Repository layout
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 31
+8.5 Testing strategy
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 32
+8.6 Success metrics
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 32
+8.7 Hosting and launch
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 32
+8.8 Budget
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 33
+8.9 Beyond Android and one institution
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 34
+9. Screen Layouts
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 34
+9.1 Student app (Android)
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 36
+9.2 Lecturer dashboard and admin console (web)
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 38
+9.3 Navigation map
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 39
+10. Risks and Decisions
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 39
+10.1 Risk register
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 39
+10.2 Decisions agreed in the design discussion
+  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 40
+10.3 Decisions still to settle
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 41
+Appendix A. Roster Template
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 42
+Appendix B. Definition of Done
+ .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  .  . 42
+Appendix C. Glossary
+
+--- PAGE 4 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 4
+1. Introduction and Scope
+This document defines how the Biometric Class Attendance Management System will be built: the
+problem it solves, how it works from the lecturer's and the student's point of view, the architecture,
+the features, the security design, the delivery plan and the screens. Version 1.1 reflects the design
+decisions agreed after the first review. It is written so that a developer can start building from it and
+a supervisor or administrator can review the design.
+1.1 Problem statement
+  Proxy attendance. Students sign or answer for absent classmates. Paper registers and signature sheets
+cannot detect it.
+ Lost lecture time. Calling a register of 100 students takes 10 to 15 minutes of every class.
+ Unreliable records. Paper registers get lost, altered or added up wrongly, which causes disputes over exam
+eligibility.
+ No early warning. Lecturers and departments see poor attendance only when it is too late to act.
+ Manual reporting. Attendance per student, per course and per week is compiled by hand.
+1.2 Objectives
+  Let a lecturer open an attendance session in under a minute and close it with a complete, trustworthy list.
+ Let a student mark attendance in under a minute from their own phone, only for classes they belong to.
+ Use the student's face as the proof of who they are, so that attending for a classmate is harder than attending.
+ Send doubtful marks to a human (the lecturer) instead of silently accepting or refusing them.
+ Keep student records only where they are needed: in each lecturer's own roster. The institution and the
+administrator hold no student list.
+ Produce per-session and per-semester reports and early-warning lists with no manual compiling.
+ Protect biometric and personal data in line with Ghana's Data Protection Act, 2012 (Act 843).
+1.3 Scope
+ In scope (first release)
+Out of scope for now
+Student Android app (registration, face capture, check-in)
+Lecturer web dashboard and admin console
+Roster upload (Excel and CSV) with matching to registered
+students
+Registration-photo release, Confirm and Dispute
+Scheduled sessions, rotating QR or typed code
+Geofence as a backup check, with map pin
+Face verification with liveness prompt
+Device binding and integrity checks
+Review queue, Finalize step, reports (PDF, Excel)
+Email notifications
+iOS app (the design allows it later)
+Any import of student records by the institution or the
+administrator
+Word and PDF roster tables (next release); scanned PDF with
+OCR (later)
+WhatsApp Business messages (later; lecturers can share the
+session link by hand)
+Integration with the institution's systems or grading
+External fingerprint scanners
+Parent or guardian notifications
+
+--- PAGE 5 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 5
+1.4 Users and roles
+ Role
+Who
+Main responsibilities
+Access
+Student
+Any student with an
+index number (mobile
+app only)
+Register with a face capture, approve photo
+requests, mark attendance, view own history
+Own data and own classes
+only
+Lecturer
+Any staff member who
+registers; access is
+instant (web only)
+Create classes, upload rosters, confirm or
+dispute student photos, run sessions, review
+marks, finalise, export reports
+Own classes and the students
+on their own rosters only
+Administrator
+Designated department
+or ICT staff (web only)
+Keep department and programme lists, review
+and remove lecturer accounts, resolve identity
+disputes, approve device re-binds, tidy course
+and location lists, read the audit log
+Holds no student records and
+cannot upload rosters.
+Cannot edit attendance
+silently
+System
+Background services
+Rotate codes, match faces, release photos, send
+email and push, build reports
+Service accounts with least
+privilege
+1.5 Assumptions and constraints
+  Students own an Android phone (Android 8.0 or newer) with a front camera, and have mobile data or campus
+Wi-Fi.
+ The lecturer has a laptop or phone with a browser, and a projector or screen to show the QR code (or can read
+the code aloud).
+ The institution supplies no student records. Student identity comes from each student's own registration
+and from each lecturer's roster. The lecturer normally collects roster data with a Google Form shared by the
+class representative over a set time frame.
+ A laptop's location is often weak (it may be estimated from Wi-Fi). The geofence is therefore a backup signal.
+The code and the photo are the main evidence.
+ The budget is small: open-source components and one modest server for the pilot.
+1.6 What changed from version 1.0
+ Area
+Version 1.0
+Version 1.1
+Lecturer sign-up
+Pending until an administrator approves
+Instant access after email verification. The administrator
+reviews later and can remove non-staff
+Student records
+Roster invitation activated the student
+account
+Students register freely. No administrator or institution list of
+students
+Reference face
+Three options, to be decided
+Registration capture is released to the lecturer on an index
+and email match. Confirm or Dispute
+Geofence
+Venue captured from the lecturer device,
+fixed radius
+Backup signal. Lecturer allows location every session.
+Default 100 m, adjustable up to 500 m, map pin
+Attendance
+photo
+Face crop only, deleted after scoring
+Wider frame kept for a retention period. The face crop is used
+for matching
+Statuses
+Present, Late, Flagged, Approved,
+Rejected, Absent
+Present, Needs review, Absent, Excused (Late optional),
+then Finalize
+Rosters
+CSV with a fixed template
+Excel and CSV now with editable preview. Word and PDF
+next. Scanned later
+Notifications
+Invitation emails
+Email and push when a session is scheduled or opens.
+WhatsApp deferred
+Session code
+Rotating every 45 s
+Rotating by default. A static code is allowed but marked lower
+security
+
+--- PAGE 6 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 6
+2. System Scenario
+The system is described as the story of one class, followed by the rules that decide each outcome.
+The characters are made up: Dr. Mensah (lecturer), Ama, Kofi and Yaw (students), course CS
+305 Computer Networks, Level 300.
+2.1 End-to-end journey
+1  Register
+2  Class and roster
+3  Link and confirm
+4  Session start
+5  Check-in
+6  Review and finalise
+LECTURER
+Registers with staff
+ID and email. Gets
+access at once
+Creates the class,
+uploads the roster
+from the form data
+Sees registration
+photos. Confirms or
+disputes each
+student
+Schedules or starts
+a session, allows
+location, sets radius,
+shows QR
+Watches the live
+roster fill
+Reviews
+Needs-review
+marks, finalises,
+exports report
+SYSTEM
+Verifies email.
+Admin reviews the
+account later
+Validates file,
+matches rows to
+registered students,
+emails the rest
+Releases photo on
+index and email
+match, otherwise
+asks the student
+Stores centre and
+radius, rotates code
+every 45 s, notifies
+students
+Runs the verification
+checks, saves
+record, live update
+Closes session,
+marks absentees,
+audit log, reports
+STUDENT
+Registers with index
+number, email code,
+password and face
+capture
+Sees "contact your
+lecturer" until added,
+then gets an email
+Approves a photo
+request if one
+arrives
+Gets email and
+push. Class shows
+Open now
+Scans QR, selfie
+with liveness
+prompt, sees the
+result
+Views attendance
+history
+Figure 1. The journey across six phases, showing what the lecturer, the system and the student each do.
+2.2 Step-by-step scenario
+ #
+Step
+What the person does
+What the system does
+1
+Admin setup
+The administrator keeps a short list of departments
+and programmes. No student data is entered.
+Offers the lists in the lecturer sign-up form and
+the Create Class form.
+2
+Lecturer
+account
+Dr. Mensah registers on the website with his staff
+ID, institutional email, full name, phone and one or
+more departments, and verifies his email.
+Gives him access at once. The account shows
+"not yet reviewed" until an administrator checks
+it. The administrator can later remove anyone
+who is not staff.
+3
+Student
+registration
+Ama installs the app and registers with her full
+name, index number, email and password. She
+types the 6-digit email code, accepts the consent
+notice and captures her face with guided poses and
+a liveness prompt.
+Verifies the email, binds her phone (Keystore key
+pair), stores the face template and one
+registration portrait encrypted, and checks that
+this face is not already registered under another
+index number.
+4
+No class yet
+Ama opens "My classes" and sees: "You are not in
+any class yet. Contact your lecturer."
+Her account is complete. Classes appear when a
+lecturer adds her.
+5
+Create class
+Dr. Mensah picks department, programme and
+level, selects the course from his earlier ones or
+types a new one, and sets semester and year.
+Creates the class. New course names are
+remembered for next time. The administrator can
+later tidy duplicates.
+
+--- PAGE 7 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 7
+#
+Step
+What the person does
+What the system does
+6
+Collect and
+upload roster
+The class representative circulates a Google Form
+for a set time frame. Dr. Mensah downloads the
+answers as Excel or CSV and uploads the file. He
+sees a preview he can edit.
+Validates each row, matches it to registered
+students by index number (name and email are
+checks), and shows counts: roster, registered,
+face-enrolled.
+7
+Linking and
+photo release
+Where the index number and email both match, Dr.
+Mensah sees the student's registration photo, name,
+index number, phone and email. Where only the
+index matches, Ama is asked to approve.
+Unregistered students are emailed an invitation to
+register.
+Releases the photo automatically only on an
+index and email match, otherwise waits for the
+student's approval. Logs every release.
+8
+Confirm or
+Dispute
+He recognises Ama and taps Confirm. If a photo
+does not look like the student he taps Dispute.
+Confirm raises trust in that identity. Dispute locks
+check-in for that index number and sends the
+case to the administrator.
+9
+Schedule or
+start a session
+He chooses the class and a time frame, lets the
+browser share its location, picks a previously used
+venue or types one, drags the pin to the room and
+keeps the default 100 m radius. He leaves the
+expected count at 96 and chooses a rotating code.
+Stores the centre, radius and reported accuracy,
+warns if the laptop's accuracy is poor, emails the
+students and sends a push when the session
+opens.
+10
+Mark
+attendance
+Ama sees CS 305 marked "Open now", scans the
+QR, checks the class details, confirms "Marking as
+Ama Boateng", blinks when prompted and sees
+"Present 10:02".
+Runs the nine verification checks (section 4.4),
+keeps the wider-frame photo and the face crop,
+saves the record and pushes it to the dashboard.
+11
+Doubtful marks
+Three marks show as Needs review: poor lighting,
+GPS drift, and a face mismatch.
+Raises flags with reasons. A face mismatch
+ranks above a location problem.
+12
+Review and
+finalise
+Dr. Mensah compares each registration photo with
+the attendance photo, sets Present, Absent or
+Excused, and taps Finalize.
+Stores each decision with his name and time.
+Students who never checked in become Absent.
+Finalize locks the sheet; reopening is logged.
+13
+Report
+He exports the session sheet. At the end of the
+semester a report shows 8 students below 75%.
+Builds the PDF or Excel file in a background job.
+2.3 Attendance statuses
+ Status
+Meaning
+Set by
+Present
+All hard checks passed and no soft check failed. Shown as Late only if the lecturer set
+an optional late cut-off.
+System
+Needs review
+A soft check failed (face band, liveness, integrity, location, duplicate device). Waits for
+the lecturer.
+System
+Absent
+No valid mark when the lecturer finalises, or the lecturer rejects a Needs-review mark.
+System or
+lecturer
+Excused
+Lecturer marks a student by hand with a reason (dead phone, approved excuse).
+Always logged.
+Lecturer
+Refused attempt
+A hard-stop check failed (wrong code, not on the roster, session closed, wrong device,
+identity under dispute). No record is created. The student sees the reason and the
+attempt is logged.
+System
+Closing and finalising
+Finalize. Closing a session stops new check-ins. Marks that still need review stay open. Finalize is the lecturer's
+last step: it turns any remaining unmarked student into Absent and locks the sheet so reports are stable. A location
+problem on its own never makes a student Absent. It only sends the mark to Needs review at low priority.
+
+--- PAGE 8 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 8
+2.4 What cheating attempts look like
+ Attempt
+What the system does
+Outcome
+A friend forwards the session code
+on WhatsApp
+The rotating code goes stale in under 90 seconds and
+is only shown in class. The attendance photo must also
+show the student in the room.
+Refused if stale, otherwise
+Needs review
+Student logs in as an absent friend
+on their own phone
+The friend's account is bound to the friend's device.
+The signature check fails.
+Refused: use your registered
+device
+Student uses the friend's phone and
+password
+The face does not match the friend's template, and a
+liveness prompt is required.
+Needs review, high priority
+(FACE_LOW)
+A photo or video of the friend is held
+to the camera
+A random blink or head-turn prompt is not completed in
+time.
+Needs review
+(LIVENESS_FAIL)
+An impostor registers under a
+classmate's index number
+Duplicate-face check at registration. Roster email must
+match for the photo to release. The lecturer compares
+the photo with the person in class and can Dispute.
+Blocked, or Disputed and sent
+to the administrator
+A fake "lecturer" uploads guessed
+index numbers to collect photos
+Photos release only on an index and email match.
+Every release is logged, and many non-matching rows
+raise an alert. The administrator can remove the
+account.
+No photo released; alert raised
+Fake GPS app
+Mock-location signal, Play Integrity verdict and GPS
+accuracy are checked. The photo shows the room.
+Needs review
+(MOCK_LOCATION or
+INTEGRITY_FAIL)
+Modified app or emulator sending
+forged requests
+Requests need a Keystore signature and an integrity
+token. The server re-validates everything.
+Refused or Needs review
+One phone used to mark several
+students
+Anomaly rule: one device used for more than one
+student in a session.
+Needs review
+(DUPLICATE_DEVICE)
+A student who is not on the roster
+No active enrolment for this class.
+Refused: not enrolled
+Design intent
+The goal is not a perfect lie detector. It is to make cheating take more effort than attending, and to make every
+suspicious case visible to a human who can decide. The photo, with the room visible behind the face, is the
+strongest evidence the lecturer has.
+
+--- PAGE 9 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 9
+2.5 Real-world exceptions
+ Situation
+Handling
+Dead or broken phone
+The lecturer marks the student Excused or Present by hand with a reason. The override is
+logged with the lecturer's name and time.
+New or replacement phone
+The student requests a re-bind. It needs an email code and administrator approval. The old
+device is revoked.
+Weak or no network at
+check-in
+The app saves the check-in and sends it when the connection returns. Queued submissions
+always go to Needs review (OFFLINE_QUEUED) and are accepted until 10 minutes after the
+session closes.
+Poor lighting, glasses, new
+beard
+A middle-band score goes to the review queue instead of being refused. Repeated problems
+lead the student to re-capture. A re-capture stays pending until approved; the old photo stays
+active.
+Laptop location is poor or
+wrong
+A warning appears when accuracy is worse than about 200 m. The lecturer drags the pin to
+the room, or opens the dashboard on a phone. The session still runs without a location.
+Lecturer forgets to allow
+location
+The session opens with "Location not set". The geofence step is skipped, and the code and
+photo carry the check.
+Student left off the roster or
+not registered yet
+The lecturer adds the student with one form. A student who has not registered gets an email
+to register. The link happens automatically afterwards.
+Typo in an index number or
+name
+The lecturer edits the roster row in the preview or later (logged). The match is redone.
+Same index number on two
+roster rows with different
+emails
+The upload preview marks a conflict. The lecturer chooses the correct row before saving.
+Someone else already
+registered with a student's
+index number
+The real student chooses "This index number is mine" in the app, verifies their email and
+captures their face. This opens a dispute that the administrator settles in person.
+
+--- PAGE 10 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 10
+3. Features
+Priority key: MVP must exist for a working pilot. P2 is the next release. Future is later.
+A. Accounts and access
+ ID
+Feature
+Priority
+A1
+Lecturer registration: staff ID, institutional email, full name, phone, one or more departments; email
+verification; instant access
+MVP
+A2
+Administrator review of lecturer accounts after the fact, with removal of non-staff
+MVP
+A3
+Student registration: full name, index number, email code, password, consent, face capture. No class
+needed
+MVP
+A4
+Login with rate limiting and lockout, rotating refresh tokens, log out of all devices
+MVP
+A5
+Password reset by email code
+MVP
+A6
+New-device login needs an email code; one active device per student
+MVP
+A7
+Fingerprint or PIN unlock of the app for returning students (BiometricPrompt)
+P2
+B. Classes and rosters
+ ID
+Feature
+Priority
+B1
+Create a class from department, programme, level and course; course and location names are learned as
+lecturers use them
+MVP
+B2
+Roster upload from Excel or CSV, with a template, an editable preview and counts
+MVP
+B3
+Row validation and matching by index number; name and email as checks; conflicting rows flagged
+MVP
+B4
+Add, edit or remove students at any time and save
+MVP
+B5
+Email to each added student: registered students see the class; others are asked to register
+MVP
+B6
+Counts on the class page: roster, registered, face-enrolled
+MVP
+B7
+Word and PDF table import with an editable preview
+P2
+B8
+Scanned PDF import with OCR and manual correction
+Future
+B9
+Co-lecturers, teaching assistants, copy roster to a new semester
+P2
+C. Identity and registration photo
+ ID
+Feature
+Priority
+C1
+Registration photo released to the lecturer automatically on an index and email match; otherwise the
+student approves in the app
+MVP
+C2
+Confirm or Dispute per student; a dispute locks check-in for that index number and goes to the
+administrator
+MVP
+C3
+Duplicate-face check at registration (same face under another index number)
+MVP
+C4
+Re-capture of the registration photo stays pending until approved; the old one stays active
+MVP
+C5
+Log of every photo release and view; alert when a roster has many non-matching index numbers
+MVP
+C6
+"This index number is mine" claim that opens a dispute
+MVP
+
+--- PAGE 11 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 11
+D. Attendance sessions
+ ID
+Feature
+Priority
+D1
+Create or schedule a session: class, time frame, topic, expected student count
+MVP
+D2
+Location: lecturer allows it each session, picks a previously used venue or types one, confirms the pin on a
+map
+MVP
+D3
+Radius: default 100 m, presets Classroom 50 m, Building 100 m, Campus 300 to 500 m, adjustable up to
+500 m; warning when accuracy is poor
+MVP
+D4
+Code mode: rotating QR and typed code (default) or static code (marked lower security); session ID shown
+MVP
+D5
+Close, extend and reopen a session; Finalize; optional late cut-off
+MVP
+D6
+Live view with counts: expected, roster, registered, checked in (WebSocket with polling fallback)
+MVP
+D7
+Shareable session link the lecturer can paste into a chat. It carries no code, so forwarding it does not
+bypass the check
+MVP
+D8
+Recurring sessions from a timetable
+P2
+E. Student check-in
+ ID
+Feature
+Priority
+E1
+My classes: appear when a lecturer adds the student, with an "Open now" indicator and a "contact your
+lecturer" message when empty
+MVP
+E2
+Session details shown before marking (course, lecturer, venue, time)
+MVP
+E3
+QR scan or typed code
+MVP
+E4
+Identity confirmation ("Marking attendance as ...")
+MVP
+E5
+Live selfie with a randomised liveness prompt, framed wide enough to show the background
+MVP
+E6
+Result screen with a plain-language reason
+MVP
+E7
+Attendance history and percentage per course
+MVP
+E8
+Offline queue for check-ins made without a connection
+MVP
+E9
+Photo requests: approve or decline a lecturer's access to the registration photo
+MVP
+E10
+Email when a session is scheduled; push notification when it opens, with the result afterwards
+MVP
+(email), P2
+(push)
+E11
+WhatsApp Business messages
+Future
+F. Verification and anti-fraud
+ ID
+Feature
+Priority
+F1
+Device binding with a Keystore-signed challenge
+MVP
+F2
+Play Integrity verdict on every check-in
+MVP
+F3
+Geofence as a backup signal with accuracy and mock-location checks. Never makes a student Absent
+MVP
+F4
+Face detection, embedding and match bands (high, middle, low)
+MVP
+F5
+Anomaly rules, such as one device marking several students
+MVP
+F6
+Passive (model-based) liveness detection
+P2
+F7
+Fingerprint-gated signing key for extra assurance
+Future
+
+--- PAGE 12 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 12
+G. Review and finalize
+ ID
+Feature
+Priority
+G1
+Review queue showing the registration photo beside the wider attendance photo, the score, flags and
+location accuracy
+MVP
+G2
+Set Present, Absent or Excused, with an optional note
+MVP
+G3
+Manual marking with a mandatory reason
+MVP
+G4
+Finalize with a logged reopen
+MVP
+G5
+Audit log entry for every override and edit
+MVP
+H. Reports
+ ID
+Feature
+Priority
+H1
+Session attendance sheet (PDF and Excel)
+MVP
+H2
+Course summary per student with attendance percentage
+MVP
+H3
+List of students below the attendance threshold
+MVP
+H4
+Trends by week and by cohort
+P2
+H5
+Department-level dashboard across courses
+P2
+I. Administration (no student records)
+ ID
+Feature
+Priority
+I1
+Keep department and programme lists
+MVP
+I2
+Lecturer review list with removal of non-staff accounts
+MVP
+I3
+Resolve identity disputes in person (keep, reset or reassign a face registration)
+MVP
+I4
+Device re-bind approval
+MVP
+I5
+Tidy learned course and location lists (merge duplicates)
+MVP
+I6
+Audit log viewer; retention settings and data-deletion requests
+MVP
+I7
+Multi-institution support
+Future
+Non-functional requirements
+ Area
+Target
+Performance
+A check-in request (excluding photo capture) completes in under 5 seconds on 4G. 150 students can
+check in within a 3-minute window without errors.
+Availability
+About 99% during lecture hours (07:00 to 20:00, weekdays). Planned maintenance outside those hours.
+Compatibility
+Android 8.0 (API 26) and newer, tested on low-end devices (2 GB RAM). Dashboard on current Chrome,
+Edge, Firefox and Safari.
+Usability
+A first-time student can register and mark attendance without help. A lecturer can start a session in under
+a minute. English first; other languages later.
+Data and size
+Attendance photo under 250 KB (wide frame, compressed). App download under 50 MB.
+Accessibility
+Respects system text size. Every action has a text label. A manual-mark route exists for students who
+cannot use the camera.
+Maintainability
+Documented API (OpenAPI), automated tests for the core rules, one-command local setup with Docker
+Compose.
+Privacy
+Photos and templates encrypted. Registration photo shown only through a logged release. Attendance
+photos kept for a set retention period. Consent recorded. Deletion on request.
+
+--- PAGE 13 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 13
+4. System Architecture
+The guiding idea: the phone is a sensor, the server is the authority. The app captures a code, a
+location and a face. It never decides on its own whether attendance is valid.
+4.1 Overview
+Student app (Android, Flutter)
+ Registration with face capture, QR scan
+ Camera + on-device liveness (ML Kit)
+ Keystore key pair for device binding
+ GPS reading and offline queue
+Lecturer dashboard and admin console (React)
+ Classes, roster upload, photo Confirm
+ Sessions, map pin, rotating QR
+ Live roster, review, Finalize
+ Reports, exports, admin lists
+HTTPS (TLS 1.2+)  ·  Nginx reverse proxy  ·  rate limiting  ·  security headers
+Application tier: Django REST Framework API + Channels (WebSockets)
+Auth, OTP, devices
+Classes, rosters, matching
+Sessions, codes, geofence
+Check-in verification
+Identity and photo release
+Review, reports, audit log
+Celery workers
+face embedding, matching, duplicate check  ·  exports  ·  email and push  ·  photo purge
+task queue (Redis)
+PostgreSQL
+ users, classes, rosters
+ sessions, attendance
+records
+ audit log, consent records
+Redis
+ rotating codes, challenges
+ rate limits, task queue
+ live-feed pub/sub
+Object storage
+ registration portraits
+ attendance photos
+(retention)
+ reports, encrypted backups
+the API also reads and writes the data tier directly
+External services
+Google Play Integrity API
+Confirms a genuine app on an
+uncompromised device
+Firebase Cloud Messaging
+Push notifications to the student
+app
+Email provider (SMTP or API)
+OTP codes, added-to-class
+emails, session notices
+Figure 2. Logical architecture. The student app and the lecturer dashboard talk only to the API, over HTTPS.
+Design principles
+  The server decides. Every rule is enforced server-side because an app can be reverse-engineered.
+ Layered checks. Code, device, face and location each close a different loophole. No single check is trusted
+alone. The photo is the strongest evidence; location is a backup.
+ Flag, do not guess. Doubtful cases go to a human instead of being silently accepted or refused.
+ Student data stays with the lecturer. The institution and the administrator hold no student list. A lecturer
+sees only the students on their own rosters.
+ Privacy by design. Minimal biometric data, encrypted at rest, logged access, retention periods for photos.
+ Portable. Business rules live in the API, so iOS or another institution can be added without rewriting them.
+
+--- PAGE 14 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 14
+4.2 Technology stack
+ Layer
+Choice
+Why
+Student app
+Flutter (Dart), Android first
+One codebase for a later iOS version; mature camera, location and
+ML Kit plugins. Native Kotlin is a fair alternative if only Android is
+ever needed.
+On-device ML
+Google ML Kit face detection
+Free and works offline. Gives landmarks, head angles and
+eye-open probability for blink and head-turn prompts, plus
+image-quality checks.
+Device security
+Android Keystore, Play Integrity API,
+BiometricPrompt
+Hardware-backed key that cannot be exported; attestation of the
+app and device; optional fingerprint unlock.
+Lecturer
+dashboard and
+admin console
+React + TypeScript (Vite); Leaflet with
+OpenStreetMap tiles for the location
+pin
+Works in any laptop browser and projects the QR code easily.
+Browser geolocation supplies the lecturer's position. A commercial
+tile provider is only needed if map usage grows.
+Backend API
+Django 5 + Django REST Framework
+Auth, admin, ORM and migrations included. Python has the
+strongest face-recognition ecosystem.
+Real-time
+Django Channels over Redis
+Live roster on the dashboard, with a polling fallback if WebSockets
+are blocked.
+Database
+PostgreSQL 16
+Reliable relational store, JSONB for flags, strong constraints for the
+uniqueness rules.
+Cache and
+queue
+Redis
+Rotating codes with expiry, challenges, rate limits, Celery broker
+and pub/sub.
+Background
+jobs
+Celery (worker and beat)
+Face matching, exports and email stay off the request path. Beat
+closes expired sessions and purges old evidence.
+Face matching
+ArcFace-class embeddings
+(InsightFace on ONNX Runtime), or
+dlib-based face_recognition as a
+lighter fallback
+Open source, runs on CPU, no per-scan fee. Check the licence of
+the pretrained model before any commercial use.
+Object storage
+S3-compatible (Cloudflare R2,
+Backblaze B2)
+Cheap storage for registration portraits, attendance photos, exports
+and encrypted backups.
+Email and push
+Transactional email provider; Firebase
+Cloud Messaging
+Codes, "you were added" emails, session notices and alerts. Free
+tiers cover a pilot, but check daily email caps against class size.
+WhatsApp Business is deferred because it needs provider approval
+and per-message fees.
+Roster parsing
+openpyxl and the csv module now;
+python-docx and pdfplumber later;
+OCR much later
+Excel and CSV first. Word and PDF tables follow with the same
+editable preview. Scanned files need OCR and human correction.
+Hosting
+One VPS with Docker Compose,
+Nginx and Let's Encrypt
+Simple and cheap for a pilot. Components can be split onto
+separate hosts later.
+Quality
+GitHub Actions, pytest, ruff, Flutter
+tests, Sentry
+Automated checks on every push and error monitoring in
+production.
+4.3 Component responsibilities
+ Component
+Responsibilities
+Student app
+Registration with face capture, login, device key creation, photo requests, QR scan, camera capture with
+ML Kit liveness prompt (wide frame), GPS reading, request signing, offline queue, result and history
+screens.
+Lecturer
+dashboard
+Class and roster management, matching results, Confirm and Dispute, session scheduling with map pin
+and radius, rotating QR display, live roster, review queue, Finalize, reports and exports.
+Admin console
+Department and programme lists, lecturer review and removal, identity disputes, device re-binds, list
+clean-up, audit log. No student list.
+
+--- PAGE 15 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 15
+Component
+Responsibilities
+API (Django)
+Authentication, permissions, roster validation and matching, photo release rules, session lifecycle, code
+and challenge issuing, the verification pipeline, audit logging, WebSocket events.
+Celery workers
+Face embedding, matching and duplicate-face checks, PDF and Excel exports, email and push delivery,
+photo retention purge, opening and closing scheduled sessions.
+Redis
+Short-lived state: rotating codes, challenges, rate-limit counters, live-feed pub/sub, task queue.
+PostgreSQL
+System of record for users, classes, rosters, photo releases, sessions, attendance, consent, disputes and
+audit logs.
+Object storage
+Registration portraits and attendance photos (encrypted, with retention timers), generated reports,
+encrypted database backups.
+4.4 Attendance verification pipeline
+Every check-in passes through the same ordered pipeline. The first five checks are hard stops, because the
+request is not valid at all. The last four are soft checks: a failure creates a Needs-review record with the reason,
+and the lecturer decides.
+1
+Authenticated student
+Valid access token, active account, verified email
+HARD STOP
+Refused: sign in again
+2
+Session open and code valid
+Inside the time window; rotating code matches the current or previous interval
+HARD STOP
+Refused: code expired or session closed
+3
+Student is on the roster
+Active enrolment for this class; identity not under dispute
+HARD STOP
+Refused: not enrolled or under review
+4
+No duplicate mark
+One attendance record per student per session
+HARD STOP
+Refused: already marked
+5
+Registered device and valid signature
+Challenge signed with the Keystore key bound to this student
+HARD STOP
+Refused: use your registered device
+6
+App and device integrity
+Play Integrity verdict: genuine app, no root or emulator signals
+SOFT FAIL
+Needs review: INTEGRITY_FAIL
+7
+Location inside the geofence (backup)
+Within the lecturer-set radius, usable accuracy, mock location off
+SOFT FAIL
+Needs review, low priority: GEO. Never
+Absent
+8
+Liveness and face match
+Challenge completed; match score falls in a high, middle or low band
+SOFT FAIL
+Middle or low band: Needs review (low =
+high priority)
+9
+Anomaly rules
+Same device, network or image used for several students in one session
+SOFT FAIL
+Needs review: DUPLICATE_DEVICE
+Assign status and save
+All pass: Present (Late only if the lecturer set a cut-off). Any soft fail: Needs review. Keep the wide photo and face crop, write the record, push a
+live update and notify the student.
+Figure 3. Verification pipeline run by the server for each check-in.
+
+--- PAGE 16 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 16
+Face-match bands
+The server turns the captured face into an embedding and compares it with the student's enrolled templates using
+cosine similarity. Two thresholds split the score into three bands: high (pass), middle (Needs review, medium
+priority) and low (Needs review, high priority). The thresholds are calibrated on pilot data against a target
+false-accept rate; they are not guessed. A student gets up to two retries on a failed liveness prompt or a
+poor-quality image before the mark goes to review. The match uses the face crop. The lecturer also sees the
+wider attendance photo and the registration photo side by side.
+Location as a backup signal
+The geofence is the weakest check, because indoor GPS is imprecise and a laptop may only know its position
+from Wi-Fi. It therefore never decides attendance on its own. Outside the radius, a poor accuracy reading, or no
+reading at all adds a low-priority flag and sends the mark to Needs review. It cannot make a student Absent. The
+server stores the centre, radius and reported accuracy with every session so that the lecturer can see why a flag
+appeared.
+4.5 Check-in sequence
+Student app
+Django API
+Redis
+Face worker
+PostgreSQL
+Lecturer web
+1  start check-in (code + device id)
+2  validate code, create challenge
+3  challenge stored (TTL 90 s)
+4  class details + nonce + liveness prompt
+5  selfie + liveness, read GPS, sign with device key
+6  submit (wide photo, signature, GPS, integrity token)
+7  verify signature, nonce, integrity, geofence
+8  face match job (wait up to 5 s)
+9  score + quality
+10  save attendance record + flags
+11  live update over WebSocket
+12  result: Present or Needs review
+Figure 4. Message flow for one check-in.
+ Start validates the code and returns the class details plus a one-time challenge: a nonce, a random liveness
+prompt and a 90-second expiry.
+ Submit must reference that challenge. The app signs the challenge, a hash of the wide-frame photo and the
+timestamp with its Keystore key. A script without the key cannot produce a valid request.
+ A challenge can be used once. Replaying a captured request fails.
+ The server finds the face in the wide photo, crops it for matching and keeps the wide photo as evidence for the
+retention period.
+
+--- PAGE 17 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 17
+ The face match runs as a Celery task, and the API waits up to 5 seconds for it. If the worker is slow, the record
+is saved as Needs review (FACE_PENDING) and updated when the score arrives.
+4.6 Rotating code design
+The QR code on the projector changes every 45 seconds, so a screenshot forwarded to a friend goes stale
+quickly.
+interval   = floor(unix_time / 45)
+token      = HMAC_SHA256(session_secret, session_id + "|" + interval)
+QR payload = base64url(session_id + "|" + interval + "|" + token[:16])
+Typed code = first 6 characters of base32(token), displayed as K7Q-2XP
+Accepted   = payload for the current interval or the previous one (about 45 to 90 seconds)
+The secret never leaves the server. The dashboard asks the API for the current payload and redraws the QR
+when it changes.
+Code mode
+How it works
+Security
+Rotating
+(default)
+QR and typed code change every 45 seconds. Shown on the
+projector. The session ID is shown beside it.
+Higher. A forwarded code is stale within
+about 90 seconds.
+Static
+One code for the whole session, for rooms with no projector
+or when the lecturer prefers it.
+Lower. Marked as such on screen and in
+the report. Can be forwarded to absent
+students, so the photo matters more.
+The session link the lecturer may paste into a class chat carries only the session ID, never the code, so
+forwarding the link does not bypass the check.
+4.7 Registration, identity and photo release
+A selfie only becomes a biometric when it is compared with a trusted reference. The institution holds no student
+records here, so the reference cannot come from an official photo list. The design uses the lecturer as the
+identity check: the student registers once with a face capture, the system delivers that capture to each lecturer
+who adds the student to a roster, and the lecturer, who knows their students, sees the name, index number and
+face together and confirms or disputes it.
+Roster row uploaded
+index number, name, email, phone
+Is the index number registered?
+compared with verified accounts
+Does the email match the account?
+the verified email of that student
+yes
+INVITED
+The student is emailed to register. The same rules run after registration. No photo yet.
+NEEDS APPROVAL (amber)
+The student is asked to approve in the app. The photo is released only if they say yes.
+MATCHED (green)
+The photo is released automatically and logged. The lecturer sees the name, index
+number, phone, email and photo, then taps Confirm or Dispute.
+no
+no
+yes
+Same index number twice with different emails: marked as a Conflict, and the lecturer chooses the correct row. Every release is logged.
+Figure 5. How a roster row is linked to a registered student and when the registration photo is released.
+Roster row compared with registered
+accounts
+Result
+Registration photo
+Index number and email both match the
+verified account
+Matched (green)
+Released to the lecturer automatically and logged. The
+lecturer is asked to Confirm or Dispute.
+
+--- PAGE 18 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 18
+Roster row compared with registered
+accounts
+Result
+Registration photo
+Index number matches, email or name
+differs
+Needs student
+approval (amber)
+Released only if the student approves in the app. If
+declined, the student can still check in, but marks go to
+Needs review because the lecturer has no reference.
+Index number not registered yet
+Invited
+None. The student is emailed to register. When they do,
+the same matching rules run.
+Same index number twice with different
+emails
+Conflict
+None until the lecturer chooses the correct row.
+Controls that keep this model honest
+ Risk
+Control
+A fake lecturer harvests photos
+with guessed index numbers
+Automatic release needs the index and the email to match, so a guessed list matches
+nothing. Index-only matches need the student's approval. Every release and view is
+logged, and a roster with many non-matching rows raises an alert for the administrator.
+Someone registers under a
+classmate's index number
+Duplicate-face check at registration blocks or flags a face already registered under
+another index. The roster email must match for the photo to release. The lecturer
+compares the photo with the person in class.
+A real student and an impostor
+both submit the form
+The upload shows the same index with two emails as a conflict, and the lecturer settles it
+before saving.
+The lecturer sees a wrong face
+Confirm or Dispute beside the photo. A dispute locks check-in for that index number.
+The real student uses "This index number is mine". The administrator resolves it in
+person, comparing the people, their student ID cards and both photos. The administrator
+needs no student list for this.
+A confirmed face is replaced later
+A re-capture stays pending until the lecturer or administrator approves it. The old photo
+stays active meanwhile.
+A tight face crop does not show
+where the student was
+The attendance photo is a wider frame with the background visible. The face crop is
+used for matching only. The wide photo is kept for a retention period and shown to the
+lecturer.
+A loose geofence proves little
+The rotating code and the photo carry the check. A static code is marked lower security.
+Trust level
+Trust grows with use. A newly registered identity is "unconfirmed". Each lecturer who confirms the photo raises it.
+The dashboard shows how many lecturers have confirmed a student, so a first-time registration gets the closest
+look.
+4.8 Deployment architecture
+The pilot runs on one VPS under Docker Compose. Only Nginx is reachable from the internet.
+services:
+  nginx    # TLS termination, static files, proxy to api (ports 80 and 443 only)
+  api      # Django + Channels under an ASGI server; internal network only
+  worker   # Celery worker: face matching, exports, email and push
+  beat     # Celery beat: close expired sessions, mark absentees, purge evidence
+  db       # PostgreSQL 16, named volume, not published
+  redis    # Redis 7, password protected, not published
+
+--- PAGE 19 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 19
+Environment
+Purpose
+Notes
+Local
+Day-to-day development
+docker compose up gives the full stack with seed data (one class,
+20 fake students).
+Staging
+Testing releases and the pilot dry run
+Same images as production, separate database, test email sink.
+Production
+Real classes
+Daily encrypted backups, uptime monitoring, error reporting,
+restricted SSH.
+
+--- PAGE 20 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 20
+5. Data Model
+The schema separates identity (users and profiles), academic structure (classes, enrolments),
+identity trust (photo releases, disputes), attendance (sessions, records, challenges) and
+accountability (consent and audit logs).
+1
+1
+1
+1
+1
+N
+1
+N
+1
+N
+1
+N
+1
+1
+1
+N
+1
+N
+1
+N
+1
+N
+lecturer_profiles
+user_id  PK, FK
+staff_id, phone
+departments (one or more)
+review_status
+reviewed_by, reviewed_at
+users
+id  PK
+role (student, lecturer, admin)
+email  (unique)
+password_hash
+status
+student_profiles
+user_id  PK, FK
+index_number  (unique)
+full_name
+face_status
+confirmed_by_count
+classes
+id  PK
+lecturer_id  FK
+department, programme, level
+course
+semester, academic_year
+devices
+id  PK
+user_id  FK
+public_key
+attestation_status
+revoked_at
+face_templates
+id  PK
+student_id  FK
+embedding (encrypted)
+portrait_key, model_version
+status (active, pending)
+class_enrolments
+id  PK
+class_id  FK
+index_number
+roster name, email, phone
+link_status
+attendance_sessions
+id  PK
+class_id  FK
+window start, end
+centre lat/lng, radius, accuracy
+code_mode, status
+attendance_records
+id  PK, session_id  FK
+student_id  FK
+status, marked_at
+face_score, distance_m, flags
+photo_key, reviewed_by
+photo_releases
+id  PK
+enrolment_id  FK
+basis (auto, approved)
+released_at
+confirmed_at, disputed_at
+checkin_challenges
+id  PK
+session_id  FK, student_id  FK
+nonce, instruction
+expires_at, used_at
+identity_disputes
+id  PK
+student_id  FK
+raised_by, class_id
+status, resolved_by
+outcome, resolved_at
+reference_lists
+departments, programmes
+courses (learned)
+locations (learned)
+tidied by the admin
+consent_records
+id  PK
+user_id  FK
+policy_version
+consented_at
+audit_logs
+id  PK
+actor_id  FK
+action, entity, entity_id
+before, after (json)
+ip, created_at
+Not drawn: identity_disputes, consent_records and audit_logs reference users; reference_lists feed the class and session forms. Roster rows link to a student by index_number.
+Figure 6. Core tables and their relationships.
+5.1 Table notes
+ Table
+Notes
+users
+One row per person. Role is student, lecturer or admin. Lecturers are active at once; the profile
+carries a review status instead.
+lecturer_profiles
+Staff ID, phone, one or more departments, review status (not yet reviewed, kept, removed) and
+who reviewed.
+student_profiles
+Unique index number, full name, face status and a count of lecturers who confirmed the photo.
+Created at registration, with or without any class.
+
+--- PAGE 21 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 21
+Table
+Notes
+devices
+Public key from the Keystore key pair, attestation status, revoke time. At most one active device
+per student.
+face_templates
+Encrypted embedding, the key of the encrypted registration portrait, model version, status (active
+or pending re-capture).
+classes
+Owned by one lecturer. Department, programme, level, course, semester and academic year.
+Unique on lecturer, course, semester and year.
+class_enrolments
+Roster rows keyed by index number, with the name, email and phone as uploaded. Link status:
+invited, matched, needs approval, conflict, removed.
+photo_releases
+One row per lecturer and student. Basis (automatic on index and email match, or approved by the
+student), release time, confirm or dispute time. Every view is also written to the audit log.
+identity_disputes
+Student, who raised it, class, status, resolver and outcome. Opened by a lecturer's Dispute or a
+student's "This index number is mine" claim.
+attendance_sessions
+Time window, optional late cut-off, centre coordinates, radius and reported accuracy, code mode,
+rotation secret, status (scheduled, open, closed, finalised).
+attendance_records
+Unique on session and student. Status, face score, distance, device, JSON list of flags, key of the
+wide-frame photo, reviewer and note.
+checkin_challenges
+One-time nonce and liveness prompt with expiry. Marked used on submit.
+reference_lists
+Departments and programmes kept by the admin. Courses and locations learned from lecturers,
+with coordinates for locations, tidied by the admin.
+consent_records
+Policy version and time the student agreed. Required before face capture. The notice states that
+lecturers of classes the student joins will see the registration photo.
+audit_logs
+Append-only. Who did what to which record, before and after values, IP and time. Includes photo
+releases and views.
+5.2 Flags
+Flags are stored on the attendance record and shown to the lecturer in the review queue. The most serious flag
+decides the priority.
+Flag
+Raised when
+Priority
+GEO_OUTSIDE
+Student is outside the lecturer-set radius
+Low
+GEO_LOW_ACCURACY
+GPS accuracy is worse than the allowed limit
+Low
+GEO_UNAVAILABLE
+The student's location could not be read. Skipped silently if the session has
+no location
+Low
+MOCK_LOCATION
+The device reports a mock-location provider
+High
+INTEGRITY_FAIL
+Play Integrity verdict failed or was unavailable
+High
+FACE_MID
+Face score is in the middle band
+Medium
+FACE_LOW
+Face score is in the low band
+High
+LIVENESS_FAIL
+The prompted blink or head turn was not completed
+High
+DUPLICATE_DEVICE
+One device marked several students in the same session
+High
+OFFLINE_QUEUED
+Check-in was submitted after the connection returned
+Low
+NEW_DEVICE
+First mark from a newly bound device
+Low
+FACE_PENDING
+Face score not yet available when the record was saved
+Low
+NO_REFERENCE
+The student declined the photo release, so the lecturer has no reference
+photo
+Medium
+
+--- PAGE 22 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 22
+5.3 Design rules
+  Add an institution_id column to the key tables from day one. It costs almost nothing now and avoids a painful
+migration if a second institution joins.
+ Enforce uniqueness in the database, not only in code: index number, one record per student per session, one
+active device per student, one active face template per student.
+ No student list outside the lecturers. There is no screen or query that lists students across classes. A
+lecturer's view of a student always goes through a roster row and a photo release. An administrator sees a
+student's photos only inside an open dispute, and the view is logged.
+ Use UTC timestamps everywhere and convert for display (Africa/Accra is UTC+0, but the rule keeps the
+system portable).
+ Soft-delete classes and sessions (archive flag) so reports for past semesters stay intact. Hard-delete only on a
+data-deletion request.
+ Index attendance_records by (session_id, student_id), (student_id, marked_at) and the flags column for the
+review queue.
+
+--- PAGE 23 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 23
+6. API Design
+A versioned REST API under /api/v1, documented with OpenAPI (drf-spectacular). Every endpoint
+checks the caller's role and, where relevant, ownership of the object.
+  Format: JSON, except the registration and check-in calls that carry photos, which are multipart.
+ Auth: Bearer access token (15 minutes) plus refresh token. The web dashboard uses secure cookies.
+ Errors: one shape for all errors so the apps can show a clear message.
+ Idempotency: check-in submit accepts a client request ID so a retried upload does not create a second
+record.
+ Versioning: breaking changes go to a new version path. Old app versions keep working until retired.
+Authentication and accounts
+ Method
+Path
+Role
+Purpose
+POST
+/auth/lecturer/register
+Public
+Staff ID, email, name, phone, departments;
+email code; access is instant
+POST
+/auth/student/register/start
+Public
+Name, index number and email in; email code
+out
+POST
+/auth/student/register/verify
+Public
+Code and password; creates the account
+POST
+/auth/student/claim
+Public
+Claim an index number already registered;
+opens a dispute
+POST
+/auth/login
+Public
+Email or index number plus password
+POST
+/auth/refresh
+Any
+Rotate the refresh token
+POST
+/auth/logout
+Any
+Revoke the current or all sessions
+POST
+/auth/password/reset
+Public
+Request and confirm a password reset
+POST
+/auth/device/register
+Student
+Register a public key (needs email code if
+replacing)
+POST
+/me/face/register
+Student
+Guided capture frames and portrait; runs the
+duplicate-face check
+POST
+/me/face/recapture
+Student
+New capture; stays pending until approved
+GET
+/me/photo-requests
+Student
+Lecturers asking to see the registration photo
+POST
+/me/photo-requests/{id}/decision
+Student
+Approve or decline
+Classes, rosters and identity
+ Method
+Path
+Role
+Purpose
+GET, POST
+/classes
+Lecturer
+List own classes; create one from department,
+programme, level, course
+GET,
+PATCH
+/classes/{id}
+Lecturer
+Read or update a class; archive
+GET
+/lists/{departments|programmes|courses|l
+ocations}
+Lecturer
+Options and autocomplete; new courses and
+locations are learned
+POST
+/classes/{id}/roster/preview
+Lecturer
+Upload Excel or CSV; returns rows, matches,
+conflicts and errors
+POST
+/classes/{id}/roster/commit
+Lecturer
+Save the edited preview; sends emails and
+requests photos
+GET
+/classes/{id}/roster
+Lecturer
+Rows with link status and counts: roster,
+registered, face-enrolled
+
+--- PAGE 24 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 24
+Method
+Path
+Role
+Purpose
+POST
+/classes/{id}/students
+Lecturer
+Add one student
+PATCH,
+DELETE
+/classes/{id}/students/{index}
+Lecturer
+Edit a row, or remove a student from the class
+POST
+/classes/{id}/students/{index}/confirm
+Lecturer
+Confirm the registration photo
+POST
+/classes/{id}/students/{index}/dispute
+Lecturer
+Dispute it; locks check-in for that index
+number
+Sessions
+ Method
+Path
+Role
+Purpose
+POST
+/classes/{id}/sessions
+Lecturer
+Create or schedule: window, location, radius,
+code mode, expected count
+GET
+/sessions/{id}
+Lecturer
+Session state and counts
+GET
+/sessions/{id}/code
+Lecturer
+Current rotating QR payload and typed code
+POST
+/sessions/{id}/close
+Lecturer
+Stop new check-ins
+POST
+/sessions/{id}/extend
+Lecturer
+Extend the window
+POST
+/sessions/{id}/finalize
+Lecturer
+Lock the sheet; remaining students become
+Absent
+WS
+/ws/sessions/{id}/live
+Lecturer
+Live check-in events
+Student check-in
+ Method
+Path
+Role
+Purpose
+GET
+/me/classes
+Student
+Classes from rosters, with open sessions.
+Empty list shows "contact your lecturer"
+POST
+/checkin/start
+Student
+Validate code; returns class details and a
+challenge
+POST
+/checkin/submit
+Student
+Signed submission with wide photo and
+location
+GET
+/me/attendance
+Student
+History and percentage per course
+Review, reports and administration
+ Method
+Path
+Role
+Purpose
+GET
+/sessions/{id}/review-queue
+Lecturer
+Records needing review, with both photos and
+reasons
+POST
+/records/{id}/decision
+Lecturer
+Present, Absent or Excused, with a note
+POST
+/sessions/{id}/manual-mark
+Lecturer
+Mark a student by hand with a reason
+GET
+/classes/{id}/reports/summary
+Lecturer
+Per-student percentages and the
+below-threshold list
+GET
+/classes/{id}/reports/export
+Lecturer
+PDF or Excel (format query parameter)
+GET
+/admin/lecturers
+Admin
+Lecturer accounts, not-yet-reviewed first
+POST
+/admin/lecturers/{id}/review
+Admin
+Keep, or remove a non-staff account
+GET
+/admin/disputes
+Admin
+Open identity disputes
+POST
+/admin/disputes/{id}/resolve
+Admin
+Keep, reset or reassign a registration after the
+in-person check
+POST
+/admin/devices/{id}/revoke
+Admin
+Revoke or approve a device re-bind
+
+--- PAGE 25 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 25
+Method
+Path
+Role
+Purpose
+GET,
+POST,
+PATCH
+/admin/lists/{type}
+Admin
+Departments, programmes; merge duplicate
+courses and locations
+GET
+/admin/audit-logs
+Admin
+Search the audit log
+6.1 Session creation contract
+ POST /api/v1/classes/42/sessions
+{ "starts_at": "2026-11-26T10:00:00Z", "ends_at": "2026-11-26T10:15:00Z",
+  "code_mode": "rotating", "expected_students": 96,
+  "location": { "name": "LT2", "lat": 4.9016, "lng": -1.7831, "radius_m": 100,
+                "accuracy_m": 35, "source": "browser_geolocation", "pin_moved": true } }
+201 Created
+{ "session_id": "s_7c1e...", "status": "scheduled",
+  "counts": { "roster": 96, "registered": 84, "face_enrolled": 81 },
+  "warnings": [] }      // for example "LOW_ACCURACY" when accuracy is worse than about 200 m
+6.2 Check-in contract
+Step 1. The student scans the QR and the app calls start:
+POST /api/v1/checkin/start
+{ "code": "<qr payload or typed code>", "device_id": "..." }
+200 OK
+{ "challenge_id": "c_81f2...", "nonce": "9b3e...", "liveness_prompt": "blink_twice",
+  "expires_in": 90,
+  "class": { "course": "CS 305", "title": "Computer Networks", "lecturer": "Dr. Mensah",
+             "venue": "LT2", "closes_at": "2026-11-26T10:15:00Z" } }
+Step 2. After the selfie, the app submits everything in one signed call:
+POST /api/v1/checkin/submit   (multipart/form-data)
+  challenge_id, request_id, signature, latitude, longitude, accuracy_m,
+  mock_location (bool), integrity_token, photo (JPEG, wide frame), face_box
+200 OK
+{ "status": "present", "message": "Marked present at 10:02", "marked_at": "2026-11-26T10:02:11Z" }
+200 OK (soft failure)
+{ "status": "needs_review", "message": "Sent to your lecturer for review", "reasons": ["FACE_MID"] }
+Error shape used by every endpoint:
+{ "error": { "code": "SESSION_CLOSED", "message": "This session has closed.", "retryable": false } }
+
+--- PAGE 26 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 26
+7. Security Design
+Security has two goals here: stop people from faking attendance, and protect the system and the
+people in it from misuse. The face data deserves the most care, because a leaked face template
+cannot be changed like a password.
+7.1 Threat model
+ Threat
+Countermeasures
+Residual risk
+Proxy attendance (a friend
+marks you in)
+Device binding, face match with liveness, review queue,
+duplicate-device rule
+A friend with your phone and your
+cooperation. Reduced, not
+eliminated.
+Session code shared with
+absent students
+45-second rotation (default), code shown only in class,
+wide attendance photo showing the room, geofence as
+backup, challenge tied to one student
+A present student relaying a live
+code in real time, or a static code.
+The photo and review catch it.
+Photo, video or mask used to
+spoof the face
+Random liveness prompt, quality checks, mid and low
+scores sent to review, passive liveness in P2
+High-quality video replay on a
+good device. Reviewer catches
+repeated cases.
+Fake GPS or spoofed location
+Mock-location signal, Play Integrity, accuracy limits,
+review not block. The photo carries the proof of presence
+Rooted phones that hide mocks.
+Integrity verdict and review
+reduce this.
+Modified app, emulator or
+scripted API calls
+Keystore-signed requests, Play Integrity, server-side
+validation of every field, rate limits
+Determined attacker with a rooted
+device. Detected by anomalies.
+Fake lecturer account (access
+is instant)
+Staff ID and email verification, photo release limited to
+index and email matches, release log, harvest alerts,
+admin review and removal, audit log
+A fake account gets a few
+matching rows before removal.
+Compromised genuine account
+mitigated by login protections.
+Photo harvesting with guessed
+index numbers
+Automatic release needs index and email to match;
+index-only needs the student's approval; alert on many
+non-matching rows
+A lecturer who really has the
+student's email. Logged.
+Account takeover and
+credential stuffing
+Argon2id hashing, rate limits and lockout, email code on
+new device, breached-password check
+Phishing of student credentials.
+Device binding limits the damage.
+Impostor registers under a
+classmate's index number
+Duplicate-face check, roster email match, lecturer Confirm
+or Dispute, in-person admin resolution, pending re-capture
+(section 4.7)
+An impostor nobody on the roster
+recognises. Trust level shows
+how many lecturers confirmed.
+Roster tampering or data
+exposure
+Object-level permissions, audit log, validated uploads,
+least-privilege DB roles
+Insider misuse. Logged and
+reviewable.
+Lecturer or admin abuse of
+overrides
+Mandatory reason, append-only audit log, admin review of
+override rates
+Collusion. Detectable by reports.
+Biometric data breach
+Encrypted templates and photos, retention limits, access
+only through logged releases, backups encrypted
+A full server compromise.
+Incident plan applies.
+Flooding or denial of service at
+session open
+Nginx and application rate limits, small payloads, queue
+back-pressure, uptime alerts
+Large coordinated attack.
+Provider-level protection if
+needed.
+Injection, XSS, CSRF
+ORM queries, input validation, output escaping, CSP and
+cookie flags, framework defences
+Zero-day framework bugs.
+Dependency scanning and
+patching.
+
+--- PAGE 27 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 27
+7.2 Authentication and sessions
+  Passwords hashed with Argon2id; minimum 10 characters; checked against a list of common and breached
+passwords.
+ Access token 15 minutes, refresh token 7 days, rotating and revocable. Stored in Keystore-backed secure
+storage on the phone and in HttpOnly, Secure, SameSite cookies on the web.
+ Email codes are 6 digits, expire in 10 minutes, allow 5 attempts and are stored hashed.
+ Rate limits: login 5 attempts per minute per account and per IP with progressive lockout; limits on code
+requests; per-student limits on check-in endpoints.
+ Role-based access on every endpoint plus object-level checks: a lecturer sees only their own classes and
+rosters, a student only their own records, and an administrator no student list.
+ Administrator actions require recent re-authentication and are always written to the audit log.
+ Device binding: the Keystore private key never leaves the phone. Replacing the device needs an email code
+and administrator approval.
+7.3 Biometric data protection
+  Consent first. No face capture without a recorded consent for the current policy version. The notice says
+lecturers of classes the student joins will see the registration photo.
+ Minimal registration data. One registration portrait and the embedding are kept, both encrypted. The other
+guided frames are deleted after the template is made.
+ Encrypted at rest. Embeddings use field-level AES-256-GCM. The key lives outside the database
+(environment secret or secrets manager) and can be rotated.
+ Attendance photos have a retention period. The wide-frame photo is kept so the lecturer can see the room,
+for a configurable period (proposed: one semester, to be agreed with the data-protection officer), then a
+scheduled job purges it. The face crop is deleted after scoring.
+ Restricted access. A lecturer sees a registration photo only through a release record and attendance photos
+only for their own sessions. An administrator sees photos only inside an open dispute. Every view is logged.
+ No third-party biometric API. Matching runs on the institution's own server, so face data is not sent to
+outside vendors.
+ Lifecycle. Templates are deleted when a student leaves or requests deletion. The template stores a model
+version so re-enrolment is possible when the model changes.
+7.4 Privacy and legal
+Ghana's Data Protection Act, 2012 (Act 843) sets out how personal data must be collected and handled, and
+created the Data Protection Commission. In practice this project should: state a clear purpose, collect only what
+attendance needs, tell students what is collected and why, obtain consent for face data, secure the data, limit how
+long it is kept, let students access and correct their data, and have a breach response plan. Organisations that
+process personal data are expected to register with the Commission.
+Check before the pilot
+Face templates are sensitive in practice, whatever category the Act places them in. Confirm the exact obligations,
+including registration, retention periods and the lawful basis, with the institution's data-protection officer or a lawyer
+before the pilot. This document is a design, not legal advice.
+
+--- PAGE 28 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 28
+7.5 Infrastructure security
+  TLS 1.2 or newer everywhere, HSTS, automatic certificate renewal.
+ Firewall allows only ports 80 and 443 publicly. SSH is key-only, root login disabled, access restricted and
+protected with fail2ban.
+ Containers run as non-root with minimal images. PostgreSQL and Redis are never published to the internet.
+ Secrets live in environment variables or a secrets manager, never in the repository.
+ Daily encrypted off-site backups with a restore test every month. An untested backup is not a backup.
+ Security headers (CSP, X-Content-Type-Options, frame-ancestors), CORS limited to the dashboard origin,
+upload size and type limits.
+ Regular patching of the OS, base images and dependencies.
+7.6 Secure development and testing
+  Target OWASP ASVS level 2 for the API and OWASP MASVS for the mobile app as checklists.
+ Code review before every merge; secrets scanning in CI.
+ Dependency scanning (pip-audit, npm audit, Dependabot) and static analysis (bandit, ruff, ESLint).
+ OWASP ZAP against staging; MobSF against each release APK.
+ Abuse-case tests written from the threat table above: every row becomes at least one automated or manual
+test.
+ A friendly attack session before the pilot: classmates and the supervisor try to cheat and break the system,
+and findings are fixed.
+7.7 Logging, monitoring and incident response
+  Structured logs with request IDs. Never log passwords, tokens, face data or full images.
+ The audit log is append-only: the application database role has no update or delete permission on it.
+ Alerts on spikes in failed logins, Needs-review marks and server errors; uptime monitoring on the API and
+dashboard.
+ Incident plan: contain, assess what data was affected, notify the institution and, where the law requires, the
+Commission and the students concerned, then document and fix the cause.
+7.8 Pre-pilot security checklist
+ Item
+Status
+Consent screen and policy text approved by the institution
+[ ]
+Photo-release rules, consent text and retention periods agreed
+[ ]
+Dispute procedure agreed with the administrator
+[ ]
+All endpoints covered by permission tests (role and object level)
+[ ]
+Rate limits and lockout verified under test
+[ ]
+Embeddings encrypted; key stored outside the database
+[ ]
+Evidence purge job tested end to end
+[ ]
+Backups running and one restore completed
+[ ]
+TLS, headers and firewall verified with an external scanner
+[ ]
+Dependency and APK scans clean or risks accepted in writing
+[ ]
+Friendly attack session completed and findings closed
+[ ]
+Breach response contacts and steps written down
+[ ]
+
+--- PAGE 29 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 29
+Item
+Status
+Data-protection officer or legal review done
+[ ]
+
+--- PAGE 30 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 30
+8. Implementation Plan
+Build in thin vertical slices so there is a working system after every phase, and leave the riskiest
+part (face matching) for a point where everything around it is stable and can be tested properly.
+8.1 Approach
+  Two-week sprints with a demo at the end of each. Scope is frozen to the MVP list in section 3.
+ Git with short-lived feature branches, pull requests and CI on every push (lint, tests, build).
+ Backend first, because both clients depend on it. Web dashboard and Android app can then proceed in
+parallel if there is more than one developer.
+ A seeded demo dataset (one class, 20 fake students) from week 1, so every screen can be shown at any time.
+ Ask real users early: show lecturers the dashboard and students the app in week 6, not week 20.
+8.2 Phases and timeline
+ 1
+2
+3
+4
+5
+6
+7
+8
+9
+10
+11
+12
+13
+14
+15
+16
+17
+18
+19
+20
+21
+22
+23
+24
+P0  Foundations
+W1-2
+P1  Backend core
+W3-5
+P2  Lecturer web dashboard
+W6-7
+P3  Student app core
+W8-10
+P4  Location and device trust
+W11-12
+P5  Face and liveness
+W13-16
+P6  Reports and resilience
+W17-18
+P7  Hardening and testing
+W19-20
+Pilot (one class, then department)
+W21-24
+Week
+Figure 7. Timeline. A single developer should plan for the longer end of each range; with a team, phases P2 and P3 can overlap.
+Phase
+Weeks
+Work
+Exit criteria
+P0 Foundations
+1-2
+Requirements sign-off, this design document, repo and CI,
+Docker Compose stack, consent text draft, seed data, agree
+photo-release and retention rules, choose face model.
+Stack runs locally with one
+command; open decisions
+logged.
+P1 Backend core
+3-5
+Accounts and email codes, instant lecturer access with
+admin review list, student registration, classes, roster import
+with matching, photo-release rules, scheduled sessions with
+location and radius, rotating codes, basic check-in (code
+only), audit log, OpenAPI docs.
+A session can be run end to end
+through the API with automated
+tests.
+P2 Lecturer web
+6-7
+Register and sign in, class and roster screens with matching
+results, Confirm and Dispute, session scheduling with map
+pin and radius, QR display, live roster (WebSocket), admin
+console.
+A lecturer can run a session
+from a browser.
+P3 Student app
+core
+8-10
+Login, registration with face capture (stored; matching
+comes in P5), device key, my classes, photo requests, QR
+scan, session join, result and history screens.
+A student can mark attendance
+from a real phone (code only, no
+face yet).
+P4 Location and
+device trust
+11-12
+Geofence and mock-location checks, Play Integrity, signed
+challenges, duplicate-device rule, flag handling.
+Spoofed location and
+non-registered device are
+caught in tests.
+P5 Face and
+liveness
+13-16
+ML Kit liveness prompts, embedding service, duplicate-face
+check, match bands, wide-photo handling, review queue
+with side-by-side photos, Finalize.
+Measured false-accept and
+false-reject rates on a small test
+group.
+
+--- PAGE 31 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 31
+Phase
+Weeks
+Work
+Exit criteria
+P6 Reports and
+resilience
+17-18
+Session and course reports, PDF and Excel export, manual
+marking, offline queue, push notifications (if time).
+Lecturer can export a full
+semester report.
+P7 Hardening and
+testing
+19-20
+Security review, load test, device matrix, usability sessions,
+documentation, Play Store internal testing track.
+Pre-pilot checklist (section 7.8)
+complete.
+Pilot
+21-24
+One class, then one department. Collect metrics and
+feedback, tune thresholds, fix issues.
+Success metrics in section 8.6
+met or explained.
+8.3 First sprint checklist
+  Create the repository with api/, dashboard/, mobile/ and infra/ folders and a README that explains how to
+run everything.
+ Write the Docker Compose file and get Django, PostgreSQL and Redis running locally.
+ Add CI that lints and runs tests on every push.
+ Build the user model, role field and email-code login as the first vertical slice, with tests.
+ Write the consent text and the privacy notice draft and send them to the institution for comment.
+ Meet the data-protection officer or supervisor to settle photo-release, consent and retention rules.
+8.4 Repository layout
+ attendance-system/
+  api/                 Django project
+    accounts/          users, OTP, devices, consent
+    academics/         classes, rosters, enrolments
+    sessions_app/      sessions, rotating codes, challenges, live feed
+    attendance/        verification pipeline, records, review, reports
+    biometrics/        enrolment, embeddings, matching (behind an interface)
+    audit/             audit log, retention jobs
+  dashboard/           React + TypeScript lecturer and admin web app
+  mobile/              Flutter student app
+    lib/platform/      attestation, keystore, biometric unlock (per-platform adapters)
+  infra/               docker-compose, nginx, backup scripts, CI workflows
+  docs/                this document, API reference, runbooks
+8.5 Testing strategy
+ Level
+What is tested
+Tools
+Unit
+Verification rules, code rotation, roster validation, status
+assignment
+pytest, Flutter test
+API integration
+Full check-in flow including every error path and permission rule
+pytest with DRF client, Postman or
+Newman
+Mobile
+Camera and liveness flow, offline queue, device binding
+Flutter integration tests, real low-end
+phones
+Load
+150 concurrent check-ins; burst at session open
+Locust or k6
+Security
+Threat-table abuse cases, web and APK scans, dependency
+audit
+OWASP ZAP, MobSF, pip-audit, npm
+audit
+Biometric
+accuracy
+False-accept and false-reject across lighting, phones, skin
+tones, glasses; impostor attempts by consenting testers
+Evaluation script on a pilot test set
+Usability
+Unaided use by at least 10 students and 2 lecturers, timed
+Task timing, short questionnaire
+Acceptance
+A real class end to end with the lecturer
+Checklist in Appendix B
+
+--- PAGE 32 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 32
+8.6 Success metrics
+Targets to be calibrated during the pilot.
+Metric
+Target
+Time for a student to mark attendance
+Under 60 seconds (median)
+A class of 100 fully checked in
+Within 3 minutes of the session opening
+Genuine students passing without review
+At least 95% after tuning (false-reject rate under 5%)
+Impostor attempts accepted automatically
+Under 1% in controlled tests (false-accept rate)
+Lecturer time spent reviewing Needs-review marks
+Under 2 minutes per session
+Crash-free check-ins in the app
+At least 99%
+Lecturer time spent on attendance, compared with paper
+At least 80% less (measured in the pilot)
+8.7 Hosting and launch
+  Pilot hosting: one VPS with 2 vCPU and 4 GB RAM (the face model needs the memory), running the Docker
+Compose stack behind Nginx.
+ Where: choose a provider and region after measuring response times from campus. If the institution requires
+local data residency, use a local data centre.
+ Growth path: move PostgreSQL to a managed instance, run Celery workers on their own host, add a second
+API instance behind the proxy.
+ App distribution: internal testing track on Google Play for the pilot (and a direct APK for the first dry runs),
+then a closed or open release. The dashboard is served from the institution's domain.
+ Launch strategy: one lecturer and one class, fix what breaks, then a department, then the institution.
+8.8 Budget
+ Item
+Pilot estimate
+Notes
+VPS (2 vCPU, 4 GB RAM)
+USD 15 to 25 per month
+Sized for the face model. Prices vary by provider;
+check current rates.
+Domain name
+USD 10 to 15 per year
+Or a subdomain of the institution's domain at no cost.
+Object storage and backups
+USD 1 to 5 per month
+Registration portraits, attendance photos (retention),
+exports and encrypted backups.
+Transactional email
+USD 0 to 10 per month
+Free tiers usually suffice for a pilot. Check the daily cap
+against class size.
+Map tiles for the location pin
+USD 0
+OpenStreetMap tiles are fine for a pilot. Heavy use
+needs a tile provider.
+WhatsApp Business messages
+Not in the pilot
+Deferred. Needs provider approval and
+per-conversation fees. Lecturers can paste the session
+link into a chat by hand.
+Google Play developer account
+USD 25 one time
+Needed to use the internal testing track.
+Push, ML Kit, face models, Play
+Integrity, GitHub, Sentry free tier
+USD 0
+Check current free quotas as usage grows.
+Apple Developer Program
+USD 99 per year
+Only when an iOS app is added.
+Total running cost
+About USD 20 to 40 per
+month
+Plus the one-time Play fee. Estimates only; verify
+before committing.
+Ways to keep the cost down
+  Use open-source face recognition. Pay-per-scan cloud services become expensive quickly at class scale.
+
+--- PAGE 33 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 33
+ Run face detection and liveness prompts on the phone, so the server only does the matching.
+ Compress photos, and delete attendance photos after the retention period.
+ Use student programmes and cloud credits where available (for example the GitHub Student Developer Pack).
+ Do not buy hardware: students' phones are the scanners.
+8.9 Beyond Android and one institution
+  Keep the rules on the server. Thresholds, windows and reports live in the API, so every client behaves the
+same.
+ Wrap platform-specific pieces (attestation, key storage, biometric unlock, push) behind small interfaces. iOS
+later swaps in App Attest, Keychain or Secure Enclave and APNs.
+ Choose portable model formats (ONNX or TFLite) so the same face model runs on both platforms.
+ Version the API and document it, so a new client, such as iOS or a kiosk, needs no server changes.
+ Multi-institution readiness: the institution_id column, per-institution settings (threshold, retention, branding)
+and no hard-coded school names.
+ Internationalisation from the start: keep all text in resource files so other languages can be added.
+
+--- PAGE 34 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 34
+9. Screen Layouts
+Low-fidelity wireframes for every main screen in the first release. They show structure, content and
+key actions; colours, icons and final text will be refined in the visual design pass.
+9.1 Student app (Android)
+9:41
+A
+Class Attendance
+Sign in with your index number
+Index number
+5231xxxx
+Password
+**********
+Log in
+New here? Register
+Forgot password?
+ S1 Login
+Index number and password. New students go
+ to Register.
+9:41
+<
+Register
+Full name
+Ama Boateng
+Index number
+5231001
+Email
+ama@example.com
+Code sent. Enter the 6 digits.
+4
+8
+2
+Password
+**********
+I consent to my face photo being used and
+shown to my lecturers
+Continue to face capture
+ S2 Register
+Name, index number, email code, password
+ and consent. No class is needed.
+9:41
+<
+Face capture
+Step 2 of 4: turn your head slightly to the left
+Turn left
+Good light, no cap or sunglasses, only one face.
+This photo is shown to lecturers who add you to
+ a class.
+Capture
+ S3 Face capture
+Guided poses with a liveness prompt. Becomes
+ the registration photo.
+9:41
+<
+My classes
+Level 300 · Semester 1
+Photo request
+Dr. Mensah asks to see your
+registration photo.
+CS 305 Computer Networks
+Dr. Mensah  ·  LT2  ·  10:00
+Open now
+CS 311 Databases
+Mrs. Owusu  ·  no session today
+Idle
+Not in a class yet? Classes appear
+when your lecturer adds you. Contact
+your lecturer.
+Classes
+History
+Profile
+ S4 My classes
+Built from lecturer rosters. Empty state says to
+ contact the lecturer.
+9:41
+<
+Photo request
+Dr. Mensah, CS 305
+added a row with your index number
+but a different email.
+If you approve, he sees your registration
+photo, name and index number. You can still
+check in if you decline.
+Roster email: kwame.a@mail.com
+Your email: ama@example.com
+Decline
+Approve
+Not you? Tell the administrator.
+ S5 Photo request
+Shown when only the index number matched.
+ The student decides.
+9:41
+<
+Join session
+CS 305 Computer Networks
+Dr. Mensah
+Room LT2 · 10:00 to 10:15
+Session ID 7C1E
+Scan QR code
+or type the code
+Session code
+K7Q-2XP
+Marking attendance as
+Ama Boateng · 5231xxxx
+Continue
+ S6 Join session
+Class details first, then QR or code, then
+ identity confirmation.
+
+--- PAGE 35 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 35
+9:41
+<
+Verify it is you
+Blink twice
+Device OK
+Location
+Time left 0:58. Keep your face in the oval and
+the classroom behind you. The photo is taken
+ automatically.
+Cancel
+ S7 Selfie and liveness
+Random prompt. Wide frame so the room is
+ visible. Location is read in the background.
+9:41
+Present
+CS 305 · 10:02 AM
+Face: verified
+Device: registered
+Location: near the classroom
+If a check fails the result reads "Sent
+to your lecturer for review" and the
+record shows as Needs review.
+Done
+ S8 Result
+Present or Needs review, with a plain-language
+ reason.
+9:41
+<
+CS 305 attendance
+87%
+13 of 15 sessions · minimum 75%
+24 Nov
+Present
+17 Nov
+Review
+10 Nov
+Present
+03 Nov
+Absent
+27 Oct
+Excused
+Classes
+History
+Profile
+ S9 History
+Percentage per course and a list of sessions.
+9:41
+<
+Check-in
+No connection
+Your check-in is saved on this phone
+and will be sent as soon as you are
+back online.
+CS 305 Computer Networks
+Saved 10:02  ·  waiting to send
+Queued
+Retry now
+Phone problem?
+Dead battery or lost phone: your
+lecturer can mark you manually, with a
+reason.
+ S10 Offline and fallback
+Queued check-ins and the manual-mark route.
+9:41
+<
+Profile
+Ama Boateng
+Index 5231001 · ama@example.com
+Registration photo
+Confirmed by 2 lecturers
+Active
+This phone
+Registered 12 Nov
+Bound
+Re-capture photo
+Request new phone
+Log out
+Classes
+History
+Profile
+ S11 Profile
+Photo status, bound phone, re-capture and
+ new-phone request.
+9:41
+<
+Index number taken
+5231001 is already registered
+If this is your index number, claim it.
+You will verify your email and capture
+your face.
+This index number is mine
+The administrator will check you in person,
+with your student ID card. Until then, your
+lecturer can mark you manually.
+ S12 Index number taken
+Claim flow that opens a dispute for the
+ administrator.
+Student app design notes
+  One task per screen. The check-in path from "My classes" to the result is five taps or fewer.
+ Always show which class and identity the student is marking for before the camera opens.
+ A Needs-review result reads "sent to your lecturer for review", not as an accusation.
+ Large touch targets and high contrast for crowded, bright lecture halls.
+
+--- PAGE 36 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 36
+9.2 Lecturer dashboard and admin console (web)
+ attendance.example.edu
+Lecturer register
+Staff ID
+TTU-0412
+Phone
+024 123 4567
+Institutional email
+name@school.edu.gh
+Full name
+Dr. Kwesi Mensah
+Departments (one or more)
+Computer Science, IT
+Create account and start
+Access is instant. The admin reviews accounts later.
+ L1 Register
+Staff ID, email, name, phone and departments. Access is instant.
+attendance.example.edu
+Attendance
+Classes
+Sessions
+Reports
+Settings
+My classes
++ New class
+Course
+Level
+Size
+Last
+Avg
+CS 305 Computer Networks
+300
+96
+24 Nov
+89%
+CS 411 Distributed Sys.
+400
+74
+21 Nov
+92%
+CS 215 Discrete Maths
+200
+133
+20 Nov
+81%
+3
+classes
+303
+on rosters
+1
+session open
+ L2 My classes
+All classes with size, last session and average attendance.
+attendance.example.edu
+Attendance
+Classes
+Sessions
+Reports
+Settings
+New class
+Department
+Computer Science
+Programme
+BSc IT
+Level
+300
+Semester / year
+1  2026/27
+Course (pick a previous one or type)
+CS 305 Computer Networks
+Cancel
+Next: upload roster
+ L3 Create class
+Department, programme, level, course (learned list), semester and year.
+attendance.example.edu
+Attendance
+Classes
+Sessions
+Reports
+Settings
+Upload roster · CS 305
+Drop Excel or CSV here  ·  template
+78 matched
+12 need approval
+5 invited
+1 conflict
+Index
+Name
+Email
+Link status
+5231001
+A. Boateng
+ama@mail.com
+Matched
+5231017
+K. Asare
+kofi@mail.com
+Needs approval
+5231040
+E. Mensah
+efua@mail.com
+Invited
+5231055
+Y. Darko
+two emails
+Conflict: choose
+Edit rows
+Confirm roster (95)
+ L4 Roster upload and matching
+Editable preview with link status per row and conflicts.
+attendance.example.edu
+Attendance
+Classes
+Sessions
+Reports
+Settings
+CS 305 Computer Networks · Level 300
+ Overview
+Roster
+Sessions
+Reports
+96
+roster
+84
+registered
+81
+face-enrolled
+12
+to confirm
+Start attendance session
+Recent sessions
+Mon 24 Nov  ·  81 present
+3 review
+Mon 17 Nov  ·  85 present
+finalised
+ L5 Class page
+Roster, registered and face-enrolled counts, sessions and reports.
+attendance.example.edu
+Attendance
+Classes
+Sessions
+Reports
+Settings
+Identity check · CS 305
+ Ph..
+Name, index
+Phone
+Decision
+Ama Boateng
+5231001
+024 123 4567
+Confirm
+Dispute
+Kofi Asare
+5231002
+020 765 4321
+Confirm
+Dispute
+Yaw Darko
+5231003
+055 111 2233
+Confirm
+Dispute
+Photos appear only for rows matched on index and email, or
+approved by the student. Each view is logged.
+ L6 Identity check
+Registration photo, name, index and phone. Confirm or Dispute.
+
+--- PAGE 37 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 37
+attendance.example.edu
+Attendance
+Classes
+Sessions
+Reports
+Settings
+New attendance session
+Class / topic
+CS 305  Transport
+Date and time
+Tue 10:00-10:15
+Venue (previous or typed)
+LT2
+Code
+Rotating
+drag pin to the room
+Room 50
+Building 100
+Campus 300+
+accuracy 35 m
+Expected students 96 · registered 84 · face-enrolled 81
+Save for later
+Open session
+ L7 Schedule or start session
+Time frame, code mode, venue, map pin, radius presets, accuracy and
+ counts.
+attendance.example.edu
+Attendance
+Classes
+Sessions
+Reports
+Settings
+Live · CS 305, 10:04
+K7Q-2XP
+new code in 0:31
+In 62 / 96
+Review 3
+Ama Boateng
+10:02
+Present
+Kofi Asare
+10:03
+Present
+Yaw Darko
+10:04
+Review
+Efua Mensah
+10:04
+Present
+Close session
+Share link
+ L8 Live session
+Rotating QR for the projector, session link and live names as students
+ check in.
+attendance.example.edu
+Attendance
+Classes
+Sessions
+Reports
+Settings
+Review · 3 need review
+ Student
+Reg.
+Today
+Why
+Set status
+Y. Darko
+Face: middle
+score 0.52
+Present
+Absent
+Excused
+A. Boateng
+Outside 100 m
+acc. 180 m
+Present
+Absent
+Excused
+K. Asare
+Face: low
+same phone x2
+Present
+Absent
+Excused
+Finalize session
+ L9 Review and finalize
+Registration and attendance photos side by side. Set the status, then
+ Finalize.
+attendance.example.edu
+Attendance
+Classes
+Sessions
+Reports
+Settings
+Attendance report · CS 305
+75% line
+attendance per session
+Students below 75%
+ Student
+Attended
+Percent
+Kwame Ofori
+9 / 14
+64%
+Nana Yaw
+10 / 14
+71%
+Export PDF
+Export Excel
+ L10 Reports
+Attendance per session, students below the threshold, PDF and Excel.
+attendance.example.edu
+Attendance
+Lecturers
+Disputes
+Lists
+Audit log
+Lecturer accounts · not yet reviewed (2)
+ Name
+Staff ID
+Action
+Dr. K. Mensah
+TTU-0412
+Keep
+Remove
+Mr. P. Addo
+unknown-77
+Keep
+Remove
+Lists
+Departments 6 · Programmes 18 · Courses learned 41 (3 look like
+duplicates) · Locations learned 12
+Merge duplicates
+No student list is held here.
+ L11 Admin console
+Lecturer review and removal, learned lists. No student list.
+attendance.example.edu
+Attendance
+Lecturers
+Disputes
+Lists
+Audit log
+Identity dispute · index 5231001
+Raised by Dr. Mensah. A second person claims the same index
+number.
+Registered first
+Claimant
+Compare both people and their student ID cards in person.
+Reassign index
+Keep registration
+Both photos are visible only here, and the view is logged.
+ L12 Identity dispute
+Both photos for the in-person decision. Visible only here.
+Dashboard design notes
+  The live session screen is designed to be projected: a large QR code, the typed code and session ID, and a
+countdown to the next change.
+
+--- PAGE 38 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 38
+ The review screen puts the registration photo and the wide attendance photo side by side, with the reason and
+one-tap decisions.
+ The location step defaults to 100 m and never blocks starting a session. A poor reading shows a warning, not
+an error.
+ Every destructive action (close, remove, dispute, finalise) asks for confirmation and is written to the audit log.
+9.3 Navigation map
+ Surface
+Navigation
+Student app
+Login or Register > Face capture > My classes (or "contact your lecturer") > Join session > Selfie and
+liveness > Result. Bottom tabs: Classes, History, Profile. Photo requests appear as a notice on My
+classes.
+Lecturer dashboard
+Register or sign in > My classes > Class page (Overview, Roster, Sessions, Reports) > Roster and
+identity check > New session > Live session > Review and finalise. Sidebar: Classes, Sessions,
+Reports, Settings.
+Admin console
+Lecturers, Disputes, Lists, Devices, Audit log. Available only to administrator accounts.
+
+--- PAGE 39 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 39
+10. Risks and Decisions
+10.1 Risk register
+ Risk
+Likelihood
+Impact
+Mitigation
+Impostor registers under a classmate's
+index number
+Medium
+High
+Duplicate-face check; index and email match for
+photo release; lecturer Confirm or Dispute;
+in-person resolution by the admin.
+A fake lecturer collects student photos
+Medium
+High
+Release only on index and email match; student
+approval otherwise; release log and harvest alerts;
+admin review and removal.
+Face matching less accurate in poor
+light or across skin tones
+Medium
+High
+Test on a diverse group; send to review instead of
+refusing; calibrate thresholds on local data; manual
+fallback.
+Laptop or indoor GPS is inaccurate
+High
+Low
+Geofence is only a backup. Accuracy warning,
+movable pin, generous radius. Never makes a
+student Absent.
+A shared static code defeats the check
+Medium
+Medium
+Rotating code is the default. A static code is marked
+lower security. The wide photo shows the room.
+Roster collected by Google Form
+contains typos or false entries
+High
+Medium
+Editable preview, matching checks, conflict
+handling, lecturer Confirm.
+Low-end phones and weak cameras
+High
+Medium
+Test on cheap devices; quality hints; borderline
+cases go to review.
+Network congestion when a full class
+checks in at once
+Medium
+Medium
+Small payloads, offline queue, load testing, scalable
+workers.
+Privacy or legal non-compliance
+(photos kept, lecturers see portraits)
+Medium
+High
+Consent that names the photo release,
+minimisation, retention limits, access logging,
+data-protection officer sign-off, Commission
+registration.
+Lecturers do not adopt it
+Medium
+High
+Start a session in under a minute; pilot with willing
+lecturers; one-page guide; manual fallback.
+Messy course and location lists from
+free typing
+High
+Low
+Lists learn from use; admin merges duplicates.
+Scope creep (WhatsApp, OCR, Word
+and PDF import)
+High
+Medium
+Frozen MVP list; those go to P2 or later.
+Only one developer who knows the
+system
+Medium
+Medium
+Documentation, tests, one-command setup, a
+handover guide.
+Pretrained face model licence restricts
+use
+Medium
+Medium
+Check the licence in P0; keep matching behind an
+interface so the model can be swapped.
+Email limits slow down notifications
+Medium
+Medium
+Transactional provider; stagger sends; resend
+option; push as a second channel.
+10.2 Decisions agreed in the design discussion
+ Topic
+Decision
+Student records
+Only each lecturer's roster. The administrator and the institution hold and upload no student list.
+Lecturer sign-up
+Instant access with staff ID, institutional email, name, phone and departments. The administrator
+reviews later and removes non-staff.
+Student sign-up
+Open registration with index number, email code, password, consent and a face capture. If in no class,
+the app says to contact the lecturer.
+
+--- PAGE 40 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 40
+Topic
+Decision
+Registration photo
+Delivered to the lecturer automatically only on an index and email match. Otherwise the student
+approves. The lecturer confirms or disputes.
+Disputes
+Go to the administrator, who resolves them in person.
+Attendance photo
+Wider frame with the background, kept for a retention period. The face crop is used for matching.
+Session code
+Rotating by default. A static code is allowed and marked lower security.
+Geofence
+Backup signal. Lecturer allows location each session. Default radius 100 m, presets up to Campus,
+adjustable up to 500 m. Never makes anyone absent.
+Statuses
+Present, Needs review, Absent, Excused. Late is an optional setting. A Finalize step locks the sheet.
+Roster formats
+Excel and CSV first. Word and PDF tables next, with an editable preview. Scanned PDFs later.
+Notifications
+Email and push. WhatsApp deferred; the lecturer can share the session link by hand.
+Lists
+The administrator keeps departments and programmes. Courses and locations are learned from
+lecturers and tidied by the administrator.
+10.3 Decisions still to settle
+ Decision
+Options
+Recommendation
+Needed
+by
+Retention of registration
+portrait and attendance
+photos
+Until graduation; one
+semester; 90 days
+Portrait until the student leaves or asks for
+deletion; attendance photos one semester.
+Confirm with the data-protection officer.
+P0
+Who owns the administrator
+role
+Department ICT; registrar;
+project team
+Department ICT
+P0
+Face model and licence
+InsightFace models;
+dlib-based library; other open
+models
+Check licences; prototype two options
+P0 to P5
+Staff-email check at lecturer
+sign-up
+Any email; institutional domain
+only
+Accept any email with a staff ID, flag
+non-institutional domains for early admin review
+P1
+Late status
+Off; on with cut-off
+Off by default, available per session
+P2
+Face-match policy for the
+middle band
+Auto-refuse; send to review
+Send to review. Never fail someone without a
+human decision.
+P5
+Attendance threshold
+Fixed 75%; configurable per
+class
+Configurable, default 75%
+P2
+Dispute procedure
+Office hours; appointment
+A named admin contact and a weekly slot;
+interim manual marking for the student
+P1
+WhatsApp notifications
+Skip; Business API provider
+Defer until the pilot shows email and push are
+not enough
+P6
+Hosting region
+Overseas VPS; local data
+centre
+Measure latency from campus; consider local
+hosting for data residency
+P0
+
+--- PAGE 41 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 41
+Appendix A. Roster Template
+Lecturers usually collect this data with a Google Form shared by the class representative over a set time frame,
+then download the answers as Excel or CSV and upload the file. A template with the columns below can be
+downloaded from the dashboard, but a form export with similar column names is mapped automatically, and the
+preview is editable before anything is saved.
+Column
+Rule
+Example
+full_name
+Required. 2 to 100 characters.
+Ama Boateng
+index_number
+Required. The matching key. Unique within the file. Digits and
+letters only.
+5231001
+phone
+Optional but recommended. Normalised to international format
+(+233...).
+0241234567
+email
+Required. Valid format. Must equal the student's verified email for
+the photo to release automatically.
+ama.boateng@example.com
+full_name,index_number,phone,email
+Ama Boateng,5231001,0241234567,ama.boateng@example.com
+Kofi Asare,5231002,0207654321,kofi.asare@example.com
+Yaw Darko,5231003,0551112233,yaw.darko@example.com
+Preview outcomes
+  Errors block that row until fixed: missing index number, malformed email, duplicate row.
+ Conflicts: the same index number twice with different emails. The lecturer chooses the correct row.
+ Warnings allow the row: a name that differs from the registered name, a phone number that cannot be
+normalised.
+ Link status per row after matching: matched, needs student approval, invited (not registered yet).
+ The lecturer sees counts (roster, registered, face-enrolled), can edit cells in the preview, and confirms to save.
+Students can be added or removed later.
+Later formats
+  Word and PDF tables use the same preview: the table is extracted, columns are mapped by the lecturer, and
+the file is never saved until confirmed.
+ Scanned PDFs need OCR, so every row is shown for correction before matching.
+
+--- PAGE 42 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 42
+Appendix B. Definition of Done
+ Area
+Done when
+Status
+Lecturer
+Can register and start at once, create a class, upload a roster with errors fixed, see photos,
+confirm or dispute, run a session with a location pin, review marks, finalise and export a report.
+[ ]
+Student
+Can register with a face capture, see "contact your lecturer", find the class once added,
+approve a photo request, mark attendance with the QR and a selfie, and see the result and
+history.
+[ ]
+Identity
+Photo releases only on index and email match; duplicate-face check works; a dispute locks
+check-in and reaches the admin; re-capture stays pending.
+[ ]
+Verification
+All nine checks run in order. Hard stops refuse; soft failures create Needs-review records with
+reasons.
+[ ]
+Anti-fraud
+Forwarded code, borrowed account, photo spoof, fake GPS, shared device and guessed-roster
+harvesting are each caught in tests.
+[ ]
+Resilience
+Offline check-ins sync. Manual marks work. Session can be extended. A session works with no
+location.
+[ ]
+Reports
+PDF and Excel exports match the on-screen data; below-threshold list is correct.
+[ ]
+Security
+Pre-pilot checklist in section 7.8 complete.
+[ ]
+Performance
+150 simulated check-ins in 3 minutes with no errors; single check-in under 5 seconds on 4G.
+[ ]
+Operations
+Backups tested, monitoring and alerts live, runbook written.
+[ ]
+Documentation
+API reference, setup guide, user guides for students, lecturers and the administrator, handover
+notes.
+[ ]
+Appendix C. Glossary
+ Term
+Meaning
+Biometric
+A measurable body trait, here the face, used to confirm who someone is.
+Embedding (faceprint)
+A list of numbers produced by a model from a face image. Two images of the same person give
+similar embeddings.
+Liveness
+A check that a real person is in front of the camera, for example by asking them to blink or turn
+their head.
+False accept (FAR)
+The system accepts someone who is not the enrolled person. Lower is better for security.
+False reject (FRR)
+The system rejects a genuine student. Lower is better for convenience.
+Geofence
+A virtual boundary around a location. Here a backup signal that the student is near the venue.
+Rotating code
+A session code that changes every few seconds, so old copies stop working.
+Registration photo
+The portrait captured when a student registers. Released to a lecturer only through a photo
+release.
+Photo release
+The act of showing a student's registration photo to one lecturer, automatically on an index and
+email match or after the student approves. Always logged.
+Confirm or Dispute
+The lecturer's decision on whether a registration photo is the student they know.
+Duplicate-face check
+A comparison at registration that detects the same face under two index numbers.
+Android Keystore
+Secure storage on the phone that holds a private key that cannot be copied out.
+
+--- PAGE 43 ---
+Biometric Class Attendance System  |  Development Build Document
+v1.1
+25 November 2026
+Page 43
+Term
+Meaning
+Play Integrity API
+A Google service that reports whether the app is genuine and running on a genuine, unmodified
+device.
+Challenge (nonce)
+A one-time random value issued by the server and signed by the phone, so a captured request
+cannot be replayed.
+OTP
+One-time password, here a 6-digit code sent by email.
+JWT
+JSON Web Token, a signed token used to prove who is calling the API.
+Roster
+The list of students in one class, kept by the lecturer.
+Needs review
+An attendance record that needs the lecturer's decision before it counts.
+Finalize
+The lecturer's closing step that locks the attendance sheet.

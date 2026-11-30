@@ -156,7 +156,7 @@ export interface StoredRecord {
   id: string;
   sessionId: string;
   rosterStudentId: string;
-  status: "present" | "needs_review" | "absent" | "excused";
+  status: "present" | "late" | "needs_review" | "absent" | "excused";
   markedAt: Date | null;
   flags: string[];
   note: string | null;

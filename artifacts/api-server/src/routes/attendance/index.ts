@@ -12,9 +12,9 @@ const router: IRouter = Router();
 router.use(authRouter);
 router.use(adminReferenceRouter);
 router.use(adminRouter);
+router.use(studentRouter);
 router.use(classesRouter);
 router.use(sessionsRouter);
 router.use(overviewRouter);
-router.use(studentRouter);
 
 export default router;

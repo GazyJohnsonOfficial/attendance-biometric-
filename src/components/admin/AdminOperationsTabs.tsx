@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, Check, Edit3, Eye, KeyRound, LockOpen, RefreshCw, ShieldAlert,
-  Smartphone, UserCheck, UserX, X, Camera,
+  Smartphone, UserCheck, UserX, X, Camera, GitMerge,
 } from 'lucide-react';
 import { customFetch } from '@/api-client-react/custom-fetch';
 import { getStudentPhotoUrl } from '@/lib/studentPhotos';
@@ -272,6 +272,92 @@ export function AdminLecturersTab({
               })}
             </tbody>
           </table>
+        </div>
+      </div>
+
+      {/* I5: Merge Duplicate Course Codes */}
+      <div className="surface overflow-hidden" data-testid="section-merge-courses">
+        <div className="border-b px-6 py-4">
+          <div className="flex items-center gap-2">
+            <GitMerge size={16} className="text-amber-700" />
+            <h2 className="font-serif text-lg font-bold">Merge Duplicate Course Codes (I5)</h2>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Use when the same course was entered with inconsistent codes (e.g. "CS305" vs "CS 305"). All sessions,
+            roster students, and attendance records are migrated to the target. The duplicate class is then archived.
+          </p>
+        </div>
+        <div className="p-6 space-y-4">
+          {mergeResult && (
+            <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-xs">
+              <Check size={15} className="mt-0.5 shrink-0 text-emerald-700" />
+              <div>
+                <p className="font-semibold text-emerald-800">{mergeResult.message}</p>
+                <p className="mt-1 text-emerald-700">
+                  {mergeResult.classesArchived} class(es) archived · {mergeResult.sessionsMigrated} sessions migrated ·{' '}
+                  {mergeResult.rosterRowsMoved} roster rows moved
+                </p>
+              </div>
+              <button type="button" onClick={() => setMergeResult(null)} className="ml-auto text-emerald-500 hover:text-emerald-700">
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          <div className="grid gap-4 sm:grid-cols-[1fr_auto_1fr_auto]">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Source (duplicate to remove)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. CS305"
+                value={mergeSource}
+                onChange={(e) => setMergeSource(e.target.value.toUpperCase())}
+                className="input w-full font-mono uppercase"
+                data-testid="input-merge-source"
+              />
+            </div>
+            <div className="flex items-end pb-0.5">
+              <span className="text-muted-foreground">→</span>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Target (keep this code)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. CS 305"
+                value={mergeTarget}
+                onChange={(e) => setMergeTarget(e.target.value.toUpperCase())}
+                className="input w-full font-mono uppercase"
+                data-testid="input-merge-target"
+              />
+            </div>
+            <div className="flex items-end">
+              <button
+                type="button"
+                disabled={!mergeSource.trim() || !mergeTarget.trim() || mergeCourseMutation.isPending}
+                onClick={() =>
+                  mergeCourseMutation.mutate({
+                    sourceCourseCode: mergeSource.trim(),
+                    targetCourseCode: mergeTarget.trim(),
+                  })
+                }
+                className="btn btn-primary whitespace-nowrap !px-5"
+                data-testid="btn-merge-courses"
+              >
+                {mergeCourseMutation.isPending ? (
+                  <RefreshCw size={14} className="animate-spin" />
+                ) : (
+                  <GitMerge size={14} />
+                )}
+                Merge Courses
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            ⚠ This action is irreversible without a manual restore. Run an encrypted backup snapshot first (Security &amp; Audit tab).
+          </p>
         </div>
       </div>
     </div>
@@ -727,6 +813,18 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
 }
 
 export function AdminIntegrityTab() {
+  const { toast } = useToast();
+  const qc = useQueryClient();
+
+  const [mergeSource, setMergeSource] = useState('');
+  const [mergeTarget, setMergeTarget] = useState('');
+  const [mergeResult, setMergeResult] = useState<{
+    sessionsMigrated: number;
+    rosterRowsMoved: number;
+    classesArchived: number;
+    message: string;
+  } | null>(null);
+
   const integrityQuery = useQuery({
     queryKey: ['admin-integrity'],
     queryFn: () =>
@@ -735,6 +833,31 @@ export function AdminIntegrityTab() {
         overrideByLecturer: any[];
         reopenLog: any[];
       }>('/api/admin/integrity'),
+  });
+
+  const mergeCourseMutation = useMutation({
+    mutationFn: (body: { sourceCourseCode: string; targetCourseCode: string }) =>
+      customFetch<any>('/api/admin/courses/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      }),
+    onSuccess: (data) => {
+      setMergeResult(data);
+      setMergeSource('');
+      setMergeTarget('');
+      qc.invalidateQueries({ queryKey: ['admin-integrity'] });
+      qc.invalidateQueries({ queryKey: ['admin-overview'] });
+      qc.invalidateQueries({ queryKey: ['admin-audit'] });
+      toast({ title: 'Course codes merged', description: data.message });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Merge failed',
+        description: err instanceof Error ? err.message : 'Unknown error',
+        variant: 'destructive',
+      });
+    },
   });
 
   const anomalies = integrityQuery.data?.sessionAnomalies ?? [];
@@ -847,6 +970,92 @@ export function AdminIntegrityTab() {
               ))
             )}
           </div>
+        </div>
+      </div>
+
+      {/* I5: Merge Duplicate Course Codes */}
+      <div className="surface overflow-hidden" data-testid="section-merge-courses">
+        <div className="border-b px-6 py-4">
+          <div className="flex items-center gap-2">
+            <GitMerge size={16} className="text-amber-700" />
+            <h2 className="font-serif text-lg font-bold">Merge Duplicate Course Codes (I5)</h2>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            Use when the same course was entered with inconsistent codes (e.g. "CS305" vs "CS 305"). All sessions,
+            roster students, and attendance records are migrated to the target. The duplicate class is then archived.
+          </p>
+        </div>
+        <div className="p-6 space-y-4">
+          {mergeResult && (
+            <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-xs">
+              <Check size={15} className="mt-0.5 shrink-0 text-emerald-700" />
+              <div>
+                <p className="font-semibold text-emerald-800">{mergeResult.message}</p>
+                <p className="mt-1 text-emerald-700">
+                  {mergeResult.classesArchived} class(es) archived · {mergeResult.sessionsMigrated} sessions migrated ·{' '}
+                  {mergeResult.rosterRowsMoved} roster rows moved
+                </p>
+              </div>
+              <button type="button" onClick={() => setMergeResult(null)} className="ml-auto text-emerald-500 hover:text-emerald-700">
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          <div className="grid gap-4 sm:grid-cols-[1fr_auto_1fr_auto]">
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Source (duplicate to remove)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. CS305"
+                value={mergeSource}
+                onChange={(e) => setMergeSource(e.target.value.toUpperCase())}
+                className="input w-full font-mono uppercase"
+                data-testid="input-merge-source"
+              />
+            </div>
+            <div className="flex items-end pb-0.5">
+              <span className="text-muted-foreground">→</span>
+            </div>
+            <div className="space-y-1.5">
+              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Target (keep this code)
+              </label>
+              <input
+                type="text"
+                placeholder="e.g. CS 305"
+                value={mergeTarget}
+                onChange={(e) => setMergeTarget(e.target.value.toUpperCase())}
+                className="input w-full font-mono uppercase"
+                data-testid="input-merge-target"
+              />
+            </div>
+            <div className="flex items-end">
+              <button
+                type="button"
+                disabled={!mergeSource.trim() || !mergeTarget.trim() || mergeCourseMutation.isPending}
+                onClick={() =>
+                  mergeCourseMutation.mutate({
+                    sourceCourseCode: mergeSource.trim(),
+                    targetCourseCode: mergeTarget.trim(),
+                  })
+                }
+                className="btn btn-primary whitespace-nowrap !px-5"
+                data-testid="btn-merge-courses"
+              >
+                {mergeCourseMutation.isPending ? (
+                  <RefreshCw size={14} className="animate-spin" />
+                ) : (
+                  <GitMerge size={14} />
+                )}
+                Merge Courses
+              </button>
+            </div>
+          </div>
+          <p className="text-[11px] text-muted-foreground">
+            ⚠ This action is irreversible without a manual restore. Run an encrypted backup snapshot first (Security &amp; Audit tab).
+          </p>
         </div>
       </div>
     </div>

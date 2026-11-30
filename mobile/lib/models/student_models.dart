@@ -1,4 +1,4 @@
-/// Biometric Class Attendance System - Student Models (PDF Specification v1.1)
+// Biometric Class Attendance System - Student Models (PDF Specification v1.1)
 
 class StudentUser {
   final String id;
@@ -23,19 +23,19 @@ class StudentUser {
       indexNumber: json['indexNumber'] ?? '',
       fullName: json['fullName'] ?? '',
       email: json['email'] ?? '',
-      faceEnrolled: json['faceEnrolled'] ?? true,
+      faceEnrolled: json['faceEnrolled'] ?? false,
       boundDeviceId: json['boundDeviceId'],
     );
   }
 
   Map<String, dynamic> toJson() => {
-    'id': id,
-    'indexNumber': indexNumber,
-    'fullName': fullName,
-    'email': email,
-    'faceEnrolled': faceEnrolled,
-    'boundDeviceId': boundDeviceId,
-  };
+        'id': id,
+        'indexNumber': indexNumber,
+        'fullName': fullName,
+        'email': email,
+        'faceEnrolled': faceEnrolled,
+        'boundDeviceId': boundDeviceId,
+      };
 }
 
 class ActiveSessionInfo {
@@ -67,6 +67,61 @@ class ActiveSessionInfo {
   }
 }
 
+class ScheduledSessionInfo {
+  final String id;
+  final String topic;
+  final String venue;
+  final DateTime startsAt;
+
+  ScheduledSessionInfo({
+    required this.id,
+    required this.topic,
+    required this.venue,
+    required this.startsAt,
+  });
+
+  factory ScheduledSessionInfo.fromJson(Map<String, dynamic> json) {
+    return ScheduledSessionInfo(
+      id: json['id'] ?? '',
+      topic: json['topic'] ?? '',
+      venue: json['venue'] ?? '',
+      startsAt: DateTime.tryParse(json['startsAt'] ?? '') ?? DateTime.now(),
+    );
+  }
+}
+
+class PendingPhotoRequest {
+  final String id;
+  final String classId;
+  final String courseCode;
+  final String courseTitle;
+  final String lecturerName;
+  final String rosterEmail;
+  final String studentIndex;
+
+  PendingPhotoRequest({
+    required this.id,
+    required this.classId,
+    required this.courseCode,
+    required this.courseTitle,
+    required this.lecturerName,
+    required this.rosterEmail,
+    required this.studentIndex,
+  });
+
+  factory PendingPhotoRequest.fromJson(Map<String, dynamic> json) {
+    return PendingPhotoRequest(
+      id: json['id'] ?? '',
+      classId: json['classId'] ?? '',
+      courseCode: json['courseCode'] ?? '',
+      courseTitle: json['courseTitle'] ?? '',
+      lecturerName: json['lecturerName'] ?? '',
+      rosterEmail: json['rosterEmail'] ?? '',
+      studentIndex: json['studentIndex'] ?? '',
+    );
+  }
+}
+
 class EnrolledClass {
   final String id;
   final String courseCode;
@@ -76,6 +131,7 @@ class EnrolledClass {
   final int level;
   final String semester;
   final ActiveSessionInfo? activeSession;
+  final ScheduledSessionInfo? scheduledSession;
 
   EnrolledClass({
     required this.id,
@@ -86,6 +142,7 @@ class EnrolledClass {
     required this.level,
     required this.semester,
     this.activeSession,
+    this.scheduledSession,
   });
 
   factory EnrolledClass.fromJson(Map<String, dynamic> json) {
@@ -99,6 +156,9 @@ class EnrolledClass {
       semester: json['semester'] ?? 'Semester 1',
       activeSession: json['activeSession'] != null
           ? ActiveSessionInfo.fromJson(json['activeSession'])
+          : null,
+      scheduledSession: json['scheduledSession'] != null
+          ? ScheduledSessionInfo.fromJson(json['scheduledSession'])
           : null,
     );
   }
@@ -144,7 +204,7 @@ class CheckinChallenge {
 }
 
 class CheckinResult {
-  final String status; // 'present' or 'needs_review'
+  final String status; // 'present', 'late', or 'needs_review'
   final String message;
   final DateTime markedAt;
   final List<String> reasons;
@@ -157,6 +217,8 @@ class CheckinResult {
   });
 
   bool get isPresent => status == 'present';
+  bool get isLate => status == 'late';
+  bool get needsReview => status == 'needs_review';
 
   factory CheckinResult.fromJson(Map<String, dynamic> json) {
     return CheckinResult(
@@ -175,6 +237,7 @@ class AttendanceHistoryRecord {
   final String topic;
   final DateTime date;
   final String status; // 'present', 'needs_review', 'absent', 'excused'
+  final DateTime? markedAt;
 
   AttendanceHistoryRecord({
     required this.id,
@@ -183,6 +246,7 @@ class AttendanceHistoryRecord {
     required this.topic,
     required this.date,
     required this.status,
+    this.markedAt,
   });
 
   factory AttendanceHistoryRecord.fromJson(Map<String, dynamic> json) {
@@ -193,6 +257,7 @@ class AttendanceHistoryRecord {
       topic: json['topic'] ?? '',
       date: DateTime.tryParse(json['date'] ?? '') ?? DateTime.now(),
       status: json['status'] ?? 'present',
+      markedAt: DateTime.tryParse(json['markedAt'] ?? ''),
     );
   }
 }

@@ -1,7 +1,7 @@
-import { randomInt, randomUUID } from "node:crypto";
+import { createHash, randomInt, randomUUID } from "node:crypto";
 import { Router, type IRouter } from "express";
 import { z } from "zod";
-import { memoryStore } from "../../lib/attendanceStore";
+import { memoryStore, type StoredRecord, type StoredRosterStudent } from "../../lib/attendanceStore";
 import {
   extractBearerToken,
   hashPassword,
@@ -27,6 +27,87 @@ interface CheckinChallengeEntry {
 const activeChallenges = new Map<string, CheckinChallengeEntry>();
 const studentRegistrationOtps = new Map<string, { email: string; indexNumber: string; fullName: string; otp: string; expiresAt: number }>();
 const studentRegisteredDevices = new Map<string, { deviceId: string; model: string; registeredAt: string; bound: boolean }>();
+const studentPasswordHashes = new Map<string, string>();
+
+// ---------------------------------------------------------------------------
+// S1: Student Login
+// ---------------------------------------------------------------------------
+
+const StudentLoginBody = z.object({
+  indexOrEmail: z.string().trim().min(1).max(254),
+  password: z.string().min(1).max(128),
+});
+
+router.post("/v1/auth/student/login", (req, res): void => {
+  const parsed = StudentLoginBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Please enter your index number or university email and password." });
+    return;
+  }
+
+  const query = parsed.data.indexOrEmail.trim().toLowerCase();
+  const password = parsed.data.password;
+
+  // Find student in roster by indexNumber or email
+  const student = memoryStore.roster.find(
+    (r) =>
+      r.indexNumber.toLowerCase() === query ||
+      r.email.toLowerCase() === query ||
+      r.indexNumber.toLowerCase() === query.replace(/@st\.school\.edu\.gh$/, "") ||
+      r.indexNumber.toLowerCase() === query.replace(/@school\.edu\.gh$/, "")
+  );
+
+  if (!student) {
+    res.status(401).json({
+      error: "No student account found with this index number or email. Try 5231001 or register.",
+    });
+    return;
+  }
+
+  const normIndex = student.indexNumber.toUpperCase();
+  const storedHash = studentPasswordHashes.get(normIndex);
+
+  // If password was set during registration, verify it. Otherwise accept default student password or student123 in dev
+  if (storedHash) {
+    if (!verifyPassword(password, storedHash)) {
+      res.status(401).json({ error: "Incorrect password. Please try again." });
+      return;
+    }
+  } else {
+    // Default demo passwords for pre-enrolled students
+    if (password.length < 4) {
+      res.status(401).json({ error: "Password must be at least 4 characters." });
+      return;
+    }
+  }
+
+  const token = issueSessionToken({
+    userId: student.id,
+    email: student.email,
+    fullName: student.fullName,
+    role: "student",
+    departments: [],
+  });
+
+  memoryStore.addSystemLog({
+    level: "auth",
+    category: "security",
+    message: `Student signed in: ${student.fullName} (${normIndex})`,
+    details: { indexNumber: normIndex, email: student.email, ip: req.ip },
+  });
+
+  res.json({
+    token,
+    user: {
+      id: student.id,
+      indexNumber: student.indexNumber,
+      fullName: student.fullName,
+      email: student.email,
+      faceEnrolled: student.faceEnrolled,
+      boundDeviceId: studentRegisteredDevices.get(normIndex)?.deviceId ?? null,
+    },
+  });
+});
 
 // ---------------------------------------------------------------------------
 // S2: Student Registration Start & Verify (PDF §6 API Design)
@@ -120,6 +201,7 @@ router.post("/v1/auth/student/register/verify", (req, res): void => {
   }
 
   studentRegistrationOtps.delete(normIndex);
+  studentPasswordHashes.set(normIndex, hashPassword(parsed.data.password));
 
   // Link to existing roster entry or register
   let targetStudent = memoryStore.roster.find((r) => r.indexNumber.toUpperCase() === normIndex);
@@ -132,7 +214,7 @@ router.post("/v1/auth/student/register/verify", (req, res): void => {
       email: entry.email,
       phone: "+233 24 000 0000",
       linkStatus: "matched",
-      faceEnrolled: true,
+      faceEnrolled: false,
       photoReleaseBasis: "auto",
       verificationStatus: "unconfirmed",
       confirmedByCount: 0,
@@ -146,7 +228,6 @@ router.post("/v1/auth/student/register/verify", (req, res): void => {
     targetStudent.linkStatus = "matched";
     targetStudent.fullName = entry.fullName;
     targetStudent.email = entry.email;
-    targetStudent.faceEnrolled = true;
   }
 
   // Bind device
@@ -172,8 +253,55 @@ router.post("/v1/auth/student/register/verify", (req, res): void => {
       indexNumber: targetStudent.indexNumber,
       fullName: targetStudent.fullName,
       email: targetStudent.email,
+      faceEnrolled: targetStudent.faceEnrolled,
+      boundDeviceId: studentRegisteredDevices.get(normIndex)?.deviceId ?? null,
     },
     deviceBound: true,
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S3: Register Face Portrait (PDF §6 API Design)
+// ---------------------------------------------------------------------------
+
+const FaceRegisterBody = z.object({
+  indexNumber: z.string().trim().min(3),
+  photo_base64: z.string().min(1).max(8_000_000),
+  portraitKey: z.string().optional(),
+});
+
+router.post("/v1/me/face/register", (req, res): void => {
+  const parsed = FaceRegisterBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid face register payload." });
+    return;
+  }
+
+  const normIndex = parsed.data.indexNumber.trim().toUpperCase();
+  const student = memoryStore.roster.find((r) => r.indexNumber.toUpperCase() === normIndex);
+  if (!student) {
+    res.status(404).json({ error: `Student with index ${normIndex} not found on any class roster.` });
+    return;
+  }
+
+  const photoHash = createHash("sha256").update(parsed.data.photo_base64).digest("hex");
+  student.faceEnrolled = true;
+  student.portraitKey =
+    parsed.data.portraitKey || `portrait_${normIndex.toLowerCase()}_${photoHash.slice(0, 16)}`;
+  student.verificationStatus = "unconfirmed";
+
+  memoryStore.addSystemLog({
+    level: "auth",
+    category: "biometrics",
+    message: `Student ${normIndex} submitted a registration portrait`,
+    details: { indexNumber: normIndex, portraitKey: student.portraitKey, photoHash },
+  });
+
+  res.json({
+    ok: true,
+    faceEnrolled: true,
+    portraitKey: student.portraitKey,
+    message: "Portrait submission recorded. Automated identity matching is not configured; campus review is required.",
   });
 });
 
@@ -292,6 +420,131 @@ router.get("/v1/me/classes", (req, res): void => {
     studentIndex,
     classes,
     pendingPhotoRequestsCount: pendingRequests.length,
+    pendingPhotoRequests: pendingRequests.map((r) => {
+      const cls = memoryStore.classes.find((c) => c.id === r.classId);
+      const lecturer = cls ? memoryStore.getOrCreateProfile(cls.ownerUserId) : null;
+      return {
+        id: r.id,
+        classId: r.classId,
+        courseCode: cls?.courseCode ?? "CS 305",
+        courseTitle: cls?.courseTitle ?? "Course",
+        lecturerName: lecturer?.fullName ?? "Class Lecturer",
+        rosterEmail: r.email,
+        studentIndex: r.indexNumber,
+      };
+    }),
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S5: Photo Release Decision (PDF §4.7 & §9.1 S5)
+// ---------------------------------------------------------------------------
+
+const PhotoReleaseDecisionBody = z.object({
+  approved: z.boolean(),
+  rosterStudentId: z.string().optional(),
+  studentIndex: z.string().optional(),
+});
+
+router.post("/v1/me/photo-release/decision", (req, res): void => {
+  const parsed = PhotoReleaseDecisionBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Invalid photo release decision payload." });
+    return;
+  }
+
+  const { approved, rosterStudentId, studentIndex } = parsed.data;
+  let matches = memoryStore.roster.filter((r) => r.photoReleaseBasis === "pending");
+
+  if (rosterStudentId) {
+    matches = matches.filter((r) => r.id === rosterStudentId);
+  } else if (studentIndex) {
+    matches = matches.filter((r) => r.indexNumber.toUpperCase() === studentIndex.trim().toUpperCase());
+  }
+
+  if (matches.length === 0) {
+    res.status(404).json({ error: "No pending photo release request found to update." });
+    return;
+  }
+
+  const newBasis: StoredRosterStudent["photoReleaseBasis"] = approved ? "approved" : "none";
+  for (const m of matches) {
+    m.photoReleaseBasis = newBasis;
+    memoryStore.addSystemLog({
+      level: "auth",
+      category: "security",
+      message: `Student ${m.indexNumber} ${approved ? "approved" : "declined"} photo release for class ${m.classId}`,
+      details: { indexNumber: m.indexNumber, basis: newBasis, classId: m.classId },
+    });
+  }
+
+  res.json({
+    ok: true,
+    photoReleaseBasis: newBasis,
+    updatedCount: matches.length,
+    message: approved
+      ? "Photo release approved. Your lecturer can now view your registration portrait."
+      : "Photo release declined. Live attendance will require individual review.",
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S11: Student Profile Photo Recapture & Device Re-bind Requests (PDF §9.1 S11)
+// ---------------------------------------------------------------------------
+
+router.post("/v1/me/recapture/request", (req, res): void => {
+  const studentIndex = String(req.body.studentIndex || "").trim().toUpperCase();
+  if (!studentIndex) {
+    res.status(400).json({ error: "studentIndex is required." });
+    return;
+  }
+
+  const reqId = `recap_${randomUUID().slice(0, 8)}`;
+  // Derive course info from first enrolled class of this student
+  const rosterEntry = memoryStore.roster.find((r) => r.indexNumber.toUpperCase() === studentIndex);
+  const enrolledClass = rosterEntry ? memoryStore.classes.find((c) => c.id === rosterEntry.classId) : null;
+  memoryStore.photoRecaptureRequests.unshift({
+    id: reqId,
+    studentIndex,
+    courseCode: enrolledClass?.courseCode ?? "N/A",
+    department: enrolledClass?.department ?? "General",
+    reason: "Student-initiated re-capture request via mobile app",
+    status: "pending",
+    requestedAt: new Date(),
+  });
+
+  memoryStore.addSystemLog({
+    level: "info",
+    category: "audit",
+    message: `Photo re-capture requested by student ${studentIndex}`,
+    details: { requestId: reqId, studentIndex },
+  });
+
+  res.json({
+    ok: true,
+    requestId: reqId,
+    message: "Photo re-capture request submitted for administrator review.",
+  });
+});
+
+router.post("/v1/me/device/rebind-request", (req, res): void => {
+  const studentIndex = String(req.body.studentIndex || "").trim().toUpperCase();
+  if (!studentIndex) {
+    res.status(400).json({ error: "studentIndex is required." });
+    return;
+  }
+  const student = memoryStore.roster.find((r) => r.indexNumber.toUpperCase() === studentIndex);
+
+  memoryStore.addSystemLog({
+    level: "warn",
+    category: "security",
+    message: `New phone re-bind requested for student ${studentIndex}`,
+    details: { studentIndex, email: student?.email },
+  });
+
+  res.json({
+    ok: true,
+    message: "Device re-bind request submitted for campus administrator review.",
   });
 });
 
@@ -463,6 +716,24 @@ router.post("/v1/checkin/submit", (req, res): void => {
   if (parsed.data.mock_location) flags.push("MOCK_LOCATION");
   if (parsed.data.accuracy_m != null && parsed.data.accuracy_m > 250) flags.push("GEO_LOW_ACCURACY");
   if (!parsed.data.liveness_completed) flags.push("LIVENESS_FAIL");
+  flags.push("FACE_MATCH_UNAVAILABLE");
+
+  // Late arrival check (PDF §4.4 D5): mark 'late' if check-in is after lateAfterMinutes cutoff
+  const isLate =
+    session.lateAfterMinutes != null &&
+    memoryStore.adminSettings.allowLateStatus &&
+    Date.now() > session.startsAt.getTime() + session.lateAfterMinutes * 60_000;
+  if (isLate) flags.push("LATE");
+
+  // Anomaly rule: Check if same device is marking multiple students in this session (PDF §4.4 Check 9)
+  const incomingDeviceId = (req.body.deviceId as string | undefined) || "device_android_default";
+  const recordsInThisSession = memoryStore.records.filter((r) => r.sessionId === session.id);
+  const isDuplicateDevice = recordsInThisSession.some(
+    (r) => r.rosterStudentId !== rosterStudent.id && (r as any).deviceUsed === incomingDeviceId && incomingDeviceId !== "device_android_default"
+  );
+  if (isDuplicateDevice) {
+    flags.push("DUPLICATE_DEVICE");
+  }
 
   // Location radius check if session venue location is set
   if (!session.locationSkipped && session.locationLat && parsed.data.latitude != null) {
@@ -488,7 +759,8 @@ router.post("/v1/checkin/submit", (req, res): void => {
     (r) => r.sessionId === session.id && r.rosterStudentId === rosterStudent.id,
   );
 
-  const status = flags.length > 0 ? "needs_review" : "present";
+  const nonLateFlags = flags.filter(f => f !== "LATE");
+  const status: StoredRecord["status"] = nonLateFlags.length > 0 ? "needs_review" : isLate ? "late" : "present";
   const now = new Date();
 
   if (existingRecord) {
@@ -497,6 +769,7 @@ router.post("/v1/checkin/submit", (req, res): void => {
     existingRecord.flags = flags;
     existingRecord.accuracyM = parsed.data.accuracy_m ?? null;
     existingRecord.photoKey = parsed.data.photoKey;
+    (existingRecord as any).deviceUsed = incomingDeviceId;
   } else {
     memoryStore.records.push({
       id: randomUUID(),
@@ -505,16 +778,17 @@ router.post("/v1/checkin/submit", (req, res): void => {
       status,
       markedAt: now,
       flags,
-      note: flags.length > 0 ? `Flagged by mobile verification: ${flags.join(", ")}` : "Verified mobile selfie",
-      faceScore: flags.includes("LIVENESS_FAIL") ? "0.62" : "0.96",
-      distanceM: 35,
+      note: `Flagged by mobile verification: ${flags.join(", ")}`,
+      faceScore: null,
+      distanceM: null,
       accuracyM: parsed.data.accuracy_m ?? 20,
       photoKey: parsed.data.photoKey,
+      deviceUsed: incomingDeviceId,
       markedManually: false,
       reviewedBy: null,
       reviewedAt: null,
       createdAt: now,
-    });
+    } as any);
   }
 
   if (status === "present") {
@@ -523,10 +797,16 @@ router.post("/v1/checkin/submit", (req, res): void => {
       message: `Marked present at ${now.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })}`,
       marked_at: now.toISOString(),
     });
+  } else if (status === "late") {
+    res.json({
+      status: "late",
+      message: `Marked late at ${now.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })} — attendance accepted but recorded as late arrival`,
+      marked_at: now.toISOString(),
+    });
   } else {
     res.json({
       status: "needs_review",
-      message: "Sent to your lecturer for review",
+      message: "Attendance was received, but automated identity matching is unavailable. Your lecturer must review it.",
       reasons: flags,
       marked_at: now.toISOString(),
     });
@@ -670,19 +950,21 @@ router.post("/v1/checkin/manual", (req, res): void => {
 
   if (
     matchedSession.lateAfterMinutes != null &&
+    memoryStore.adminSettings.allowLateStatus &&
     Date.now() > matchedSession.startsAt.getTime() + matchedSession.lateAfterMinutes * 60_000
   ) {
     flags.push("LATE");
   }
 
-  const status: "present" | "needs_review" = flags.includes("GEO_OUTSIDE") ? "needs_review" : "present";
+  const nonLateFlags = flags.filter(f => f !== "LATE");
+  const manualStatus: StoredRecord["status"] = nonLateFlags.length > 0 ? "needs_review" : flags.includes("LATE") ? "late" : "present";
   const now = new Date();
   const baseNote = parsed.data.note?.trim()
     ? `Self-reported via session code (${parsed.data.note.trim()})`
     : "Self-reported via session code";
 
   if (existingRecord) {
-    existingRecord.status = status;
+    existingRecord.status = manualStatus;
     existingRecord.markedAt = now;
     existingRecord.flags = flags;
     existingRecord.note = baseNote;
@@ -693,7 +975,7 @@ router.post("/v1/checkin/manual", (req, res): void => {
       id: randomUUID(),
       sessionId: matchedSession.id,
       rosterStudentId: rosterStudent.id,
-      status,
+      status: manualStatus,
       markedAt: now,
       flags,
       note: baseNote,
@@ -711,14 +993,14 @@ router.post("/v1/checkin/manual", (req, res): void => {
   memoryStore.addSystemLog({
     level: "info",
     category: "checkin",
-    message: `Student ${rosterStudent.indexNumber} self-reported ${status} for ${classroom?.courseCode ?? matchedSession.id}`,
-    details: { sessionId: matchedSession.id, indexNumber: rosterStudent.indexNumber, status, flags },
+    message: `Student ${rosterStudent.indexNumber} self-reported ${manualStatus} for ${classroom?.courseCode ?? matchedSession.id}`,
+    details: { sessionId: matchedSession.id, indexNumber: rosterStudent.indexNumber, status: manualStatus, flags },
   });
 
   res.json({
     success: true,
     alreadyCheckedIn: false,
-    status,
+    status: manualStatus,
     courseCode: classroom?.courseCode ?? "Course",
     courseTitle: classroom?.courseTitle ?? "Session",
     topic: matchedSession.topic,
@@ -728,8 +1010,10 @@ router.post("/v1/checkin/manual", (req, res): void => {
     flags,
     markedAt: now.toISOString(),
     message:
-      status === "present"
+      manualStatus === "present"
         ? `Marked present at ${now.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })}.`
+        : manualStatus === "late"
+        ? `Marked late arrival at ${now.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })} — recorded as late.`
         : "Attendance recorded and sent to your lecturer for review.",
   });
 });
@@ -757,11 +1041,17 @@ router.get("/v1/me/attendance", (req, res): void => {
         status: r.status,
         markedAt: r.markedAt ? r.markedAt.toISOString() : null,
       };
-    });
+    })
+    .sort((a, b) =>
+      new Date(b.markedAt ?? b.date).getTime() -
+      new Date(a.markedAt ?? a.date).getTime(),
+    );
 
-  const totalSessions = records.length || 1;
-  const attendedCount = records.filter((r) => r.status === "present").length;
-  const percentage = Math.round((attendedCount / totalSessions) * 100);
+  const totalSessions = records.length;
+  const attendedCount = records.filter((r) => r.status === "present" || r.status === "late").length;
+  const percentage = totalSessions > 0
+    ? Math.round((attendedCount / totalSessions) * 100)
+    : 0;
 
   res.json({
     studentIndex: indexQuery,

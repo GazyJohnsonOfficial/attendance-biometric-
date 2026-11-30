@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../widgets/auth_ui.dart';
+import '../widgets/error_result.dart';
 import 's3_face_capture_screen.dart';
 import 's12_dispute_claim_screen.dart';
 
@@ -11,18 +13,54 @@ class S2RegisterScreen extends StatefulWidget {
   State<S2RegisterScreen> createState() => _S2RegisterScreenState();
 }
 
-class _S2RegisterScreenState extends State<S2RegisterScreen> {
+class _S2RegisterScreenState extends State<S2RegisterScreen>
+    with SingleTickerProviderStateMixin {
   final _nameController = TextEditingController();
   final _indexController = TextEditingController();
   final _emailController = TextEditingController();
   final _otpController = TextEditingController();
   final _passwordController = TextEditingController();
+  final _confirmPasswordController = TextEditingController();
 
   bool _otpSent = false;
   String? _previewOtpHint;
   bool _consentGiven = false;
+  bool _obscurePassword = true;
+  bool _obscureConfirm = true;
   bool _isLoading = false;
-  String? _errorMessage;
+
+  late final AnimationController _animController;
+  late final Animation<double> _fadeIn;
+  late final Animation<Offset> _slideUp;
+
+  @override
+  void initState() {
+    super.initState();
+    _animController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 650),
+    );
+    _fadeIn = CurvedAnimation(parent: _animController, curve: Curves.easeOut);
+    _slideUp = Tween<Offset>(
+      begin: const Offset(0, 0.05),
+      end: Offset.zero,
+    ).animate(
+        CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic));
+
+    _animController.forward();
+  }
+
+  @override
+  void dispose() {
+    _animController.dispose();
+    _nameController.dispose();
+    _indexController.dispose();
+    _emailController.dispose();
+    _otpController.dispose();
+    _passwordController.dispose();
+    _confirmPasswordController.dispose();
+    super.dispose();
+  }
 
   void _sendOtp() async {
     final name = _nameController.text.trim();
@@ -30,17 +68,23 @@ class _S2RegisterScreenState extends State<S2RegisterScreen> {
     final email = _emailController.text.trim();
 
     if (name.isEmpty || index.isEmpty || email.isEmpty) {
-      setState(() => _errorMessage = 'Please complete your full name, index number, and email.');
+      showAppErrorDialog(
+        context,
+        title: 'Registration could not continue',
+        message:
+            'Please enter your full name, index number, and university email.',
+      );
       return;
     }
 
     setState(() {
       _isLoading = true;
-      _errorMessage = null;
     });
 
     try {
-      final res = await widget.api.registerStart(fullName: name, indexNumber: index, email: email);
+      final res = await widget.api
+          .registerStart(fullName: name, indexNumber: index, email: email);
+      if (!mounted) return;
       setState(() {
         _otpSent = true;
         _previewOtpHint = res['previewOtp'];
@@ -53,7 +97,13 @@ class _S2RegisterScreenState extends State<S2RegisterScreen> {
       if (msg.contains('already registered')) {
         _promptIndexTaken(index, email, name);
       } else {
-        setState(() => _errorMessage = msg);
+        if (mounted) {
+          showAppErrorDialog(
+            context,
+            title: 'Registration could not continue',
+            message: msg,
+          );
+        }
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -79,24 +129,42 @@ class _S2RegisterScreenState extends State<S2RegisterScreen> {
     final email = _emailController.text.trim();
     final code = _otpController.text.trim();
     final pass = _passwordController.text.trim();
+    final confirm = _confirmPasswordController.text.trim();
 
     if (code.length != 6) {
-      setState(() => _errorMessage = 'Enter the 6-digit verification code.');
+      showAppErrorDialog(
+        context,
+        title: 'Registration could not continue',
+        message: 'Enter the 6-digit verification code sent to your email.',
+      );
       return;
     }
-    if (pass.length < 6) {
-      setState(() => _errorMessage = 'Password must be at least 6 characters.');
+    if (pass.length < 8) {
+      showAppErrorDialog(
+        context,
+        title: 'Registration could not continue',
+        message: 'Password must be at least 8 characters.',
+      );
+      return;
+    }
+    if (pass != confirm) {
+      showAppErrorDialog(
+        context,
+        title: 'Registration could not continue',
+        message: 'Passwords do not match.',
+      );
       return;
     }
     if (!_consentGiven) {
-      setState(() => _errorMessage = 'You must accept the biometric consent notice.');
+      showAppErrorDialog(
+        context,
+        title: 'Registration could not continue',
+        message: 'Please accept the biometric consent notice to proceed.',
+      );
       return;
     }
 
-    setState(() {
-      _isLoading = true;
-      _errorMessage = null;
-    });
+    setState(() => _isLoading = true);
 
     try {
       final user = await widget.api.registerVerify(
@@ -106,6 +174,7 @@ class _S2RegisterScreenState extends State<S2RegisterScreen> {
         password: pass,
         consentGiven: _consentGiven,
       );
+
       if (!mounted) return;
       Navigator.pushReplacement(
         context,
@@ -114,7 +183,12 @@ class _S2RegisterScreenState extends State<S2RegisterScreen> {
         ),
       );
     } catch (e) {
-      setState(() => _errorMessage = e.toString().replaceAll('Exception: ', ''));
+      if (!mounted) return;
+      showAppErrorDialog(
+        context,
+        title: 'Registration could not continue',
+        message: e.toString().replaceAll('Exception: ', ''),
+      );
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -123,160 +197,272 @@ class _S2RegisterScreenState extends State<S2RegisterScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Register student', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
-        backgroundColor: Colors.white,
-        foregroundColor: Colors.black87,
-        elevation: 0,
-      ),
-      backgroundColor: const Color(0xFFF9FAFB),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            const Text(
-              'Create your attendance profile',
-              style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: Color(0xFF111827)),
-            ),
-            const SizedBox(height: 6),
-            const Text(
-              'No class is needed yet. Classes appear automatically once your lecturer adds you.',
-              style: TextStyle(fontSize: 13, color: Color(0xFF6B7280)),
-            ),
-            const SizedBox(height: 20),
-            if (_errorMessage != null) ...[
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFFEE2E2),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(color: const Color(0xFFF87171)),
-                ),
-                child: Text(_errorMessage!, style: const TextStyle(color: Color(0xFFB91C1C), fontSize: 13)),
-              ),
-              const SizedBox(height: 16),
-            ],
-            const Text('Full name', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _nameController,
-              decoration: InputDecoration(
-                hintText: 'Ama Boateng',
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-            ),
-            const SizedBox(height: 14),
-            const Text('Index number', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _indexController,
-              decoration: InputDecoration(
-                hintText: '5231001',
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-            ),
-            const SizedBox(height: 14),
-            const Text('Institutional email', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-            const SizedBox(height: 6),
-            TextField(
-              controller: _emailController,
-              keyboardType: TextInputType.emailAddress,
-              decoration: InputDecoration(
-                hintText: 'ama.boateng@st.school.edu.gh',
-                filled: true,
-                fillColor: Colors.white,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (!_otpSent) ...[
-              ElevatedButton(
-                onPressed: _isLoading ? null : _sendOtp,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F766E),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                child: _isLoading
-                    ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                    : const Text('Send verification code', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-              ),
-            ] else ...[
-              if (_previewOtpHint != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE6FFFA),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(color: const Color(0xFF319795)),
-                  ),
-                  child: Text('Preview code: $_previewOtpHint', style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
-                ),
-                const SizedBox(height: 14),
-              ],
-              const Text('6-digit email code', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              TextField(
-                controller: _otpController,
-                textAlign: TextAlign.center,
-                style: const TextStyle(fontSize: 18, letterSpacing: 6, fontWeight: FontWeight.bold),
-                maxLength: 6,
-                decoration: InputDecoration(
-                  hintText: '123456',
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-              ),
-              const SizedBox(height: 10),
-              const Text('Sign-in password', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              TextField(
-                controller: _passwordController,
-                obscureText: true,
-                decoration: InputDecoration(
-                  hintText: 'Choose password (6+ characters)',
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+      backgroundColor: kAuthBg,
+      body: SafeArea(
+        child: FadeTransition(
+          opacity: _fadeIn,
+          child: SlideTransition(
+            position: _slideUp,
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Checkbox(
-                    value: _consentGiven,
-                    onChanged: (v) => setState(() => _consentGiven = v ?? false),
-                    activeColor: const Color(0xFF0F766E),
+                  AuthTopBar(
+                    onBack: () {
+                      if (_otpSent) {
+                        setState(() => _otpSent = false);
+                      } else {
+                        Navigator.of(context).maybePop();
+                      }
+                    },
                   ),
-                  const Expanded(
-                    child: Text(
-                      'I consent to my face photo being used for attendance verification and shown to lecturers who add me to their class roster (Act 843).',
-                      style: TextStyle(fontSize: 12, color: Color(0xFF374151), height: 1.4),
-                    ),
+                  const SizedBox(height: 18),
+                  AuthHeader(
+                    title: _otpSent ? 'Verify & Secure' : 'Create your account',
+                    subtitle: _otpSent
+                        ? 'Enter the 6-digit code sent to ${_emailController.text.trim()}, set your password, and accept consent.'
+                        : 'Provide your details to create your student account.',
+                  ),
+                  const SizedBox(height: 20),
+                  AuthStepBar(
+                    currentStep: _otpSent ? 2 : 1,
+                    labels: const ['Details', 'Verify & Key', 'Face Scan'],
+                  ),
+                  const SizedBox(height: 20),
+                  AuthCard(
+                    child: !_otpSent
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              AuthLabeledField(
+                                label: 'Full Name',
+                                controller: _nameController,
+                                hintText: 'e.g. Ama Boateng',
+                                prefixIcon: Icons.person_outline_rounded,
+                                textInputAction: TextInputAction.next,
+                              ),
+                              const SizedBox(height: 14),
+                              AuthLabeledField(
+                                label: 'Student Index Number',
+                                controller: _indexController,
+                                hintText: 'e.g. 5231001',
+                                prefixIcon: Icons.badge_outlined,
+                                keyboardType: TextInputType.number,
+                                textInputAction: TextInputAction.next,
+                              ),
+                              const SizedBox(height: 14),
+                              AuthLabeledField(
+                                label: 'Email Address',
+                                controller: _emailController,
+                                hintText: 'e.g. ama.boateng@university.edu',
+                                prefixIcon: Icons.mail_outline_rounded,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _sendOtp(),
+                              ),
+                              const SizedBox(height: 22),
+                              AuthPrimaryButton(
+                                label: 'Send 6-Digit Code',
+                                isLoading: _isLoading,
+                                onPressed: _sendOtp,
+                              ),
+                            ],
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_previewOtpHint != null) ...[
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 11),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFF3F4F6),
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(color: kAuthBorder),
+                                  ),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      const Icon(Icons.key_rounded,
+                                          size: 16, color: kAuthBlack),
+                                      const SizedBox(width: 8),
+                                      Text(
+                                        'Verification code: $_previewOtpHint',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          color: kAuthBlack,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(height: 14),
+                              ],
+                              Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  TextButton.icon(
+                                    onPressed: _isLoading
+                                        ? null
+                                        : () => setState(() {
+                                              _otpSent = false;
+                                            }),
+                                    icon: const Icon(Icons.edit_outlined,
+                                        size: 15, color: kAuthTextMuted),
+                                    label: const Text(
+                                      'Change details',
+                                      style: TextStyle(
+                                          fontSize: 12, color: kAuthTextMuted),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    onPressed: _isLoading ? null : _sendOtp,
+                                    child: const Text(
+                                      'Resend code',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: kAuthBlack,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              AuthLabeledField(
+                                label: '6-Digit Email Code',
+                                controller: _otpController,
+                                hintText: 'Enter 6-digit code',
+                                prefixIcon: Icons.security_rounded,
+                                keyboardType: TextInputType.number,
+                                textInputAction: TextInputAction.next,
+                              ),
+                              const SizedBox(height: 14),
+                              AuthLabeledField(
+                                label: 'Create Password (min. 8 characters)',
+                                controller: _passwordController,
+                                hintText: 'Set a strong password',
+                                prefixIcon: Icons.lock_outline_rounded,
+                                obscureText: _obscurePassword,
+                                textInputAction: TextInputAction.next,
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscurePassword
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.visibility_outlined,
+                                    color: kAuthTextMuted,
+                                    size: 19,
+                                  ),
+                                  onPressed: () => setState(() =>
+                                      _obscurePassword = !_obscurePassword),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              AuthLabeledField(
+                                label: 'Confirm Password',
+                                controller: _confirmPasswordController,
+                                hintText: 'Re-enter your password',
+                                prefixIcon: Icons.lock_outline_rounded,
+                                obscureText: _obscureConfirm,
+                                textInputAction: TextInputAction.done,
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscureConfirm
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.visibility_outlined,
+                                    color: kAuthTextMuted,
+                                    size: 19,
+                                  ),
+                                  onPressed: () => setState(
+                                      () => _obscureConfirm = !_obscureConfirm),
+                                ),
+                              ),
+                              const SizedBox(height: 16),
+
+                              // Consent Notice Card (Act 843 + Photo Visibility + Device Key Binding)
+                              GestureDetector(
+                                onTap: () => setState(
+                                    () => _consentGiven = !_consentGiven),
+                                child: Container(
+                                  padding: const EdgeInsets.all(13),
+                                  decoration: BoxDecoration(
+                                    color: kAuthFieldBg,
+                                    borderRadius: BorderRadius.circular(14),
+                                    border: Border.all(
+                                      color: _consentGiven
+                                          ? kAuthBlack
+                                          : kAuthBorder,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      SizedBox(
+                                        width: 22,
+                                        height: 22,
+                                        child: Checkbox(
+                                          value: _consentGiven,
+                                          activeColor: kAuthBlack,
+                                          shape: RoundedRectangleBorder(
+                                            borderRadius:
+                                                BorderRadius.circular(5),
+                                          ),
+                                          onChanged: (v) => setState(
+                                              () => _consentGiven = v ?? false),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      const Expanded(
+                                        child: Text(
+                                          'I consent to biometric face verification under Ghana Act 843. Lecturers of classes I join will view my registration portrait, and this account will bind to this phone.',
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: kAuthTextMuted,
+                                            height: 1.4,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(height: 20),
+                              AuthPrimaryButton(
+                                label: 'Continue to Face Capture',
+                                isLoading: _isLoading,
+                                onPressed: _completeRegistration,
+                              ),
+                            ],
+                          ),
+                  ),
+                  const SizedBox(height: 28),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text(
+                        'Already have an account? ',
+                        style: TextStyle(fontSize: 13, color: kAuthTextMuted),
+                      ),
+                      GestureDetector(
+                        onTap: () => Navigator.pop(context),
+                        child: const Text(
+                          'Sign in',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: kAuthBlack,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
-              const SizedBox(height: 16),
-              ElevatedButton(
-                onPressed: _isLoading ? null : _completeRegistration,
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF0F766E),
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
-                ),
-                child: _isLoading
-                    ? const SizedBox(height: 20, width: 20, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
-                    : const Text('Continue to face capture', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-              ),
-            ],
-          ],
+            ),
+          ),
         ),
       ),
     );

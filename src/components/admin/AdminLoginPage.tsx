@@ -124,28 +124,20 @@ export function AdminLoginPage() {
   return (
     <div className="flex min-h-[100dvh] items-center justify-center bg-background px-4 py-12">
       <div className="w-full max-w-md rounded-2xl border bg-card p-8 shadow-lg">
-        <div className="flex items-center gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-            <ShieldCheck size={22} />
-          </div>
-          <div>
-            <div className="eyebrow">Institutional Administration</div>
-            <h1 className="font-serif text-xl font-extrabold">
-              {challengeId
-                ? 'Two-Factor Verification'
-                : needsFirstRunSetup
-                  ? 'Set Admin Password & Sign In'
-                  : 'Admin Portal Sign In'}
-            </h1>
-          </div>
-        </div>
+        <h1 className="text-2xl font-bold text-center">
+          {challengeId
+            ? 'Two-Factor Verification'
+            : needsFirstRunSetup
+              ? 'Set Admin Password & Sign In'
+              : 'Admin Portal Sign In'}
+        </h1>
 
-        <p className="mt-3 text-xs text-muted-foreground leading-relaxed">
+        <p className="mt-2 text-sm text-center text-muted-foreground">
           {challengeId
             ? 'Enter the 6-digit verification code from your authenticator app or email.'
             : needsFirstRunSetup
               ? 'No admin password is set yet. Choose a password (at least 6 characters) to claim administrator access, or continue directly in preview demo mode.'
-              : 'Authorized campus administrators only. Sign in with your administrative credentials to manage reference data, lecturer approvals, and system oversight.'}
+              : 'Authorized campus administrators only. Sign in with your administrative credentials.'}
         </p>
 
         {needsFirstRunSetup && !challengeId && (
@@ -195,8 +187,8 @@ export function AdminLoginPage() {
             </label>
           ) : (
             <>
-              <label className="block text-xs font-semibold">
-                Admin Email
+              <label className="block text-sm font-medium">
+                Email Address
                 <div className="relative mt-1.5">
                   <Mail size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <input
@@ -211,7 +203,7 @@ export function AdminLoginPage() {
                 </div>
               </label>
 
-              <label className="block text-xs font-semibold">
+              <label className="block text-sm font-medium">
                 {needsFirstRunSetup ? 'Create Admin Password (min 6 chars)' : 'Admin Password'}
                 <div className="relative mt-1.5">
                   <Lock size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />

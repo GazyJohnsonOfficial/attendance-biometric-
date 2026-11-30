@@ -1186,4 +1186,103 @@ router.post("/admin/backups/run", (req, res): void => {
   res.status(201).json({ ...snap, createdAt: snap.createdAt.toISOString() });
 });
 
+// ---------------------------------------------------------------------------
+// I5: Merge Duplicate Course Codes (PDF §4.5 I5)
+// ---------------------------------------------------------------------------
+
+const MergeCoursesBody = z.object({
+  sourceCourseCode: z.string().trim().min(2).max(32),
+  targetCourseCode: z.string().trim().min(2).max(32),
+});
+
+router.post("/admin/courses/merge", (req, res): void => {
+  const parsed = MergeCoursesBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid merge request." });
+    return;
+  }
+
+  const { sourceCourseCode, targetCourseCode } = parsed.data;
+  const normSource = sourceCourseCode.trim().toUpperCase().replace(/\s+/g, " ");
+  const normTarget = targetCourseCode.trim().toUpperCase().replace(/\s+/g, " ");
+
+  if (normSource === normTarget) {
+    res.status(400).json({ error: "Source and target course codes must be different." });
+    return;
+  }
+
+  // Find all classes matching source (case-insensitive, normalised whitespace)
+  const sourceClasses = memoryStore.classes.filter(
+    (c) => c.courseCode.trim().toUpperCase().replace(/\s+/g, " ") === normSource,
+  );
+  const targetClass = memoryStore.classes.find(
+    (c) => c.courseCode.trim().toUpperCase().replace(/\s+/g, " ") === normTarget,
+  );
+
+  if (sourceClasses.length === 0) {
+    res.status(404).json({ error: `No classes found with course code "${sourceCourseCode}".` });
+    return;
+  }
+  if (!targetClass) {
+    res.status(404).json({ error: `No class found with target course code "${targetCourseCode}".` });
+    return;
+  }
+
+  let mergedSessions = 0;
+  let mergedRosterRows = 0;
+  let mergedRecords = 0;
+
+  for (const srcClass of sourceClasses) {
+    if (srcClass.id === targetClass.id) continue;
+
+    // Move sessions from source → target
+    for (const session of memoryStore.sessions.filter((s) => s.classId === srcClass.id)) {
+      session.classId = targetClass.id;
+      mergedSessions++;
+    }
+
+    // Move roster rows from source → target (deduplicate by indexNumber)
+    const targetIndexes = new Set(
+      memoryStore.roster.filter((r) => r.classId === targetClass.id).map((r) => r.indexNumber.toUpperCase()),
+    );
+    for (const rosterRow of memoryStore.roster.filter((r) => r.classId === srcClass.id)) {
+      if (!targetIndexes.has(rosterRow.indexNumber.toUpperCase())) {
+        rosterRow.classId = targetClass.id;
+        mergedRosterRows++;
+      }
+      // If duplicate index exists in target, leave old row but mark archived via classId staying as srcClass.id (which will be archived)
+    }
+
+    // Attendance records reference rosterStudentId, not classId — no migration needed
+    // But records for sessions that moved now automatically point to target class via session.classId
+
+    // Archive the source class (don't delete — preserve audit trail)
+    srcClass.archived = true;
+    mergedRecords++;
+  }
+
+  memoryStore.addSystemLog({
+    level: "warn",
+    category: "audit",
+    message: `Admin merged duplicate course: "${normSource}" → "${normTarget}" (${sourceClasses.length} class(es) archived, ${mergedSessions} sessions migrated, ${mergedRosterRows} roster rows moved)`,
+    details: {
+      sourceCourseCode: normSource,
+      targetCourseCode: normTarget,
+      classesArchived: sourceClasses.length,
+      sessionsMigrated: mergedSessions,
+      rosterRowsMoved: mergedRosterRows,
+    },
+  });
+
+  res.json({
+    ok: true,
+    sourceCourseCode: normSource,
+    targetCourseCode: normTarget,
+    classesArchived: sourceClasses.length,
+    sessionsMigrated: mergedSessions,
+    rosterRowsMoved: mergedRosterRows,
+    message: `Merged "${normSource}" into "${normTarget}". ${sourceClasses.length} duplicate class(es) archived. ${mergedSessions} sessions and ${mergedRosterRows} roster students moved to target.`,
+  });
+});
+
 export default router;

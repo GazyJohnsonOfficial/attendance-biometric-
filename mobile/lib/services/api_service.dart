@@ -1,20 +1,38 @@
+import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import '../models/student_models.dart';
 
 class ApiService {
-  // Configurable base URL (points to backend server)
-  String baseUrl = 'http://localhost:3000/api';
+  ApiService({String? baseUrl}) : baseUrl = baseUrl ?? _defaultBaseUrl;
+
+  static const _configuredBaseUrl =
+      String.fromEnvironment('API_BASE_URL', defaultValue: '');
+
+  static String get _defaultBaseUrl {
+    if (_configuredBaseUrl.isNotEmpty) return _configuredBaseUrl;
+    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+      return 'http://10.0.2.2:3000/api';
+    }
+    return 'http://localhost:3000/api';
+  }
+
+  String baseUrl;
   String? authToken;
+  StudentUser? currentUser;
 
   void setToken(String? token) {
     authToken = token;
+    if (token == null) {
+      currentUser = null;
+    }
   }
 
   Map<String, String> get _headers => {
-    'Content-Type': 'application/json',
-    if (authToken != null) 'Authorization': 'Bearer $authToken',
-  };
+        'Content-Type': 'application/json',
+        if (authToken != null) 'Authorization': 'Bearer $authToken',
+      };
 
   /// S2: Start Registration (Generate OTP)
   Future<Map<String, dynamic>> registerStart({
@@ -57,8 +75,10 @@ class ApiService {
         'code': code,
         'password': password,
         'consentGiven': consentGiven,
-        'deviceId': deviceId ?? 'android_hw_keystore_01',
-        'deviceModel': deviceModel ?? 'Android Phone',
+        'deviceId': deviceId ??
+            'student_device_${DateTime.now().microsecondsSinceEpoch}',
+        'deviceModel': deviceModel ??
+            (kIsWeb ? 'Web Browser' : defaultTargetPlatform.name),
       }),
     );
     final data = jsonDecode(res.body);
@@ -66,7 +86,42 @@ class ApiService {
       throw Exception(data['error'] ?? 'Registration verification failed.');
     }
     setToken(data['token']);
-    return StudentUser.fromJson(data['user']);
+    currentUser = StudentUser.fromJson(data['user']);
+    return currentUser!;
+  }
+
+  /// S3: Register Face Portrait (PDF §6 API Design)
+  Future<Map<String, dynamic>> registerFacePortrait({
+    required String indexNumber,
+    required String photoBase64,
+    String? portraitKey,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/v1/me/face/register'),
+      headers: _headers,
+      body: jsonEncode({
+        'indexNumber': indexNumber,
+        'photo_base64': photoBase64,
+        if (portraitKey != null) 'portraitKey': portraitKey,
+      }),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not register face portrait.');
+    }
+    final user = currentUser;
+    if (user != null &&
+        user.indexNumber.toUpperCase() == indexNumber.toUpperCase()) {
+      currentUser = StudentUser(
+        id: user.id,
+        indexNumber: user.indexNumber,
+        fullName: user.fullName,
+        email: user.email,
+        faceEnrolled: data['faceEnrolled'] == true,
+        boundDeviceId: user.boundDeviceId,
+      );
+    }
+    return data;
   }
 
   /// S1: Login
@@ -75,12 +130,11 @@ class ApiService {
     required String password,
   }) async {
     final res = await http.post(
-      Uri.parse('$baseUrl/auth/login'),
+      Uri.parse('$baseUrl/v1/auth/student/login'),
       headers: _headers,
       body: jsonEncode({
-        'email': indexOrEmail.contains('@') ? indexOrEmail : '$indexOrEmail@st.school.edu.gh',
+        'indexOrEmail': indexOrEmail,
         'password': password,
-        'accountType': 'lecturer', // unified endpoint
       }),
     );
     final data = jsonDecode(res.body);
@@ -88,12 +142,15 @@ class ApiService {
       throw Exception(data['error'] ?? 'Login failed. Check your credentials.');
     }
     setToken(data['token']);
-    return StudentUser(
+    currentUser = StudentUser(
       id: data['user']['id'] ?? 'user_1',
-      indexNumber: indexOrEmail,
+      indexNumber: data['user']['indexNumber'] ?? indexOrEmail,
       fullName: data['user']['fullName'] ?? 'Student',
       email: data['user']['email'] ?? indexOrEmail,
+      faceEnrolled: data['user']['faceEnrolled'] == true,
+      boundDeviceId: data['user']['boundDeviceId'],
     );
+    return currentUser!;
   }
 
   /// S12: Claim Index Number Dispute
@@ -120,10 +177,11 @@ class ApiService {
     return data;
   }
 
-  /// S4: Get Enrolled Classes
-  Future<List<EnrolledClass>> getMyClasses(String indexNumber) async {
+  /// S4: Get Enrolled Classes + Pending Photo Request Count
+  Future<Map<String, dynamic>> getMyClassesSummary(String indexNumber) async {
     final res = await http.get(
-      Uri.parse('$baseUrl/v1/me/classes?indexNumber=${Uri.encodeComponent(indexNumber)}'),
+      Uri.parse(
+          '$baseUrl/v1/me/classes?indexNumber=${Uri.encodeComponent(indexNumber)}'),
       headers: _headers,
     );
     final data = jsonDecode(res.body);
@@ -131,7 +189,76 @@ class ApiService {
       throw Exception(data['error'] ?? 'Could not load classes.');
     }
     final rawList = data['classes'] as List? ?? [];
-    return rawList.map((c) => EnrolledClass.fromJson(c)).toList();
+    final rawRequests = data['pendingPhotoRequests'] as List? ?? [];
+    return {
+      'classes': rawList
+          .map((c) => EnrolledClass.fromJson(Map<String, dynamic>.from(c)))
+          .toList(),
+      'pendingPhotoRequestsCount':
+          (data['pendingPhotoRequestsCount'] ?? 0) as int,
+      'pendingPhotoRequests': rawRequests
+          .map((request) =>
+              PendingPhotoRequest.fromJson(Map<String, dynamic>.from(request)))
+          .toList(),
+    };
+  }
+
+  /// S4: Get Enrolled Classes
+  Future<List<EnrolledClass>> getMyClasses(String indexNumber) async {
+    final summary = await getMyClassesSummary(indexNumber);
+    return summary['classes'] as List<EnrolledClass>;
+  }
+
+  /// S5: Approve or Decline Photo Release Request
+  Future<Map<String, dynamic>> decidePhotoRelease({
+    required bool approved,
+    required String studentIndex,
+    String? rosterStudentId,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/v1/me/photo-release/decision'),
+      headers: _headers,
+      body: jsonEncode({
+        'approved': approved,
+        'studentIndex': studentIndex,
+        if (rosterStudentId != null) 'rosterStudentId': rosterStudentId,
+      }),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(
+          data['error'] ?? 'Could not update photo release decision.');
+    }
+    return data;
+  }
+
+  /// S11: Request Photo Re-capture
+  Future<Map<String, dynamic>> requestPhotoRecapture(
+      String studentIndex) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/v1/me/recapture/request'),
+      headers: _headers,
+      body: jsonEncode({'studentIndex': studentIndex}),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not submit re-capture request.');
+    }
+    return data;
+  }
+
+  /// S11: Request Device Re-bind
+  Future<Map<String, dynamic>> requestDeviceRebind(String studentIndex) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/v1/me/device/rebind-request'),
+      headers: _headers,
+      body: jsonEncode({'studentIndex': studentIndex}),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not submit re-bind request.');
+    }
+    return data;
   }
 
   /// S6 & S7: Start Check-In (Validate Code, Receive Nonce + Liveness Prompt)
@@ -146,13 +273,14 @@ class ApiService {
       body: jsonEncode({
         'code': code,
         'indexNumber': indexNumber,
-        'deviceId': deviceId ?? 'keystore_bound_phone',
+        if (deviceId != null) 'deviceId': deviceId,
       }),
     );
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       final err = data['error'];
-      throw Exception(err is Map ? (err['message'] ?? 'Check-in failed') : err.toString());
+      throw Exception(
+          err is Map ? (err['message'] ?? 'Check-in failed') : err.toString());
     }
     return CheckinChallenge.fromJson(data);
   }
@@ -168,24 +296,37 @@ class ApiService {
     bool livenessCompleted = true,
     String? photoKey,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/v1/checkin/submit'),
-      headers: _headers,
-      body: jsonEncode({
-        'challenge_id': challengeId,
-        'indexNumber': indexNumber,
-        'latitude': latitude,
-        'longitude': longitude,
-        'accuracy_m': accuracyM,
-        'mock_location': mockLocation,
-        'liveness_completed': livenessCompleted,
-        'photoKey': photoKey ?? 'yaw-checkin-wide',
-      }),
-    );
+    late final http.Response res;
+    try {
+      res = await http
+          .post(
+            Uri.parse('$baseUrl/v1/checkin/submit'),
+            headers: _headers,
+            body: jsonEncode({
+              'challenge_id': challengeId,
+              'indexNumber': indexNumber,
+              'latitude': latitude,
+              'longitude': longitude,
+              'accuracy_m': accuracyM,
+              'mock_location': mockLocation,
+              'liveness_completed': livenessCompleted,
+              'photoKey': photoKey ?? 'yaw-checkin-wide',
+            }),
+          )
+          .timeout(const Duration(seconds: 15));
+    } on http.ClientException catch (e) {
+      throw ApiNetworkException(
+          'Could not reach the attendance service: ${e.message}');
+    } on TimeoutException {
+      throw ApiNetworkException(
+          'The attendance service did not respond in time.');
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       final err = data['error'];
-      throw Exception(err is Map ? (err['message'] ?? 'Submission rejected') : err.toString());
+      throw Exception(err is Map
+          ? (err['message'] ?? 'Submission rejected')
+          : err.toString());
     }
     return CheckinResult.fromJson(data);
   }
@@ -193,7 +334,8 @@ class ApiService {
   /// S9: Attendance History
   Future<Map<String, dynamic>> getAttendanceHistory(String indexNumber) async {
     final res = await http.get(
-      Uri.parse('$baseUrl/v1/me/attendance?indexNumber=${Uri.encodeComponent(indexNumber)}'),
+      Uri.parse(
+          '$baseUrl/v1/me/attendance?indexNumber=${Uri.encodeComponent(indexNumber)}'),
       headers: _headers,
     );
     final data = jsonDecode(res.body);
@@ -202,4 +344,13 @@ class ApiService {
     }
     return data;
   }
+}
+
+class ApiNetworkException implements Exception {
+  final String message;
+
+  const ApiNetworkException(this.message);
+
+  @override
+  String toString() => message;
 }
