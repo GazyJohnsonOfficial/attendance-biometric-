@@ -12,7 +12,7 @@
     "import-local-admin-settings": "node --env-file-if-exists=../../.env.local --import tsx ./scripts/import-local-admin-settings.ts",
     "import-local-approval-queues": "node --env-file-if-exists=../../.env.local --import tsx ./scripts/import-local-approval-queues.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "node --import tsx --test src/lib/studentBiometricCrypto.test.ts src/lib/studentFaceEngine.test.ts src/lib/studentCheckinStatus.test.ts src/lib/attendanceReviewPriority.test.ts src/lib/sessionLiveEvents.test.ts src/lib/authSessionCookie.test.ts src/lib/attendance.test.ts src/lib/studentRosterMatch.test.ts src/routes/attendance/lecturerRegistration.test.ts src/routes/attendance/classesRoster.test.ts src/routes/attendance/adminReferenceImport.test.ts src/routes/attendance/adminControls.test.ts src/routes/attendance/attendanceIntegrity.test.ts src/routes/attendance/aggregateReports.test.ts src/routes/attendance/adminPolicy.test.ts"
+    "test": "node --import tsx --test src/lib/studentBiometricCrypto.test.ts src/lib/studentFaceEngine.test.ts src/lib/studentCheckinStatus.test.ts src/lib/attendanceReviewPriority.test.ts src/lib/sessionLiveEvents.test.ts src/lib/authSessionCookie.test.ts src/lib/attendance.test.ts src/lib/studentRosterMatch.test.ts src/routes/attendance/lecturerRegistration.test.ts src/routes/attendance/authTwoFactor.test.ts src/routes/attendance/classesRoster.test.ts src/routes/attendance/adminReferenceImport.test.ts src/routes/attendance/adminControls.test.ts src/routes/attendance/attendanceIntegrity.test.ts src/routes/attendance/aggregateReports.test.ts src/routes/attendance/adminPolicy.test.ts"
   },
   "dependencies": {
     "@clerk/express": "^2.1.97",

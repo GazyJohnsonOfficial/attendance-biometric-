@@ -1,4 +1,6 @@
 import nodemailer from "nodemailer";
+import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 
 interface VerificationEmail {
   email: string;
@@ -9,6 +11,14 @@ interface VerificationEmail {
 export interface AnnouncementEmailRecipient {
   email: string;
   fullName: string;
+}
+
+export interface LecturerLoginCodeEmail {
+  email: string;
+  fullName: string;
+  code: string;
+  signInTime: Date;
+  expiresAt: Date;
 }
 
 export type EmailDeliveryStatus =
@@ -37,7 +47,7 @@ function getSmtpConfig() {
   const fromName =
     process.env.SMTP_FROM_NAME?.trim() ||
     fromMatch?.[1]?.trim().replace(/^"|"$/g, "") ||
-    "Rollcallgo Student Services";
+    "Rollcallgo";
 
   if (
     !host ||
@@ -90,6 +100,73 @@ export function renderEmailTemplate(
   );
 }
 
+function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => {
+    const entities: Record<string, string> = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    };
+    return entities[character]!;
+  });
+}
+
+function logoAttachment() {
+  const path = [
+    resolve(process.cwd(), "public", "rollcallgo-logo.png"),
+    resolve(process.cwd(), "..", "..", "public", "rollcallgo-logo.png"),
+  ].find(existsSync);
+  if (!path) {
+    throw new Error("The Rollcallgo email logo is missing.");
+  }
+  return {
+    filename: "rollcallgo-logo.png",
+    path,
+    cid: "rollcallgo-logo",
+  };
+}
+
+function renderBrandedEmailHtml(title: string, content: string): string {
+  return `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>${escapeHtml(title)}</title>
+  </head>
+  <body style="margin:0;padding:24px 12px;background:#ffffff;color:#171717;font-family:Arial,Helvetica,sans-serif;">
+    <div style="display:none;max-height:0;overflow:hidden;">${escapeHtml(title)}</div>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;">
+      <tr>
+        <td style="padding:8px 0 20px;border-bottom:1px solid #e5e5e5;">
+          <img src="cid:rollcallgo-logo" width="40" height="40" alt="Rollcallgo" style="display:inline-block;vertical-align:middle;border:0;">
+          <span style="display:inline-block;vertical-align:middle;margin-left:10px;color:#171717;font-size:19px;font-weight:700;">Rollcallgo</span>
+        </td>
+      </tr>
+      <tr>
+        <td style="padding:28px 0 20px;color:#262626;font-size:15px;line-height:1.65;">${content}</td>
+      </tr>
+      <tr>
+        <td style="padding:16px 0 0;border-top:1px solid #e5e5e5;color:#737373;font-size:12px;line-height:1.6;">
+          This is an automated Rollcallgo message. Replies are not monitored.
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+}
+
+function formatGhanaTime(date: Date): string {
+  const formatted = new Intl.DateTimeFormat("en-GH", {
+    dateStyle: "long",
+    timeStyle: "short",
+    timeZone: "Africa/Accra",
+  }).format(date);
+  return `${formatted} (Africa/Accra)`;
+}
+
 export async function sendInstitutionalAnnouncementEmails(
   recipients: AnnouncementEmailRecipient[],
   title: string,
@@ -106,17 +183,6 @@ export async function sendInstitutionalAnnouncementEmails(
     requireTLS: !config.secure,
     auth: { user: config.user, pass: config.pass },
   });
-  const escapeHtml = (value: string) => value.replace(/[&<>"']/g, (character) => {
-    const entities: Record<string, string> = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    };
-    return entities[character]!;
-  });
-
   let sent = 0;
   let failed = 0;
   for (let offset = 0; offset < recipients.length; offset += 5) {
@@ -130,7 +196,11 @@ export async function sendInstitutionalAnnouncementEmails(
           to: recipient.email,
           subject: title,
           text: `Hello ${recipient.fullName},\n\n${recipientMessage}`,
-          html: `<p>Hello ${escapeHtml(recipient.fullName)},</p><p>${escapeHtml(recipientMessage).replace(/\r?\n/g, "<br>")}</p>`,
+          html: renderBrandedEmailHtml(
+            title,
+            `<p style="margin:0 0 16px;">Hello ${escapeHtml(recipient.fullName)},</p><p style="margin:0;">${escapeHtml(recipientMessage).replace(/\r?\n/g, "<br>")}</p>`,
+          ),
+          attachments: [logoAttachment()],
         });
       }),
     );
@@ -205,60 +275,20 @@ async function sendVerificationCodeEmail(
     requireTLS: !config.secure,
     auth: { user: config.user, pass: config.pass },
   });
-  const safeName = fullName.replace(/[&<>"']/g, (character) => {
-    const entities: Record<string, string> = {
-      "&": "&amp;",
-      "<": "&lt;",
-      ">": "&gt;",
-      '"': "&quot;",
-      "'": "&#39;",
-    };
-    return entities[character]!;
-  });
-
-  const html = `<!doctype html>
-<html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>${subject}</title>
-  </head>
-  <body style="margin:0;padding:0;background:#f3f4f6;color:#111827;font-family:Arial,Helvetica,sans-serif;">
-    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f4f6;">
-      <tr>
-        <td align="center" style="padding:32px 16px;">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#ffffff;border:1px solid #e5e7eb;border-radius:16px;overflow:hidden;">
-            <tr>
-              <td style="padding:22px 32px;background:#111827;color:#ffffff;">
-                <div style="font-size:20px;font-weight:700;letter-spacing:1px;">ROLLCALLGO</div>
-                <div style="margin-top:5px;color:#d1d5db;font-size:11px;letter-spacing:1.5px;">ATTENDANCE MANAGEMENT</div>
-              </td>
-            </tr>
-            <tr>
-              <td style="padding:32px;">
-                <p style="margin:0 0 8px;color:#4b5563;font-size:15px;">Hello ${safeName},</p>
-                <h1 style="margin:0 0 12px;color:#111827;font-size:24px;line-height:1.3;">${heading}</h1>
-                <p style="margin:0 0 24px;color:#4b5563;font-size:15px;line-height:1.6;">Enter this code to ${accountDescription}.</p>
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f3f4f6;border:1px solid #e5e7eb;border-radius:12px;">
-                  <tr>
-                    <td align="center" style="padding:20px 12px;color:#111827;font-size:32px;font-weight:700;letter-spacing:10px;">${code}</td>
-                  </tr>
-                </table>
-                <p style="margin:22px 0 0;color:#4b5563;font-size:14px;line-height:1.6;"><strong>This code expires in 10 minutes.</strong> For your security, do not share it with anyone, including Rollcallgo staff.</p>
-                <p style="margin:16px 0 0;color:#6b7280;font-size:13px;line-height:1.6;">If you did not request this code, you can safely ignore this message. ${noActionMessage}</p>
-                <hr style="margin:28px 0 18px;border:0;border-top:1px solid #e5e7eb;">
-                <p style="margin:0;color:#6b7280;font-size:12px;line-height:1.6;">Rollcallgo Student Services<br>This is an automated message; replies are not monitored.</p>
-              </td>
-            </tr>
-          </table>
-          <p style="margin:18px 0 0;color:#9ca3af;font-size:11px;">Secure attendance, made simple.</p>
-        </td>
-      </tr>
+  const safeName = escapeHtml(fullName);
+  const html = renderBrandedEmailHtml(
+    subject,
+    `<p style="margin:0 0 8px;color:#525252;">Hello ${safeName},</p>
+    <h1 style="margin:0 0 12px;color:#171717;font-size:23px;line-height:1.3;">${escapeHtml(heading)}</h1>
+    <p style="margin:0 0 20px;">Enter this code to ${escapeHtml(accountDescription)}.</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e5e5e5;">
+      <tr><td align="center" style="padding:18px 12px;color:#171717;font-size:30px;font-weight:700;letter-spacing:9px;">${escapeHtml(code)}</td></tr>
     </table>
-  </body>
-</html>`;
+    <p style="margin:18px 0 0;"><strong>This code expires in 10 minutes.</strong> Do not share it with anyone, including Rollcallgo staff.</p>
+    <p style="margin:14px 0 0;color:#525252;">If you did not request this code, you can safely ignore this message. ${escapeHtml(noActionMessage)}</p>`,
+  );
   const text = [
-    "ROLLCALLGO | ATTENDANCE MANAGEMENT",
+    "Rollcallgo",
     "",
     `Hello ${fullName},`,
     "",
@@ -270,7 +300,7 @@ async function sendVerificationCodeEmail(
     "For your security, do not share it with anyone, including Rollcallgo staff.",
     `If you did not request this code, you can ignore this message. ${noActionMessage}`,
     "",
-    "Rollcallgo Student Services",
+    "Rollcallgo",
     "Automated message; replies are not monitored.",
   ].join("\n");
   const result = await transporter.sendMail({
@@ -279,6 +309,7 @@ async function sendVerificationCodeEmail(
     subject,
     text,
     html,
+    attachments: [logoAttachment()],
   });
   const accepted = result.accepted.some((recipient) => {
     const address =
@@ -287,6 +318,73 @@ async function sendVerificationCodeEmail(
   });
   if (!accepted) {
     throw new Error("SMTP server did not accept the verification email recipient.");
+  }
+}
+
+export async function sendLecturerLoginCodeEmail({
+  email,
+  fullName,
+  code,
+  signInTime,
+  expiresAt,
+}: LecturerLoginCodeEmail): Promise<void> {
+  const config = getSmtpConfig();
+  if (!config) {
+    throw new Error("SMTP settings are incomplete or invalid.");
+  }
+  const transporter = nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    requireTLS: !config.secure,
+    auth: { user: config.user, pass: config.pass },
+  });
+  const signInTimeText = formatGhanaTime(signInTime);
+  const expiryTimeText = formatGhanaTime(expiresAt);
+  const html = renderBrandedEmailHtml(
+    "Your Rollcallgo sign-in code",
+    `<p style="margin:0 0 8px;color:#525252;">Hello ${escapeHtml(fullName)},</p>
+    <h1 style="margin:0 0 12px;color:#171717;font-size:23px;line-height:1.3;">Confirm your sign-in</h1>
+    <p style="margin:0 0 18px;">Use this one-time code to finish signing in to your lecturer account.</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e5e5e5;">
+      <tr><td align="center" style="padding:18px 12px;color:#171717;font-size:30px;font-weight:700;letter-spacing:9px;">${escapeHtml(code)}</td></tr>
+    </table>
+    <p style="margin:18px 0 0;"><strong>Expires in five minutes</strong>, at ${escapeHtml(expiryTimeText)}. Do not share this code with anyone.</p>
+    <p style="margin:14px 0 0;color:#525252;">Sign-in time: ${escapeHtml(signInTimeText)}.</p>
+    <p style="margin:14px 0 0;color:#525252;">If you did not try to sign in, ignore this email and consider changing your password.</p>`,
+  );
+  const text = [
+    "Rollcallgo",
+    "",
+    `Hello ${fullName},`,
+    "",
+    "Use this one-time code to finish signing in to your lecturer account:",
+    "",
+    code,
+    "",
+    `This code expires in five minutes, at ${expiryTimeText}.`,
+    "Do not share this code with anyone.",
+    `Sign-in time: ${signInTimeText}.`,
+    "",
+    "If you did not try to sign in, ignore this email and consider changing your password.",
+    "",
+    "This is an automated Rollcallgo message. Replies are not monitored.",
+  ].join("\n");
+  const result = await transporter.sendMail({
+    from: config.from,
+    to: email,
+    subject: "Your Rollcallgo sign-in code",
+    text,
+    html,
+    attachments: [logoAttachment()],
+  });
+  const accepted = result.accepted.some((recipient) => {
+    const address =
+      typeof recipient === "string" ? recipient : recipient.address;
+    return address.toLowerCase() === email.trim().toLowerCase();
+  });
+  if (!accepted) {
+    throw new Error("SMTP server did not accept the sign-in email recipient.");
   }
 }
 

@@ -4,12 +4,15 @@ import { z } from "zod";
 import { memoryStore } from "../../lib/attendanceStore";
 import {
   hasStudentEmailDeliverySettings,
+  isEmailDeliveryConfigured,
   isStudentEmailDeliveryConfigured,
+  sendLecturerLoginCodeEmail,
   sendLecturerPasswordResetEmail,
 } from "../../lib/studentEmail";
 import {
   extractBearerToken,
   clearAuthSessionCookie,
+  hashEmailVerificationCode,
   hashPassword,
   issueReauthToken,
   issuePersistentSessionToken,
@@ -19,8 +22,17 @@ import {
   revokeSessionToken,
   setAuthSessionCookie,
   verifyPasscodeConstantTime,
+  verifyEmailVerificationCode,
   verifyPassword,
 } from "../../lib/authUtils";
+import {
+  consumeLecturerLoginChallenge,
+  createLecturerLoginChallenge,
+  deleteLecturerLoginChallenge,
+  getLecturerLoginChallenge,
+  incrementLecturerLoginChallengeAttempts,
+  updateLecturerLoginChallengeForResend,
+} from "../../lib/lecturerLoginChallenges";
 import {
   findLecturerAccountByEmail,
   updateLecturerAccount,
@@ -137,7 +149,11 @@ const LoginBody = z.object({
 
 const VerifyTwoFactorBody = z.object({
   challengeId: z.string().min(1),
-  code: z.string().trim().length(6, "Enter the 6-digit verification code."),
+  code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit verification code."),
+});
+
+const ResendTwoFactorBody = z.object({
+  challengeId: z.string().min(1),
 });
 
 const ReauthBody = z.object({
@@ -157,6 +173,16 @@ const LecturerPasswordResetConfirmBody = z.object({
 
 const authRateWindows = new Map<string, { count: number; resetAt: number }>();
 const lecturerResetCodes = new Map<string, { email: string; code: string; expiresAt: number }>();
+const LECTURER_LOGIN_CODE_TTL_MS = 5 * 60_000;
+const LECTURER_LOGIN_CODE_RESEND_COOLDOWN_MS = 60_000;
+const LECTURER_LOGIN_CODE_MAX_ATTEMPTS = 5;
+const LECTURER_LOGIN_CODE_MAX_RESENDS = 3;
+
+function maskEmailAddress(email: string): string {
+  const [localPart, domain] = email.split("@");
+  if (!localPart || !domain) return email;
+  return `${localPart[0]}${"*".repeat(Math.min(Math.max(localPart.length - 1, 3), 8))}@${domain}`;
+}
 
 function checkAuthRateLimit(ip: string): { allowed: boolean; retryAfterSec: number } {
   const limit = Math.max(10, memoryStore.adminSettings.apiRateLimitPerMin || 120);
@@ -450,40 +476,88 @@ router.post("/auth/login", async (req, res): Promise<void> => {
     return;
   }
 
-  await updateLecturerAccount(lecturer.userId, { lastActiveAt: new Date() });
-  recordSuccessfulLoginTelemetry(emailLower, ip);
+  if (!lecturer.emailVerified) {
+    res.status(403).json({
+      error: "Verify your lecturer email address before signing in.",
+    });
+    return;
+  }
+  if (!isEmailDeliveryConfigured()) {
+    res.status(503).json({
+      error: "Lecturer sign-in verification email is not configured. Contact the system administrator.",
+    });
+    return;
+  }
 
-  const sessionTtlMs = 8 * 60 * 60 * 1000;
-  const token = await issuePersistentSessionToken(
-    {
+  const now = new Date();
+  const challengeId = randomUUID();
+  const code = String(randomInt(100000, 1000000));
+  const expiresAt = new Date(now.getTime() + LECTURER_LOGIN_CODE_TTL_MS);
+  try {
+    await createLecturerLoginChallenge({
+      challengeId,
       userId: lecturer.userId,
       email: lecturer.email,
       fullName: lecturer.fullName,
-      role: "lecturer",
       departments: lecturer.departments,
-    },
-    sessionTtlMs,
-  );
-  setAuthSessionCookie(res, token, sessionTtlMs);
+      codeHash: hashEmailVerificationCode(challengeId, lecturer.email, code),
+      lastSentAt: now,
+      expiresAt,
+      createdAt: now,
+    });
+    await sendLecturerLoginCodeEmail({
+      email: lecturer.email,
+      fullName: lecturer.fullName,
+      code,
+      signInTime: now,
+      expiresAt,
+    });
+  } catch (error) {
+    try {
+      await deleteLecturerLoginChallenge(challengeId);
+    } catch (cleanupError) {
+      memoryStore.addSystemLog({
+        level: "error",
+        category: "security",
+        message: "Failed to clean up an undelivered lecturer sign-in challenge",
+        details: {
+          userId: lecturer.userId,
+          errorType: cleanupError instanceof Error ? cleanupError.name : "Unknown",
+        },
+      });
+    }
+    memoryStore.addSystemLog({
+      level: "error",
+      category: "email",
+      message: "Failed to issue lecturer sign-in verification",
+      details: {
+        email: lecturer.email,
+        userId: lecturer.userId,
+        errorType: error instanceof Error ? error.name : "Unknown",
+      },
+    });
+    res.status(503).json({
+      error: "We could not send your sign-in code. Please try again or contact the system administrator.",
+    });
+    return;
+  }
 
   memoryStore.addSystemLog({
     level: "auth",
     category: "security",
-    message: `Lecturer signed in (${lecturer.email})`,
+    message: `Lecturer sign-in verification issued for ${lecturer.email}`,
     details: { email: lecturer.email, userId: lecturer.userId, ip },
   });
 
   res.json({
-    token,
+    requiresTwoFactor: true,
+    challengeId,
     accountType: "lecturer",
-    user: {
-      id: lecturer.userId,
-      staffId: lecturer.staffId,
-      fullName: lecturer.fullName,
-      email: lecturer.email,
-      departments: lecturer.departments,
-      reviewStatus: lecturer.reviewStatus,
-    },
+    emailHint: maskEmailAddress(lecturer.email),
+    expiresAt: expiresAt.toISOString(),
+    resendAvailableAt: new Date(
+      now.getTime() + LECTURER_LOGIN_CODE_RESEND_COOLDOWN_MS,
+    ).toISOString(),
   });
 });
 
@@ -491,6 +565,119 @@ router.post("/auth/2fa/verify", async (req, res): Promise<void> => {
   const parsed = VerifyTwoFactorBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
+    return;
+  }
+
+  const lecturerChallenge = await getLecturerLoginChallenge(
+    parsed.data.challengeId,
+  );
+  if (lecturerChallenge) {
+    const now = new Date();
+    if (lecturerChallenge.expiresAt <= now) {
+      await deleteLecturerLoginChallenge(lecturerChallenge.challengeId);
+      res.status(401).json({ error: "Sign-in code expired. Sign in again to request a new one." });
+      return;
+    }
+    if (lecturerChallenge.attempts >= LECTURER_LOGIN_CODE_MAX_ATTEMPTS) {
+      await deleteLecturerLoginChallenge(lecturerChallenge.challengeId);
+      res.status(429).json({ error: "Too many incorrect codes. Sign in again to request a new one." });
+      return;
+    }
+
+    if (
+      !verifyEmailVerificationCode(
+        lecturerChallenge.challengeId,
+        lecturerChallenge.email,
+        parsed.data.code,
+        lecturerChallenge.codeHash,
+      )
+    ) {
+      const attempts = await incrementLecturerLoginChallengeAttempts(
+        lecturerChallenge.challengeId,
+        now,
+        LECTURER_LOGIN_CODE_MAX_ATTEMPTS,
+      );
+      if (attempts === null) {
+        res.status(401).json({ error: "Sign-in code expired or was already used. Sign in again." });
+        return;
+      }
+      if (attempts >= LECTURER_LOGIN_CODE_MAX_ATTEMPTS) {
+        await deleteLecturerLoginChallenge(lecturerChallenge.challengeId);
+        res.status(429).json({ error: "Too many incorrect codes. Sign in again to request a new one." });
+        return;
+      }
+      memoryStore.addSystemLog({
+        level: "auth",
+        category: "security",
+        message: `Failed lecturer sign-in code for ${lecturerChallenge.email}`,
+        details: {
+          email: lecturerChallenge.email,
+          userId: lecturerChallenge.userId,
+          attempts,
+          ip: req.ip,
+        },
+      });
+      res.status(401).json({ error: "Invalid 6-digit verification code." });
+      return;
+    }
+
+    const consumed = await consumeLecturerLoginChallenge(
+      lecturerChallenge.challengeId,
+      now,
+      LECTURER_LOGIN_CODE_MAX_ATTEMPTS,
+    );
+    if (!consumed) {
+      res.status(401).json({ error: "Sign-in code expired or was already used. Sign in again." });
+      return;
+    }
+
+    const lecturerAccount = await findLecturerAccountByEmail(
+      lecturerChallenge.email,
+    );
+    const lecturer = lecturerAccount?.profile;
+    if (
+      !lecturer ||
+      lecturer.userId !== lecturerChallenge.userId ||
+      !lecturer.emailVerified ||
+      lecturer.reviewStatus === "removed" ||
+      lecturer.reviewStatus === "suspended"
+    ) {
+      res.status(403).json({ error: "This lecturer account can no longer sign in." });
+      return;
+    }
+
+    await updateLecturerAccount(lecturer.userId, { lastActiveAt: now });
+    recordSuccessfulLoginTelemetry(lecturer.email.toLowerCase(), req.ip ?? "127.0.0.1");
+    const sessionTtlMs = 8 * 60 * 60 * 1000;
+    const token = await issuePersistentSessionToken(
+      {
+        userId: lecturer.userId,
+        email: lecturer.email,
+        fullName: lecturer.fullName,
+        role: "lecturer",
+        departments: lecturer.departments,
+      },
+      sessionTtlMs,
+    );
+    setAuthSessionCookie(res, token, sessionTtlMs);
+    memoryStore.addSystemLog({
+      level: "auth",
+      category: "security",
+      message: `Lecturer signed in (${lecturer.email})`,
+      details: { email: lecturer.email, userId: lecturer.userId, ip: req.ip },
+    });
+    res.json({
+      token,
+      accountType: "lecturer",
+      user: {
+        id: lecturer.userId,
+        staffId: lecturer.staffId,
+        fullName: lecturer.fullName,
+        email: lecturer.email,
+        departments: lecturer.departments,
+        reviewStatus: lecturer.reviewStatus,
+      },
+    });
     return;
   }
 
@@ -550,6 +737,111 @@ router.post("/auth/2fa/verify", async (req, res): Promise<void> => {
       departments: challenge.departments,
     },
     sessionTimeoutMinutes: memoryStore.adminSettings.sessionTimeoutMinutes,
+  });
+});
+
+router.post("/auth/2fa/resend", async (req, res): Promise<void> => {
+  const rate = checkAuthRateLimit(req.ip ?? "127.0.0.1");
+  if (!rate.allowed) {
+    res.status(429).json({
+      error: `Too many authentication requests. Try again in ${rate.retryAfterSec}s.`,
+    });
+    return;
+  }
+
+  const parsed = ResendTwoFactorBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
+    return;
+  }
+
+  const challenge = await getLecturerLoginChallenge(parsed.data.challengeId);
+  if (!challenge || challenge.expiresAt <= new Date()) {
+    if (challenge) await deleteLecturerLoginChallenge(challenge.challengeId);
+    res.status(401).json({ error: "Sign-in code expired. Sign in again to request a new one." });
+    return;
+  }
+  if (challenge.resendCount >= LECTURER_LOGIN_CODE_MAX_RESENDS) {
+    res.status(429).json({ error: "Resend limit reached. Sign in again to request a new code." });
+    return;
+  }
+  const now = new Date();
+  const nextResendAt = new Date(
+    challenge.lastSentAt.getTime() + LECTURER_LOGIN_CODE_RESEND_COOLDOWN_MS,
+  );
+  if (now < nextResendAt) {
+    res.status(429).json({
+      error: `Please wait ${Math.ceil((nextResendAt.getTime() - now.getTime()) / 1000)} seconds before requesting another code.`,
+    });
+    return;
+  }
+  if (!isEmailDeliveryConfigured()) {
+    res.status(503).json({
+      error: "Lecturer sign-in verification email is not configured. Contact the system administrator.",
+    });
+    return;
+  }
+
+  const code = String(randomInt(100000, 1000000));
+  const expiresAt = new Date(now.getTime() + LECTURER_LOGIN_CODE_TTL_MS);
+  const updatedChallenge = await updateLecturerLoginChallengeForResend(
+    challenge.challengeId,
+    hashEmailVerificationCode(challenge.challengeId, challenge.email, code),
+    now,
+    expiresAt,
+    LECTURER_LOGIN_CODE_RESEND_COOLDOWN_MS,
+    LECTURER_LOGIN_CODE_MAX_RESENDS,
+  );
+  if (!updatedChallenge) {
+    res.status(429).json({ error: "Please wait before requesting another code." });
+    return;
+  }
+
+  try {
+    await sendLecturerLoginCodeEmail({
+      email: updatedChallenge.email,
+      fullName: updatedChallenge.fullName,
+      code,
+      signInTime: updatedChallenge.createdAt,
+      expiresAt,
+    });
+  } catch (error) {
+    try {
+      await deleteLecturerLoginChallenge(updatedChallenge.challengeId);
+    } catch (cleanupError) {
+      memoryStore.addSystemLog({
+        level: "error",
+        category: "security",
+        message: "Failed to clean up an undelivered lecturer sign-in challenge",
+        details: {
+          userId: updatedChallenge.userId,
+          errorType: cleanupError instanceof Error ? cleanupError.name : "Unknown",
+        },
+      });
+    }
+    memoryStore.addSystemLog({
+      level: "error",
+      category: "email",
+      message: "Failed to resend lecturer sign-in verification",
+      details: {
+        email: updatedChallenge.email,
+        userId: updatedChallenge.userId,
+        errorType: error instanceof Error ? error.name : "Unknown",
+      },
+    });
+    res.status(503).json({
+      error: "We could not send your sign-in code. Sign in again or contact the system administrator.",
+    });
+    return;
+  }
+
+  res.json({
+    challengeId: updatedChallenge.challengeId,
+    emailHint: maskEmailAddress(updatedChallenge.email),
+    expiresAt: expiresAt.toISOString(),
+    resendAvailableAt: new Date(
+      now.getTime() + LECTURER_LOGIN_CODE_RESEND_COOLDOWN_MS,
+    ).toISOString(),
   });
 });
 

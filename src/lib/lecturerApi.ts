@@ -85,7 +85,10 @@ export interface AuthLoginSuccessResponse {
 export interface AuthTwoFactorResponse {
   requiresTwoFactor: true;
   challengeId: string;
-  accountType: 'admin';
+  accountType: 'admin' | 'lecturer';
+  emailHint?: string;
+  expiresAt?: string;
+  resendAvailableAt?: string;
   previewTwoFactorCode?: string;
 }
 
@@ -113,6 +116,21 @@ export async function verifyTwoFactor(payload: {
   code: string;
 }): Promise<AuthLoginSuccessResponse> {
   return customFetch<AuthLoginSuccessResponse>('/api/auth/2fa/verify', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function resendTwoFactor(payload: {
+  challengeId: string;
+}): Promise<{
+  challengeId: string;
+  emailHint: string;
+  expiresAt: string;
+  resendAvailableAt: string;
+}> {
+  return customFetch('/api/auth/2fa/resend', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),

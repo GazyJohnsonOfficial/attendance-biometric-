@@ -23,5 +23,6 @@ export * from "./adminSettings";
 export * from "./approvalQueues";
 export * from "./authSessions";
 export * from "./lecturer";
+export * from "./lecturerLoginChallenges";
 export * from "./reference";
 export * from "./studentIdentity";

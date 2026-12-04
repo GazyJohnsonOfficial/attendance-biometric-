@@ -66,6 +66,6 @@ try {
 }
 
 export { pool, db };
-export { eq, gt, lte, or } from "drizzle-orm";
+export { and, eq, gt, lt, lte, or, sql } from "drizzle-orm";
 export * from "./schema";
 export { studentPushTokensTable } from "./schema/studentIdentity";

@@ -174,7 +174,11 @@ test("admin controls handle lecturer reset and dispute queues safely", async () 
         password: "new-password",
       }),
     });
-    assert.equal(updatedPasswordLogin.status, 200);
+    assert.equal(updatedPasswordLogin.status, 503);
+    assert.equal(
+      memoryStore.authSessions.has(lecturerToken.split(".")[0]!),
+      false,
+    );
 
     memoryStore.roster.push({
       id: rosterStudentId,

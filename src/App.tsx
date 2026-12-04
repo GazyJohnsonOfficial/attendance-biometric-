@@ -28,7 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast as dispatchToast, useToast } from '@/hooks/use-toast';
 import {
   confirmLecturerPasswordReset, downloadApiFile, lecturerKeys, loginUnified, logoutUnified,
-  requestLecturerPasswordReset, useAllClasses, useAllSessions, useBulkDecideRecords, useCopyClass, useExtendSession,
+  requestLecturerPasswordReset, resendTwoFactor, useAllClasses, useAllSessions, useBulkDecideRecords, useCopyClass, useExtendSession,
   useLearnedAcademic, useLearnedCourses, useLearnedDepartments, useLearnedLocations,
   lecturerRegistrationDepartmentsKey, useLearnedProgrammeRecords, useLecturerNotifications,
   useLecturerProfile, useOpenSession, useRegisterLecturer, useRegistrationDepartments, useReopenSession, useSessionActivity, useSubmitReferenceRequest,
@@ -187,6 +187,12 @@ function SignInPage() {
   const [formError, setFormError] = useState('');
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [twoFactorCode, setTwoFactorCode] = useState('');
+  const [twoFactorAccountType, setTwoFactorAccountType] = useState<'admin' | 'lecturer' | null>(null);
+  const [twoFactorEmailHint, setTwoFactorEmailHint] = useState('');
+  const [challengeExpiresAt, setChallengeExpiresAt] = useState<number | null>(null);
+  const [resendAvailableAt, setResendAvailableAt] = useState<number | null>(null);
+  const [twoFactorNotice, setTwoFactorNotice] = useState('');
+  const [clockNow, setClockNow] = useState(Date.now());
   const [resetMode, setResetMode] = useState<'request' | 'confirm' | null>(null);
   const [resetCode, setResetCode] = useState('');
   const [resetNewPassword, setResetNewPassword] = useState('');
@@ -195,8 +201,14 @@ function SignInPage() {
   const handleAuthSuccess = (res: Awaited<ReturnType<typeof loginUnified>>) => {
     if ('challengeId' in res) {
       setChallengeId(res.challengeId);
+      setTwoFactorAccountType(res.accountType);
+      setTwoFactorEmailHint(res.emailHint ?? email);
+      setChallengeExpiresAt(res.expiresAt ? Date.parse(res.expiresAt) : null);
+      setResendAvailableAt(res.resendAvailableAt ? Date.parse(res.resendAvailableAt) : null);
+      setClockNow(Date.now());
       setTwoFactorCode('');
       setFormError('');
+      setTwoFactorNotice('');
       return;
     }
 
@@ -252,6 +264,22 @@ function SignInPage() {
     },
   });
 
+  const resendMutation = useMutation({
+    mutationFn: resendTwoFactor,
+    onSuccess: (result) => {
+      setTwoFactorEmailHint(result.emailHint);
+      setChallengeExpiresAt(Date.parse(result.expiresAt));
+      setResendAvailableAt(Date.parse(result.resendAvailableAt));
+      setClockNow(Date.now());
+      setTwoFactorCode('');
+      setFormError('');
+      setTwoFactorNotice('A new verification code has been sent.');
+    },
+    onError: (err) => {
+      setFormError(getAuthErrorMessage(err, 'Unable to resend the verification code.'));
+    },
+  });
+
   const resetRequestMutation = useMutation({
     mutationFn: requestLecturerPasswordReset,
     onSuccess: (result) => {
@@ -287,8 +315,21 @@ function SignInPage() {
   const isBusy =
     loginMutation.isPending ||
     verifyMutation.isPending ||
+    resendMutation.isPending ||
     resetRequestMutation.isPending ||
     resetConfirmMutation.isPending;
+  const codeRemainingSeconds = challengeExpiresAt
+    ? Math.max(0, Math.ceil((challengeExpiresAt - clockNow) / 1000))
+    : null;
+  const resendRemainingSeconds = resendAvailableAt
+    ? Math.max(0, Math.ceil((resendAvailableAt - clockNow) / 1000))
+    : null;
+
+  useEffect(() => {
+    if (!challengeId) return;
+    const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [challengeId]);
 
   const handleSignIn = (e: FormEvent) => {
     e.preventDefault();
@@ -346,17 +387,32 @@ function SignInPage() {
         )}
 
         {challengeId ? (
-          <div className="space-y-4">
-            <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/20 p-3 text-sm text-gray-900 dark:text-gray-100">
-              A verification challenge was issued for <strong>{email}</strong>.
+          <form onSubmit={handleSignIn} className="space-y-4">
+            <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 p-3 text-sm text-gray-900 dark:text-gray-100">
+              {twoFactorAccountType === 'lecturer'
+                ? <>We sent a sign-in code to <strong>{twoFactorEmailHint}</strong>.</>
+                : <>A verification challenge was issued for <strong>{twoFactorEmailHint}</strong>.</>}
+              {codeRemainingSeconds !== null && (
+                <p className="mt-2 text-xs text-gray-600 dark:text-gray-400" aria-live="polite">
+                  {codeRemainingSeconds > 0
+                    ? `Code expires in ${Math.floor(codeRemainingSeconds / 60)}:${String(codeRemainingSeconds % 60).padStart(2, '0')}.`
+                    : 'This code has expired. Sign in again to request a new one.'}
+                </p>
+              )}
             </div>
+            {twoFactorNotice && (
+              <p className="text-sm text-gray-700 dark:text-gray-300" role="status">{twoFactorNotice}</p>
+            )}
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">6-digit verification code</label>
               <input
                 className="field font-mono text-center tracking-widest"
                 value={twoFactorCode}
-                onChange={(e) => setTwoFactorCode(e.target.value)}
+                onChange={(e) => setTwoFactorCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                 placeholder="123456"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
                 maxLength={6}
                 required
                 data-testid="input-signin-2fa"
@@ -367,24 +423,44 @@ function SignInPage() {
                 type="button"
                 onClick={() => {
                   setChallengeId(null);
+                  setTwoFactorAccountType(null);
+                  setTwoFactorEmailHint('');
+                  setChallengeExpiresAt(null);
+                  setResendAvailableAt(null);
                   setTwoFactorCode('');
                   setFormError('');
+                  setTwoFactorNotice('');
                 }}
                 className="btn btn-outline flex-1"
               >
-                Back
+                Back to sign in
               </button>
               <button
                 type="submit"
-                disabled={isBusy}
-                className="btn btn-primary flex-1"
+                disabled={isBusy || codeRemainingSeconds === 0}
+                className="btn flex-1 rounded-xl bg-[#151515] py-3 text-white hover:bg-[#2b2b2b] disabled:pointer-events-none disabled:opacity-50"
                 data-testid="button-verify-2fa-submit"
               >
                 {isBusy ? <LoaderCircle size={15} className="animate-spin" /> : null}
                 Verify & Sign in
               </button>
             </div>
-          </div>
+            {twoFactorAccountType === 'lecturer' && (
+              <button
+                type="button"
+                onClick={() => resendMutation.mutate({ challengeId })}
+                disabled={isBusy || !resendRemainingSeconds || codeRemainingSeconds === 0}
+                className="w-full text-sm font-medium text-gray-700 underline decoration-gray-400 underline-offset-4 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300"
+                data-testid="button-resend-signin-2fa"
+              >
+                {resendMutation.isPending
+                  ? 'Sending a new code...'
+                  : resendRemainingSeconds
+                    ? `Resend code in ${resendRemainingSeconds}s`
+                    : 'Resend code'}
+              </button>
+            )}
+          </form>
         ) : (
           <form onSubmit={handleSignIn} className="auth-form space-y-3">
             {resetMode ? (
