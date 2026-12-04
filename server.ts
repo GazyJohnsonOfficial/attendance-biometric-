@@ -1,11 +1,15 @@
-import express, { type NextFunction, type Request, type Response } from "express";
+import express from "express";
 import cookieParser from "cookie-parser";
 import cors from "cors";
 import { createServer as createViteServer } from "vite";
 import path from "path";
 import { fileURLToPath } from "url";
 import apiRouter from "./artifacts/api-server/src/routes/index.js";
-import { extractBearerToken, resolveRequestSession } from "./artifacts/api-server/src/lib/authUtils.js";
+import { resolveRequestSession } from "./artifacts/api-server/src/lib/authUtils.js";
+import {
+  captureApiServerErrors,
+  handleApiServerError,
+} from "./artifacts/api-server/src/lib/systemLogMiddleware.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -29,29 +33,21 @@ async function startServer() {
     allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With"],
   }));
   app.use(cookieParser());
-  app.use(express.json({ limit: "1mb" }));
+  app.use(express.json({ limit: "9mb" }));
   app.use(express.urlencoded({ extended: true }));
 
   // Resolve bearer session when provided; attach built-in mock lecturer identity for preview mode only when no Bearer token is present
   app.use((req, _res, next) => {
-    const session = resolveRequestSession(req);
-    if (!session && !extractBearerToken(req) && !req.userId) {
-      req.userId = "user_mock_lecturer";
-    }
+    resolveRequestSession(req);
     next();
   });
+
+  app.use("/api", captureApiServerErrors);
 
   // API routes
   app.use("/api", apiRouter);
 
-  // Structured JSON error handler for API routes
-  app.use("/api", (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
-    console.error("API error:", err);
-    if (res.headersSent) return;
-    const message =
-      err instanceof Error ? err.message : "An unexpected server error occurred.";
-    res.status(500).json({ error: message });
-  });
+  app.use("/api", handleApiServerError);
 
   // Vite development middleware or static production serving
   if (process.env.NODE_ENV !== "production") {

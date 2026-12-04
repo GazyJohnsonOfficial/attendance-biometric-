@@ -37,11 +37,11 @@ export function SessionsPageContent() {
   const classOptions = useMemo(() => {
     const map = new Map<string, { id: string; label: string }>();
     for (const c of classes.data ?? []) {
-      map.set(c.id, { id: c.id, label: `${c.courseCode} — ${c.courseTitle}` });
+      map.set(c.id, { id: c.id, label: c.courseTitle });
     }
     for (const s of sessions.data ?? []) {
       if (!map.has(s.classId)) {
-        map.set(s.classId, { id: s.classId, label: `${s.courseCode} — ${s.courseTitle}` });
+        map.set(s.classId, { id: s.classId, label: s.courseTitle });
       }
     }
     return [...map.values()].sort((a, b) => a.label.localeCompare(b.label));
@@ -104,7 +104,7 @@ export function SessionsPageContent() {
             <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               className="field pl-9 pr-8"
-              placeholder="Search topic, course code, or venue…"
+              placeholder="Search topic, class name, or venue…"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="Search sessions by topic, class, or venue"
@@ -246,7 +246,7 @@ export function SessionsPageContent() {
                   </span>
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono text-xs font-bold text-primary">{s.courseCode}</span>
+                      <span className="font-semibold text-primary">{s.courseTitle}</span>
                       <span className="truncate font-semibold">{s.topic}</span>
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">

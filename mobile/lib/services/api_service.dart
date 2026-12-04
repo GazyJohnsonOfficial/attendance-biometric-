@@ -1,12 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import '../models/student_models.dart';
 
 class ApiService {
   ApiService({String? baseUrl}) : baseUrl = baseUrl ?? _defaultBaseUrl;
 
+  static const _secureStorage = FlutterSecureStorage();
+  static const _sessionTokenKey = 'rollcallgo.student.session_token';
+  static const _sessionUserKey = 'rollcallgo.student.session_user';
   static const _configuredBaseUrl =
       String.fromEnvironment('API_BASE_URL', defaultValue: '');
 
@@ -21,11 +27,105 @@ class ApiService {
   String baseUrl;
   String? authToken;
   StudentUser? currentUser;
+  StreamSubscription<String>? _pushTokenSubscription;
+  StreamSubscription<RemoteMessage>? _foregroundPushSubscription;
+  String? _registeredPushToken;
+  final StreamController<RemoteMessage> _foregroundPushController =
+      StreamController<RemoteMessage>.broadcast();
+
+  Stream<RemoteMessage> get foregroundPushMessages =>
+      _foregroundPushController.stream;
 
   void setToken(String? token) {
     authToken = token;
     if (token == null) {
       currentUser = null;
+    }
+  }
+
+  Future<void> _persistSession() async {
+    final token = authToken;
+    final user = currentUser;
+    if (token == null || user == null) {
+      await _clearPersistedSession();
+      return;
+    }
+    await _secureStorage.write(key: _sessionTokenKey, value: token);
+    await _secureStorage.write(
+      key: _sessionUserKey,
+      value: jsonEncode(user.toJson()),
+    );
+  }
+
+  Future<void> _clearPersistedSession() async {
+    await _secureStorage.delete(key: _sessionTokenKey);
+    await _secureStorage.delete(key: _sessionUserKey);
+  }
+
+  Future<StudentUser?> restoreSession() async {
+    final token = await _secureStorage.read(key: _sessionTokenKey);
+    final rawUser = await _secureStorage.read(key: _sessionUserKey);
+    if (token == null || rawUser == null) {
+      await _clearPersistedSession();
+      return null;
+    }
+
+    final decodedUser = jsonDecode(rawUser);
+    if (decodedUser is! Map<String, dynamic>) {
+      await _clearPersistedSession();
+      throw const FormatException('Stored student session is invalid.');
+    }
+
+    setToken(token);
+    currentUser = StudentUser.fromJson(decodedUser);
+    try {
+      final biometricStatus = await getBiometricStatus();
+      final user = currentUser!;
+      currentUser = StudentUser(
+        id: user.id,
+        indexNumber: user.indexNumber,
+        fullName: user.fullName,
+        email: user.email,
+        department: user.department,
+        departmentActive: user.departmentActive,
+        phone: user.phone,
+        faceEnrolled: biometricStatus['faceEnrolled'] == true,
+        biometricConsentActive: biometricStatus['consentActive'] == true,
+        boundDeviceId: user.boundDeviceId,
+      );
+      await _persistSession();
+    } on ApiAuthenticationException {
+      setToken(null);
+      await _clearPersistedSession();
+      return null;
+    } on http.ClientException {
+      // Keep the locally stored session so it can be retried when connectivity returns.
+    } on TimeoutException {
+      // Keep the locally stored session so it can be retried when connectivity returns.
+    }
+
+    await _configurePushNotifications();
+    return currentUser;
+  }
+
+  Future<void> logout() async {
+    await _unregisterPushToken();
+    await _pushTokenSubscription?.cancel();
+    _pushTokenSubscription = null;
+    await _foregroundPushSubscription?.cancel();
+    _foregroundPushSubscription = null;
+    try {
+      final res = await http.post(
+        Uri.parse('$baseUrl/v1/auth/student/logout'),
+        headers: _headers,
+      );
+      if (res.statusCode >= 400 && res.statusCode != 401) {
+        final data = jsonDecode(res.body);
+        throw Exception(data['error'] ?? 'Could not revoke student session.');
+      }
+    } finally {
+      setToken(null);
+      await _clearPersistedSession();
     }
   }
 
@@ -39,6 +139,8 @@ class ApiService {
     required String fullName,
     required String indexNumber,
     required String email,
+    required String department,
+    String? phone,
   }) async {
     final res = await http.post(
       Uri.parse('$baseUrl/v1/auth/student/register/start'),
@@ -47,6 +149,8 @@ class ApiService {
         'fullName': fullName,
         'indexNumber': indexNumber,
         'email': email,
+        'department': department,
+        if (phone != null) 'phone': phone,
       }),
     );
     final data = jsonDecode(res.body);
@@ -54,6 +158,22 @@ class ApiService {
       throw Exception(data['error'] ?? 'Could not start registration.');
     }
     return data;
+  }
+
+  Future<List<String>> getStudentDepartments() async {
+    final res = await http.get(
+      Uri.parse('$baseUrl/v1/auth/student/departments'),
+      headers: _headers,
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not load active departments.');
+    }
+    final items = data['items'];
+    if (items is! List) {
+      throw Exception('The department list response is invalid.');
+    }
+    return items.whereType<String>().toList();
   }
 
   /// S2: Verify Registration OTP & Bind Device
@@ -87,22 +207,20 @@ class ApiService {
     }
     setToken(data['token']);
     currentUser = StudentUser.fromJson(data['user']);
+    await _persistSession();
+    await _configurePushNotifications();
     return currentUser!;
   }
 
   /// S3: Register Face Portrait (PDF §6 API Design)
   Future<Map<String, dynamic>> registerFacePortrait({
-    required String indexNumber,
     required String photoBase64,
-    String? portraitKey,
   }) async {
     final res = await http.post(
       Uri.parse('$baseUrl/v1/me/face/register'),
       headers: _headers,
       body: jsonEncode({
-        'indexNumber': indexNumber,
         'photo_base64': photoBase64,
-        if (portraitKey != null) 'portraitKey': portraitKey,
       }),
     );
     final data = jsonDecode(res.body);
@@ -110,16 +228,62 @@ class ApiService {
       throw Exception(data['error'] ?? 'Could not register face portrait.');
     }
     final user = currentUser;
-    if (user != null &&
-        user.indexNumber.toUpperCase() == indexNumber.toUpperCase()) {
+    if (user != null) {
       currentUser = StudentUser(
         id: user.id,
         indexNumber: user.indexNumber,
         fullName: user.fullName,
         email: user.email,
+        department: user.department,
+        departmentActive: user.departmentActive,
+        phone: user.phone,
         faceEnrolled: data['faceEnrolled'] == true,
+        biometricConsentActive: user.biometricConsentActive,
         boundDeviceId: user.boundDeviceId,
       );
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> revokeBiometricConsent() async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/v1/me/biometric/consent/revoke'),
+      headers: _headers,
+      body: jsonEncode({}),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not revoke biometric consent.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> getBiometricStatus() async {
+    final res = await http
+        .get(
+          Uri.parse('$baseUrl/v1/me/biometric/status'),
+          headers: _headers,
+        )
+        .timeout(const Duration(seconds: 8));
+    final data = jsonDecode(res.body);
+    if (res.statusCode == 401) {
+      throw const ApiAuthenticationException();
+    }
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not load biometric status.');
+    }
+    return data;
+  }
+
+  Future<Map<String, dynamic>> grantBiometricConsent() async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/v1/me/biometric/consent'),
+      headers: _headers,
+      body: jsonEncode({'consentGiven': true}),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not record biometric consent.');
     }
     return data;
   }
@@ -128,6 +292,7 @@ class ApiService {
   Future<StudentUser> login({
     required String indexOrEmail,
     required String password,
+    bool rememberMe = true,
   }) async {
     final res = await http.post(
       Uri.parse('$baseUrl/v1/auth/student/login'),
@@ -135,6 +300,7 @@ class ApiService {
       body: jsonEncode({
         'indexOrEmail': indexOrEmail,
         'password': password,
+        'rememberMe': rememberMe,
       }),
     );
     final data = jsonDecode(res.body);
@@ -147,10 +313,199 @@ class ApiService {
       indexNumber: data['user']['indexNumber'] ?? indexOrEmail,
       fullName: data['user']['fullName'] ?? 'Student',
       email: data['user']['email'] ?? indexOrEmail,
+      department: data['user']['department'],
+      departmentActive: data['user']['departmentActive'] == true,
+      phone: data['user']['phone'],
       faceEnrolled: data['user']['faceEnrolled'] == true,
+      biometricConsentActive: data['user']['consentActive'] == true,
       boundDeviceId: data['user']['boundDeviceId'],
     );
+    if (rememberMe) {
+      await _persistSession();
+    } else {
+      await _clearPersistedSession();
+    }
+    await _configurePushNotifications();
     return currentUser!;
+  }
+
+  Future<String> saveStudentPhone({required String phone}) async {
+    final res = await http.put(
+      Uri.parse('$baseUrl/v1/me/phone'),
+      headers: _headers,
+      body: jsonEncode({'phone': phone}),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not save your phone number.');
+    }
+
+    final savedPhone = data['phone'] as String? ?? phone;
+    final user = currentUser;
+    if (user != null) {
+      currentUser = StudentUser(
+        id: user.id,
+        indexNumber: user.indexNumber,
+        fullName: user.fullName,
+        email: user.email,
+        department: user.department,
+        departmentActive: user.departmentActive,
+        phone: savedPhone,
+        faceEnrolled: user.faceEnrolled,
+        biometricConsentActive: user.biometricConsentActive,
+        boundDeviceId: user.boundDeviceId,
+      );
+    }
+    return savedPhone;
+  }
+
+  Future<String> saveStudentDepartment({required String department}) async {
+    final res = await http.put(
+      Uri.parse('$baseUrl/v1/me/department'),
+      headers: _headers,
+      body: jsonEncode({'department': department}),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not save your department.');
+    }
+
+    final savedDepartment = data['department'] as String? ?? department;
+    final user = currentUser;
+    if (user != null) {
+      currentUser = StudentUser(
+        id: user.id,
+        indexNumber: user.indexNumber,
+        fullName: user.fullName,
+        email: user.email,
+        department: savedDepartment,
+        departmentActive: true,
+        phone: user.phone,
+        faceEnrolled: user.faceEnrolled,
+        biometricConsentActive: user.biometricConsentActive,
+        boundDeviceId: user.boundDeviceId,
+      );
+    }
+    return savedDepartment;
+  }
+
+  Future<void> _configurePushNotifications() async {
+    if (kIsWeb ||
+        (defaultTargetPlatform != TargetPlatform.android &&
+            defaultTargetPlatform != TargetPlatform.iOS)) {
+      return;
+    }
+
+    try {
+      if (Firebase.apps.isEmpty) {
+        await Firebase.initializeApp(options: _firebaseOptions());
+      }
+
+      final messaging = FirebaseMessaging.instance;
+      final permission = await messaging.requestPermission();
+      if (permission.authorizationStatus != AuthorizationStatus.authorized &&
+          permission.authorizationStatus != AuthorizationStatus.provisional) {
+        return;
+      }
+
+      _foregroundPushSubscription ??= FirebaseMessaging.onMessage.listen(
+        _foregroundPushController.add,
+        onError: (Object error) {
+          debugPrint('Foreground Firebase message listener failed: $error');
+        },
+      );
+      _pushTokenSubscription ??= messaging.onRegistered.listen(
+        (updatedToken) {
+          unawaited(
+            _registerPushToken(updatedToken).catchError((Object error) {
+              debugPrint('Could not register refreshed Firebase token: $error');
+            }),
+          );
+        },
+        onError: (Object error) {
+          debugPrint('Firebase token refresh listener failed: $error');
+        },
+      );
+      await messaging.register();
+    } catch (error) {
+      debugPrint(
+        'Push notifications are unavailable. Configure Firebase for the student app: $error',
+      );
+    }
+  }
+
+  FirebaseOptions _firebaseOptions() {
+    const apiKey = String.fromEnvironment('FIREBASE_API_KEY');
+    const senderId = String.fromEnvironment('FIREBASE_MESSAGING_SENDER_ID');
+    const projectId = String.fromEnvironment('FIREBASE_PROJECT_ID');
+    const androidAppId = String.fromEnvironment('FIREBASE_ANDROID_APP_ID');
+    const iosAppId = String.fromEnvironment('FIREBASE_IOS_APP_ID');
+    const iosBundleId = String.fromEnvironment('FIREBASE_IOS_BUNDLE_ID');
+    final appId =
+        defaultTargetPlatform == TargetPlatform.iOS ? iosAppId : androidAppId;
+
+    if (apiKey.isEmpty ||
+        senderId.isEmpty ||
+        projectId.isEmpty ||
+        appId.isEmpty) {
+      throw StateError(
+        'Firebase project values are missing from the student app build.',
+      );
+    }
+
+    return FirebaseOptions(
+      apiKey: apiKey,
+      appId: appId,
+      messagingSenderId: senderId,
+      projectId: projectId,
+      iosBundleId:
+          defaultTargetPlatform == TargetPlatform.iOS ? iosBundleId : null,
+    );
+  }
+
+  Future<void> _registerPushToken(String token) async {
+    if (authToken == null) return;
+    final previousToken = _registeredPushToken;
+    if (previousToken != null && previousToken != token) {
+      await _removePushToken(previousToken);
+    }
+
+    final platform =
+        defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android';
+    final response = await http.put(
+      Uri.parse('$baseUrl/v1/me/push-token'),
+      headers: _headers,
+      body: jsonEncode({'token': token, 'platform': platform}),
+    );
+    if (response.statusCode >= 400) {
+      throw Exception('Push token registration failed: ${response.body}');
+    }
+    _registeredPushToken = token;
+  }
+
+  Future<void> _unregisterPushToken() async {
+    if (authToken == null || Firebase.apps.isEmpty) return;
+
+    try {
+      final token = _registeredPushToken;
+      if (token == null) return;
+      await _removePushToken(token);
+      await FirebaseMessaging.instance.unregister();
+      _registeredPushToken = null;
+    } catch (error) {
+      debugPrint('Could not unregister Firebase token during logout: $error');
+    }
+  }
+
+  Future<void> _removePushToken(String token) async {
+    final response = await http.delete(
+      Uri.parse('$baseUrl/v1/me/push-token'),
+      headers: _headers,
+      body: jsonEncode({'token': token}),
+    );
+    if (response.statusCode >= 400) {
+      throw Exception('Push token removal failed: ${response.body}');
+    }
   }
 
   /// S12: Claim Index Number Dispute
@@ -178,10 +533,9 @@ class ApiService {
   }
 
   /// S4: Get Enrolled Classes + Pending Photo Request Count
-  Future<Map<String, dynamic>> getMyClassesSummary(String indexNumber) async {
+  Future<Map<String, dynamic>> getMyClassesSummary() async {
     final res = await http.get(
-      Uri.parse(
-          '$baseUrl/v1/me/classes?indexNumber=${Uri.encodeComponent(indexNumber)}'),
+      Uri.parse('$baseUrl/v1/me/classes'),
       headers: _headers,
     );
     final data = jsonDecode(res.body);
@@ -203,16 +557,62 @@ class ApiService {
     };
   }
 
+  Future<List<Map<String, dynamic>>> getInstitutionalAnnouncements() async {
+    final res = await http.get(
+      Uri.parse('$baseUrl/v1/me/announcements'),
+      headers: _headers,
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not load announcements.');
+    }
+    return (data as List)
+        .map((item) => Map<String, dynamic>.from(item as Map))
+        .toList();
+  }
+
+  Future<String> requestPasswordReset(String indexOrEmail) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/v1/auth/student/password-reset/start'),
+      headers: _headers,
+      body: jsonEncode({'indexOrEmail': indexOrEmail}),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not request a password reset.');
+    }
+    return data['challengeId'] as String;
+  }
+
+  Future<void> completePasswordReset({
+    required String challengeId,
+    required String code,
+    required String newPassword,
+  }) async {
+    final res = await http.post(
+      Uri.parse('$baseUrl/v1/auth/student/password-reset/complete'),
+      headers: _headers,
+      body: jsonEncode({
+        'challengeId': challengeId,
+        'code': code,
+        'newPassword': newPassword,
+      }),
+    );
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not reset the password.');
+    }
+  }
+
   /// S4: Get Enrolled Classes
-  Future<List<EnrolledClass>> getMyClasses(String indexNumber) async {
-    final summary = await getMyClassesSummary(indexNumber);
+  Future<List<EnrolledClass>> getMyClasses() async {
+    final summary = await getMyClassesSummary();
     return summary['classes'] as List<EnrolledClass>;
   }
 
   /// S5: Approve or Decline Photo Release Request
   Future<Map<String, dynamic>> decidePhotoRelease({
     required bool approved,
-    required String studentIndex,
     String? rosterStudentId,
   }) async {
     final res = await http.post(
@@ -220,7 +620,6 @@ class ApiService {
       headers: _headers,
       body: jsonEncode({
         'approved': approved,
-        'studentIndex': studentIndex,
         if (rosterStudentId != null) 'rosterStudentId': rosterStudentId,
       }),
     );
@@ -233,12 +632,11 @@ class ApiService {
   }
 
   /// S11: Request Photo Re-capture
-  Future<Map<String, dynamic>> requestPhotoRecapture(
-      String studentIndex) async {
+  Future<Map<String, dynamic>> requestPhotoRecapture() async {
     final res = await http.post(
       Uri.parse('$baseUrl/v1/me/recapture/request'),
       headers: _headers,
-      body: jsonEncode({'studentIndex': studentIndex}),
+      body: jsonEncode({}),
     );
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
@@ -248,11 +646,11 @@ class ApiService {
   }
 
   /// S11: Request Device Re-bind
-  Future<Map<String, dynamic>> requestDeviceRebind(String studentIndex) async {
+  Future<Map<String, dynamic>> requestDeviceRebind() async {
     final res = await http.post(
       Uri.parse('$baseUrl/v1/me/device/rebind-request'),
       headers: _headers,
-      body: jsonEncode({'studentIndex': studentIndex}),
+      body: jsonEncode({}),
     );
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
@@ -263,16 +661,20 @@ class ApiService {
 
   /// S6 & S7: Start Check-In (Validate Code, Receive Nonce + Liveness Prompt)
   Future<CheckinChallenge> startCheckin({
-    required String code,
-    required String indexNumber,
+    String? code,
+    String? qrPayload,
     String? deviceId,
   }) async {
+    if ((code == null) == (qrPayload == null)) {
+      throw ArgumentError(
+          'Provide either a session code or a student-app QR payload.');
+    }
     final res = await http.post(
       Uri.parse('$baseUrl/v1/checkin/start'),
       headers: _headers,
       body: jsonEncode({
-        'code': code,
-        'indexNumber': indexNumber,
+        if (code != null) 'code': code,
+        if (qrPayload != null) 'qrPayload': qrPayload,
         if (deviceId != null) 'deviceId': deviceId,
       }),
     );
@@ -288,13 +690,15 @@ class ApiService {
   /// S7 & S8: Submit Check-In
   Future<CheckinResult> submitCheckin({
     required String challengeId,
-    required String indexNumber,
+    required String nonce,
     double? latitude,
     double? longitude,
     double? accuracyM,
     bool mockLocation = false,
     bool livenessCompleted = true,
     String? photoKey,
+    String? photoBase64,
+    List<String>? photoFramesBase64,
   }) async {
     late final http.Response res;
     try {
@@ -304,21 +708,24 @@ class ApiService {
             headers: _headers,
             body: jsonEncode({
               'challenge_id': challengeId,
-              'indexNumber': indexNumber,
+              'nonce': nonce,
               'latitude': latitude,
               'longitude': longitude,
               'accuracy_m': accuracyM,
               'mock_location': mockLocation,
               'liveness_completed': livenessCompleted,
               'photoKey': photoKey ?? 'yaw-checkin-wide',
+              if (photoBase64 != null) 'photo_base64': photoBase64,
+              if (photoFramesBase64 != null)
+                'photo_frames_base64': photoFramesBase64,
             }),
           )
-          .timeout(const Duration(seconds: 15));
+          .timeout(const Duration(seconds: 30));
     } on http.ClientException catch (e) {
       throw ApiNetworkException(
           'Could not reach the attendance service: ${e.message}');
     } on TimeoutException {
-      throw ApiNetworkException(
+      throw const ApiNetworkException(
           'The attendance service did not respond in time.');
     }
     final data = jsonDecode(res.body);
@@ -332,10 +739,9 @@ class ApiService {
   }
 
   /// S9: Attendance History
-  Future<Map<String, dynamic>> getAttendanceHistory(String indexNumber) async {
+  Future<Map<String, dynamic>> getAttendanceHistory() async {
     final res = await http.get(
-      Uri.parse(
-          '$baseUrl/v1/me/attendance?indexNumber=${Uri.encodeComponent(indexNumber)}'),
+      Uri.parse('$baseUrl/v1/me/attendance'),
       headers: _headers,
     );
     final data = jsonDecode(res.body);
@@ -344,6 +750,10 @@ class ApiService {
     }
     return data;
   }
+}
+
+class ApiAuthenticationException implements Exception {
+  const ApiAuthenticationException();
 }
 
 class ApiNetworkException implements Exception {

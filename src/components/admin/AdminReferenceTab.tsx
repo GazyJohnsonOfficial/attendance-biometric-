@@ -1,12 +1,13 @@
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  BookOpen, Calendar, Check, Edit3, FileSpreadsheet, Inbox, MapPin, Plus, Power,
-  RotateCcw, Upload, X, GraduationCap,
+  BookOpen, Calendar, Check, ChevronsUpDown, Edit3, FileSpreadsheet, Inbox, MapPin, Plus, Power,
+  RotateCcw, Search, Upload, X, GraduationCap,
 } from 'lucide-react';
 import { customFetch } from '@/api-client-react/custom-fetch';
-import { lecturerKeys } from '@/lib/lecturerApi';
+import { lecturerKeys, lecturerRegistrationDepartmentsKey } from '@/lib/lecturerApi';
 import { useToast } from '@/hooks/use-toast';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
 import type { DepartmentReferenceItem } from './AdminPortal';
 
 interface ProgrammeItem {
@@ -68,6 +69,132 @@ interface ReferenceRequestItem {
   resolvedAt?: string | null;
 }
 
+type BulkImportTarget = 'departments' | 'programmes' | 'courses' | 'academic' | 'locations';
+
+const bulkImportFormats: Record<BulkImportTarget, { placeholder: string; guidance: string }> = {
+  departments: {
+    placeholder: 'Name, Code\nCivil Engineering, CE',
+    guidance: 'Import departments first; programmes and courses must reference existing departments.',
+  },
+  programmes: {
+    placeholder: 'Name, Code, Department Name\nBSc Cyber Security, BSC-CS, Computer Science',
+    guidance: 'Each department name must match an existing department.',
+  },
+  courses: {
+    placeholder: 'Code, Title, Department, Programme(s), Level\nCS 420, Deep Learning Systems, Computer Science, BSc Computer Science, 400',
+    guidance: 'Department and programme names must exist and match. Separate multiple programme names with semicolons; levels must be configured in Academic Settings.',
+  },
+  academic: {
+    placeholder: 'Levels, Semesters, Current Academic Year, Academic Years\n100;200;300;400, First Semester;Second Semester, 2026/2027, 2025/2026;2026/2027',
+    guidance: 'Import exactly one data row. Separate levels, semesters, and academic years with semicolons. This replaces the current academic settings.',
+  },
+  locations: {
+    placeholder: 'Location Name, Building\nLecture Theatre 4, Science Complex',
+    guidance: 'Location names must be unique. Building names can be shared or left blank.',
+  },
+};
+
+const MAX_IMPORT_FILE_BYTES = 6 * 1024 * 1024;
+
+function BuildingPicker({
+  value,
+  onChange,
+  buildingNames,
+  dataTestId,
+  compact = false,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  buildingNames: string[];
+  dataTestId?: string;
+  compact?: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const matchingBuildings = buildingNames.filter((building) =>
+    building.toLowerCase().includes(search.trim().toLowerCase()),
+  );
+
+  return (
+    <Popover open={open} onOpenChange={(nextOpen) => {
+      setOpen(nextOpen);
+      if (!nextOpen) setSearch('');
+    }}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className={`flex w-full items-center justify-between gap-2 rounded-lg border border-gray-200 bg-white text-left transition hover:border-[#cfd5e2] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#6558d9]/20 ${
+            compact ? 'h-9 px-2.5 text-xs' : 'h-12 px-3 text-sm'
+          }`}
+          data-testid={dataTestId}
+        >
+          <span className={value ? 'font-medium text-[#252b37]' : 'text-gray-400'}>
+            {value || 'Select or enter a building'}
+          </span>
+          <ChevronsUpDown size={15} className="shrink-0 text-gray-400" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        sideOffset={6}
+        className="z-[70] w-[--radix-popover-trigger-width] overflow-hidden rounded-xl border border-[#e3e7ef] bg-white p-0 shadow-[0_18px_40px_rgba(45,55,72,.16)]"
+      >
+        <div className="border-b border-[#edf0f5] p-3">
+          <div className="relative">
+            <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+            <input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search buildings"
+              className="h-10 w-full rounded-lg border border-[#e3e7ef] bg-[#f8f9fc] pl-9 pr-3 text-sm outline-none focus:border-[#6558d9] focus:ring-2 focus:ring-[#6558d9]/10"
+              autoFocus
+            />
+          </div>
+        </div>
+        <div className="max-h-48 overflow-y-auto p-2">
+          {matchingBuildings.length > 0 ? (
+            matchingBuildings.map((building) => (
+              <button
+                key={building}
+                type="button"
+                onClick={() => {
+                  onChange(building);
+                  setOpen(false);
+                }}
+                className={`flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm transition ${
+                  value === building
+                    ? 'bg-[#f2efff] font-semibold text-[#6558d9]'
+                    : 'text-[#3f4654] hover:bg-[#f6f7fa]'
+                }`}
+              >
+                <span>{building}</span>
+                {value === building && <Check size={14} />}
+              </button>
+            ))
+          ) : (
+            <p className="px-3 py-4 text-center text-xs text-gray-500">
+              No existing building matches.
+            </p>
+          )}
+        </div>
+        <div className="border-t border-[#edf0f5] p-3">
+          <label className="mb-1 block text-[11px] font-semibold text-[#697386]">
+            New building name
+          </label>
+          <input
+            type="text"
+            value={value}
+            onChange={(event) => onChange(event.target.value)}
+            placeholder="Enter a building name"
+            className="h-10 w-full rounded-lg border border-[#e3e7ef] px-3 text-sm outline-none focus:border-[#6558d9] focus:ring-2 focus:ring-[#6558d9]/10"
+          />
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 export function AdminReferenceTab({
   isSuperAdmin,
   departments,
@@ -78,8 +205,9 @@ export function AdminReferenceTab({
   const { toast } = useToast();
   const qc = useQueryClient();
 
-  const [subTab, setSubTab] = useState<'programmes' | 'courses' | 'academic' | 'locations' | 'requests'>('programmes');
+  const [subTab, setSubTab] = useState<'programmes' | 'courses' | 'academic' | 'locations' | 'requests'>('courses');
   const [importOpen, setImportOpen] = useState(false);
+  const importFileInputRef = useRef<HTMLInputElement>(null);
 
   // Programmes state
   const [progName, setProgName] = useState('');
@@ -98,6 +226,7 @@ export function AdminReferenceTab({
   const [editingCourseId, setEditingCourseId] = useState<string | null>(null);
   const [editCourseTitle, setEditCourseTitle] = useState('');
   const [editCourseLevel, setEditCourseLevel] = useState(300);
+  const [editCourseProgIds, setEditCourseProgIds] = useState<string[]>([]);
 
   // Academic state
   const [levelsInput, setLevelsInput] = useState('');
@@ -111,9 +240,12 @@ export function AdminReferenceTab({
   const [editingLocId, setEditingLocId] = useState<string | null>(null);
   const [editLocName, setEditLocName] = useState('');
   const [editLocBuilding, setEditLocBuilding] = useState('');
+  const [locationSearch, setLocationSearch] = useState('');
+  const [locationBuildingFilter, setLocationBuildingFilter] = useState('__all__');
+  const [locationStatusFilter, setLocationStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
 
   // Import state
-  const [importTarget, setImportTarget] = useState<'departments' | 'programmes' | 'courses' | 'locations'>('courses');
+  const [importTarget, setImportTarget] = useState<BulkImportTarget>('courses');
   const [importCsv, setImportCsv] = useState('');
   const [importFileBase64, setImportFileBase64] = useState<string | null>(null);
   const [importFileName, setImportFileName] = useState('');
@@ -153,6 +285,7 @@ export function AdminReferenceTab({
     qc.invalidateQueries({ queryKey: ['admin-overview'] });
     qc.invalidateQueries({ queryKey: ['admin-audit'] });
     qc.invalidateQueries({ queryKey: lecturerKeys.lists('departments') });
+    qc.invalidateQueries({ queryKey: lecturerRegistrationDepartmentsKey });
     qc.invalidateQueries({ queryKey: lecturerKeys.lists('programmes') });
     qc.invalidateQueries({ queryKey: lecturerKeys.lists('courses') });
     qc.invalidateQueries({ queryKey: lecturerKeys.lists('locations') });
@@ -166,6 +299,30 @@ export function AdminReferenceTab({
   const academic = academicQuery.data;
   const requests = requestsQuery.data ?? [];
   const pendingRequestsCount = requests.filter((r) => r.status === 'pending').length;
+  const buildingNames = Array.from(
+    new Set(
+      locations
+        .map((location) => location.building.trim())
+        .filter((building) => building.length > 0),
+    ),
+  ).sort((a, b) => a.localeCompare(b));
+  const normalizedLocationSearch = locationSearch.trim().toLocaleLowerCase();
+  const filteredLocations = locations.filter((location) => {
+    const matchesSearch =
+      !normalizedLocationSearch ||
+      `${location.name} ${location.building}`.toLocaleLowerCase().includes(normalizedLocationSearch);
+    const matchesBuilding =
+      locationBuildingFilter === '__all__' ||
+      (locationBuildingFilter === '__unassigned__'
+        ? !location.building.trim()
+        : locationBuildingFilter.startsWith('building:') &&
+          location.building.trim() === locationBuildingFilter.slice('building:'.length));
+    const matchesStatus =
+      locationStatusFilter === 'all' ||
+      (locationStatusFilter === 'active' && location.active) ||
+      (locationStatusFilter === 'inactive' && !location.active);
+    return matchesSearch && matchesBuilding && matchesStatus;
+  });
 
   const createProgramme = useMutation({
     mutationFn: (payload: { name: string; code?: string; departmentId: string }) =>
@@ -228,7 +385,7 @@ export function AdminReferenceTab({
   });
 
   const updateCourse = useMutation({
-    mutationFn: ({ id, data }: { id: string; data: { title?: string; level?: number; active?: boolean } }) =>
+    mutationFn: ({ id, data }: { id: string; data: { title?: string; level?: number; programmeIds?: string[]; active?: boolean } }) =>
       customFetch(`/api/admin/reference/courses/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -312,6 +469,7 @@ export function AdminReferenceTab({
         setImportCsv('');
         setImportFileBase64(null);
         setImportFileName('');
+        if (importFileInputRef.current) importFileInputRef.current.value = '';
       }
     },
     onError: (err) => {
@@ -341,19 +499,39 @@ export function AdminReferenceTab({
   const handleImportFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    const fileName = file.name.toLowerCase();
+    if (!fileName.endsWith('.csv') && !fileName.endsWith('.xlsx')) {
+      toast({ title: 'Unsupported file type', description: 'Choose a .csv or .xlsx file.', variant: 'destructive' });
+      e.target.value = '';
+      return;
+    }
+    if (file.size > MAX_IMPORT_FILE_BYTES) {
+      toast({ title: 'File is too large', description: 'Choose a file smaller than 6 MB.', variant: 'destructive' });
+      e.target.value = '';
+      return;
+    }
+
     setImportFileName(file.name);
-    if (file.name.toLowerCase().endsWith('.csv') || file.type === 'text/csv') {
-      const reader = new FileReader();
+    bulkImportMutation.reset();
+    const reader = new FileReader();
+    reader.onerror = () => {
+      setImportFileName('');
+      setImportCsv('');
+      setImportFileBase64(null);
+      e.target.value = '';
+      toast({ title: 'Could not read file', description: 'Try selecting the file again.', variant: 'destructive' });
+    };
+    if (fileName.endsWith('.csv')) {
       reader.onload = () => {
         setImportCsv(String(reader.result ?? ''));
         setImportFileBase64(null);
       };
       reader.readAsText(file);
     } else {
-      const reader = new FileReader();
       reader.onload = () => {
         const result = String(reader.result ?? '');
-        const b64 = result.includes(',') ? result.split(',')[1] : result;
+        const b64 = result.includes(',') ? result.slice(result.indexOf(',') + 1) : result;
+        setImportCsv('');
         setImportFileBase64(b64);
       };
       reader.readAsDataURL(file);
@@ -375,8 +553,8 @@ export function AdminReferenceTab({
       <div className="surface p-5">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b pb-4">
           <div>
-            <div className="eyebrow">Institutional Reference Lists</div>
-            <h2 className="mt-1 font-serif text-lg font-bold">Programmes, Courses, Terms &amp; Locations</h2>
+            <div className="eyebrow">Academic Setup</div>
+            <h2 className="mt-1 font-serif text-lg font-bold">Academic Catalog</h2>
             <p className="mt-0.5 text-xs text-muted-foreground">
               Lecturer sign-up, class creation, and session setup read strictly from these active lists. Items are deactivated rather than deleted.
             </p>
@@ -587,7 +765,7 @@ export function AdminReferenceTab({
             <form
               onSubmit={(e: FormEvent) => {
                 e.preventDefault();
-                const selectedIds = courseProgIds.length > 0 ? courseProgIds : deptProgrammes.slice(0, 1).map((p) => p.id);
+                const selectedIds = courseProgIds;
                 if (!courseCode.trim() || !courseTitle.trim() || !effectiveCourseDeptId || selectedIds.length === 0) {
                   toast({ title: 'Fill code, title, department, and at least one programme', variant: 'destructive' });
                   return;
@@ -602,6 +780,12 @@ export function AdminReferenceTab({
               }}
               className="surface space-y-4 p-5"
             >
+              <div className="border-b pb-4">
+                <h3 className="font-serif text-base font-bold">Create course</h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Create a course first, then link it to one or more programmes in the same department.
+                </p>
+              </div>
               <div className="grid gap-3 sm:grid-cols-[.5fr_1fr_.75fr_.4fr]">
                 <label className="block text-xs font-semibold">
                   Course code
@@ -694,7 +878,7 @@ export function AdminReferenceTab({
                   className="btn btn-primary whitespace-nowrap shrink-0"
                   data-testid="button-add-course"
                 >
-                  <Plus size={14} /> Add course
+                  <Plus size={14} /> Create course
                 </button>
               </div>
             </form>
@@ -729,7 +913,40 @@ export function AdminReferenceTab({
                       )}
                     </td>
                     <td className="px-5 py-3.5 text-muted-foreground">{c.departmentName}</td>
-                    <td className="px-5 py-3.5 text-muted-foreground">{c.programmeNames.join(', ')}</td>
+                    <td className="px-5 py-3.5 text-muted-foreground">
+                      {editingCourseId === c.id ? (
+                        <div className="flex max-w-xs flex-wrap gap-1.5">
+                          {programmes
+                            .filter((p) => p.active && p.departmentId === c.departmentId)
+                            .map((p) => (
+                              <label
+                                key={p.id}
+                                className={`inline-flex cursor-pointer items-center gap-1 rounded-md border px-2 py-1 text-[11px] ${
+                                  editCourseProgIds.includes(p.id)
+                                    ? 'border-primary bg-primary/10 text-primary'
+                                    : 'bg-background'
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={editCourseProgIds.includes(p.id)}
+                                  onChange={() =>
+                                    setEditCourseProgIds((previous) =>
+                                      previous.includes(p.id)
+                                        ? previous.filter((id) => id !== p.id)
+                                        : [...previous, p.id],
+                                    )
+                                  }
+                                  className="accent-primary"
+                                />
+                                {p.name}
+                              </label>
+                            ))}
+                        </div>
+                      ) : (
+                        c.programmeNames.join(', ')
+                      )}
+                    </td>
                     <td className="px-5 py-3.5 font-mono tabular-nums">
                       {editingCourseId === c.id ? (
                         <input
@@ -755,12 +972,20 @@ export function AdminReferenceTab({
                               <button
                                 type="button"
                                 className="btn btn-primary !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
-                                onClick={() =>
+                                onClick={() => {
+                                  if (editCourseProgIds.length === 0) {
+                                    toast({ title: 'Select at least one programme', variant: 'destructive' });
+                                    return;
+                                  }
                                   updateCourse.mutate({
                                     id: c.id,
-                                    data: { title: editCourseTitle, level: editCourseLevel },
+                                    data: {
+                                      title: editCourseTitle,
+                                      level: editCourseLevel,
+                                      programmeIds: editCourseProgIds,
+                                    },
                                   })
-                                }
+                                }}
                               >
                                 <Check size={12} /> Save
                               </button>
@@ -781,6 +1006,7 @@ export function AdminReferenceTab({
                                   setEditingCourseId(c.id);
                                   setEditCourseTitle(c.title);
                                   setEditCourseLevel(c.level);
+                                  setEditCourseProgIds(c.programmeIds);
                                 }}
                               >
                                 <Edit3 size={12} /> Edit
@@ -905,44 +1131,117 @@ export function AdminReferenceTab({
                 if (!locName.trim()) return;
                 createLocation.mutate({ name: locName.trim(), building: locBuilding.trim() });
               }}
-              className="surface grid gap-3 p-5 sm:grid-cols-[1fr_.85fr_auto] sm:items-end"
+              className="rounded-2xl border border-[#edf0f5] bg-white p-5 shadow-[0_10px_30px_rgba(45,55,72,.06)]"
             >
-              <label className="block text-xs font-semibold">
-                Venue / Location name
-                <input
-                  className="field mt-1.5"
-                  placeholder="e.g. Lecture Theatre 4"
-                  value={locName}
-                  onChange={(e) => setLocName(e.target.value)}
-                  required
-                  data-testid="input-new-location-name"
-                />
-              </label>
-              <label className="block text-xs font-semibold">
-                Building / Block (optional)
-                <input
-                  className="field mt-1.5"
-                  placeholder="e.g. Science Complex"
-                  value={locBuilding}
-                  onChange={(e) => setLocBuilding(e.target.value)}
-                  data-testid="input-new-location-building"
-                />
-              </label>
-              <button
-                type="submit"
-                disabled={createLocation.isPending}
-                className="btn btn-primary whitespace-nowrap shrink-0"
-                data-testid="button-add-location"
-              >
-                <Plus size={14} /> Add location
-              </button>
-              <p className="sm:col-span-3 text-[11px] text-muted-foreground">
-                Location records hold names and buildings only. Lecturers drop the GPS pin and choose the radius in metres for each live session.
-              </p>
+              <div className="border-b border-[#edf0f5] pb-4">
+                <h3 className="font-serif text-base font-bold text-[#252b37]">Add a location</h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Add a venue and reuse an existing building or enter a new one.
+                </p>
+              </div>
+              <div className="mt-4 grid gap-4 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+                <label className="block text-xs font-semibold text-[#697386]">
+                  Location name
+                  <input
+                    className="field mt-1.5"
+                    placeholder="e.g. Lecture Theatre 4"
+                    value={locName}
+                    onChange={(e) => setLocName(e.target.value)}
+                    required
+                    data-testid="input-new-location-name"
+                  />
+                </label>
+                <label className="block text-xs font-semibold text-[#697386]">
+                  Building / Block
+                  <div className="mt-1.5">
+                    <BuildingPicker
+                      value={locBuilding}
+                      onChange={setLocBuilding}
+                      buildingNames={buildingNames}
+                      dataTestId="input-new-location-building"
+                    />
+                  </div>
+                </label>
+                <button
+                  type="submit"
+                  disabled={createLocation.isPending}
+                  className="btn btn-primary h-12 whitespace-nowrap shrink-0"
+                  data-testid="button-add-location"
+                >
+                  <Plus size={14} /> Add location
+                </button>
+              </div>
             </form>
           )}
 
-          <div className="surface overflow-x-auto">
+          <div className="overflow-hidden rounded-2xl border border-[#edf0f5] bg-white shadow-[0_10px_30px_rgba(45,55,72,.05)]">
+            <div className="flex items-center justify-between border-b border-[#edf0f5] px-5 py-4">
+              <div>
+                <h3 className="font-serif text-base font-bold text-[#252b37]">Locations directory</h3>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  Manage venue names and their associated buildings.
+                </p>
+              </div>
+              <span className="rounded-full bg-[#f2efff] px-2.5 py-1 text-xs font-semibold text-[#6558d9]">
+                {filteredLocations.length} of {locations.length} locations
+              </span>
+            </div>
+            <div className="grid gap-3 border-b border-[#edf0f5] bg-[#fbfcfe] p-4 sm:grid-cols-[minmax(0,1fr)_12rem_11rem]">
+              <div className="relative">
+                <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
+                <input
+                  type="search"
+                  value={locationSearch}
+                  onChange={(event) => setLocationSearch(event.target.value)}
+                  placeholder="Search location or building…"
+                  aria-label="Search locations by name or building"
+                  className="h-10 w-full rounded-lg border border-[#e3e7ef] bg-white pl-9 pr-9 text-sm outline-none transition focus:border-[#6558d9] focus:ring-2 focus:ring-[#6558d9]/10"
+                  data-testid="input-search-locations"
+                />
+                {locationSearch && (
+                  <button
+                    type="button"
+                    onClick={() => setLocationSearch('')}
+                    aria-label="Clear location search"
+                    className="absolute right-2 top-1/2 grid h-6 w-6 -translate-y-1/2 place-items-center rounded text-gray-400 transition hover:bg-gray-100 hover:text-gray-700"
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              <select
+                className="field !mt-0 h-10 bg-white text-sm"
+                value={locationBuildingFilter}
+                onChange={(event) => setLocationBuildingFilter(event.target.value)}
+                aria-label="Filter locations by building"
+                data-testid="filter-locations-building"
+              >
+                <option value="__all__">All buildings</option>
+                {locations.some((location) => !location.building.trim()) && (
+                  <option value="__unassigned__">No building assigned</option>
+                )}
+                {buildingNames.map((building) => (
+                  <option key={building} value={`building:${building}`}>{building}</option>
+                ))}
+              </select>
+              <select
+                className="field !mt-0 h-10 bg-white text-sm"
+                value={locationStatusFilter}
+                onChange={(event) => {
+                  const value = event.target.value;
+                  if (value === 'all' || value === 'active' || value === 'inactive') {
+                    setLocationStatusFilter(value);
+                  }
+                }}
+                aria-label="Filter locations by status"
+                data-testid="filter-locations-status"
+              >
+                <option value="all">All statuses</option>
+                <option value="active">Active only</option>
+                <option value="inactive">Deactivated only</option>
+              </select>
+            </div>
+            <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="border-b bg-muted/40 font-semibold uppercase tracking-wider text-muted-foreground">
                 <tr>
@@ -953,7 +1252,15 @@ export function AdminReferenceTab({
                 </tr>
               </thead>
               <tbody className="divide-y">
-                {locations.map((loc) => (
+                {filteredLocations.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-10 text-center text-sm text-muted-foreground">
+                      {locations.length === 0
+                        ? 'No locations have been added yet.'
+                        : 'No locations match your search and filters.'}
+                    </td>
+                  </tr>
+                ) : filteredLocations.map((loc) => (
                   <tr key={loc.id} className={!loc.active ? 'bg-muted/20 opacity-75' : 'hover:bg-muted/20'}>
                     <td className="px-5 py-3.5 font-semibold">
                       {editingLocId === loc.id ? (
@@ -968,10 +1275,11 @@ export function AdminReferenceTab({
                     </td>
                     <td className="px-5 py-3.5 text-muted-foreground">
                       {editingLocId === loc.id ? (
-                        <input
-                          className="field !py-1 !text-xs"
+                        <BuildingPicker
                           value={editLocBuilding}
-                          onChange={(e) => setEditLocBuilding(e.target.value)}
+                          onChange={setEditLocBuilding}
+                          buildingNames={buildingNames}
+                          compact
                         />
                       ) : (
                         loc.building || '—'
@@ -1036,6 +1344,7 @@ export function AdminReferenceTab({
                 ))}
               </tbody>
             </table>
+          </div>
           </div>
         </div>
       )}
@@ -1124,8 +1433,10 @@ export function AdminReferenceTab({
           <section className="w-full max-w-lg rounded-2xl border bg-card p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between border-b pb-3">
               <div>
-                <h3 className="font-serif text-lg font-bold">Bulk Import Reference Data</h3>
-                <p className="text-xs text-muted-foreground">Import institutional reference lists only (no student rosters).</p>
+                <h3 className="font-serif text-lg font-bold">Bulk Import Academic Catalog</h3>
+                <p className="text-xs text-muted-foreground">
+                  Import departments, programmes, courses, academic settings, or locations. The Requests Inbox is managed separately.
+                </p>
               </div>
               <button type="button" onClick={() => setImportOpen(false)} className="rounded p-1.5 hover:bg-muted cursor-pointer">
                 <X size={16} />
@@ -1137,23 +1448,49 @@ export function AdminReferenceTab({
               <select
                 className="field mt-1.5"
                 value={importTarget}
-                onChange={(e) => setImportTarget(e.target.value as typeof importTarget)}
+                onChange={(e) => {
+                  const target = e.target.value;
+                  if (
+                    target === 'departments' ||
+                    target === 'programmes' ||
+                    target === 'courses' ||
+                    target === 'academic' ||
+                    target === 'locations'
+                  ) {
+                    setImportTarget(target);
+                    bulkImportMutation.reset();
+                  }
+                }}
                 data-testid="select-bulk-import-target"
               >
                 <option value="departments">Departments (Name, Code)</option>
                 <option value="programmes">Programmes (Name, Code, Department Name)</option>
-                <option value="courses">Courses (Code, Title, Department, Programme, Level)</option>
+                <option value="courses">Courses (Code, Title, Department, Programme(s), Level)</option>
+                <option value="academic">Levels, Semesters &amp; Year Settings (one row)</option>
                 <option value="locations">Locations (Location Name, Building)</option>
               </select>
+              <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
+                {bulkImportFormats[importTarget].guidance} A header row is optional.
+              </p>
             </label>
 
             <label className="block text-xs font-semibold">
               Upload .xlsx or .csv file
               <div className="mt-1.5 flex items-center gap-3 rounded-lg border border-dashed p-3">
                 <Upload size={16} className="text-muted-foreground shrink-0" />
-                <input type="file" accept=".xlsx,.csv" onChange={handleImportFile} className="text-xs w-full" />
+                <input
+                  ref={importFileInputRef}
+                  type="file"
+                  accept=".xlsx,.csv"
+                  onChange={handleImportFile}
+                  className="text-xs w-full"
+                  data-testid="input-bulk-import-file"
+                />
               </div>
               {importFileName && <span className="mt-1 block font-mono text-[11px] text-primary">Selected: {importFileName}</span>}
+              <span className="mt-1 block text-[11px] text-muted-foreground">
+                Excel imports read the first non-empty worksheet. Maximum file size: 6 MB.
+              </span>
             </label>
 
             <label className="block text-xs font-semibold">
@@ -1164,19 +1501,37 @@ export function AdminReferenceTab({
                 onChange={(e) => {
                   setImportCsv(e.target.value);
                   setImportFileBase64(null);
+                  setImportFileName('');
+                  bulkImportMutation.reset();
+                  if (importFileInputRef.current) importFileInputRef.current.value = '';
                 }}
-                placeholder={
-                  importTarget === 'departments'
-                    ? 'Civil Engineering, CE\nMechanical Engineering, ME'
-                    : importTarget === 'programmes'
-                      ? 'BSc Artificial Intelligence, BSC-AI, Computer Science'
-                      : importTarget === 'courses'
-                        ? 'CS 420, Deep Learning Systems, Computer Science, BSc Computer Science, 400'
-                        : 'Physics Lecture Hall 1, Science Complex'
-                }
+                placeholder={bulkImportFormats[importTarget].placeholder}
                 data-testid="textarea-bulk-import-csv"
               />
             </label>
+
+            {bulkImportMutation.data?.errors.length ? (
+              <div
+                className="max-h-40 overflow-y-auto rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950"
+                role="status"
+                aria-live="polite"
+                data-testid="bulk-import-row-errors"
+              >
+                <p className="font-semibold">
+                  {bulkImportMutation.data.added} added, {bulkImportMutation.data.skipped} duplicates skipped. Fix these rows and import again:
+                </p>
+                <ul className="mt-2 list-inside list-disc space-y-1">
+                  {bulkImportMutation.data.errors.slice(0, 8).map((error, index) => (
+                    <li key={`${index}-${error}`}>{error}</li>
+                  ))}
+                </ul>
+                {bulkImportMutation.data.errors.length > 8 && (
+                  <p className="mt-2">
+                    And {bulkImportMutation.data.errors.length - 8} more row issue(s).
+                  </p>
+                )}
+              </div>
+            ) : null}
 
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="btn btn-outline whitespace-nowrap shrink-0" onClick={() => setImportOpen(false)}>
@@ -1184,7 +1539,10 @@ export function AdminReferenceTab({
               </button>
               <button
                 type="button"
-                disabled={bulkImportMutation.isPending}
+                disabled={
+                  bulkImportMutation.isPending ||
+                  (!importFileBase64 && !importCsv.trim())
+                }
                 onClick={() =>
                   bulkImportMutation.mutate({
                     target: importTarget,

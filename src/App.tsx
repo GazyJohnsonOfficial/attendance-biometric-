@@ -1,12 +1,12 @@
-import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { MutationCache, QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Route, Switch, Redirect, Link, useLocation, Router as WouterRouter } from 'wouter';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen,
+  Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen, ChevronsUpDown,
   CalendarDays, Check, CheckCircle2, Clock3, Copy, Download, Edit3, ExternalLink, Eye, EyeOff, FileSpreadsheet, FileText,
-  GraduationCap, KeyRound, LayoutDashboard, LoaderCircle, LogOut, Maximize2, Menu, Minimize2, Moon, Pin, PinOff, Plus, Printer, QrCode, Radio,
-  RotateCcw, Search, Settings, ShieldCheck, Smartphone, Sun, Trash2, UserCheck, UserPlus, Users, X,
+  GraduationCap, LayoutDashboard, LoaderCircle, LogOut, MapPin, Maximize2, Menu, Minimize2, Moon, Pin, PinOff, Plus, Printer, QrCode, Radio,
+  RotateCcw, Search, Settings, ShieldCheck, Smartphone, Sun, Trash2, UserPlus, Users, X,
   AlertTriangle, ClipboardList, RefreshCw,
 } from 'lucide-react';
 import {
@@ -21,15 +21,18 @@ import {
 } from '@workspace/api-client-react';
 import type { AttendanceRecord, ClassItem, SessionInput } from '@workspace/api-client-react';
 import { ErrorBoundary } from '@/components/error-boundary';
+import { ApiError, customFetch } from '@/api-client-react/custom-fetch';
 import { Toaster } from '@/components/ui/toaster';
 import { TooltipProvider } from '@/components/ui/tooltip';
-import { useToast } from '@/hooks/use-toast';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover';
+import { toast as dispatchToast, useToast } from '@/hooks/use-toast';
 import {
-  claimAdminPassword, confirmLecturerPasswordReset, downloadApiFile, fetchAuthStatus, lecturerKeys, loginUnified, logoutUnified,
+  confirmLecturerPasswordReset, downloadApiFile, lecturerKeys, loginUnified, logoutUnified,
   requestLecturerPasswordReset, useAllClasses, useAllSessions, useBulkDecideRecords, useCopyClass, useExtendSession,
   useLearnedAcademic, useLearnedCourses, useLearnedDepartments, useLearnedLocations,
-  useLearnedProgrammeRecords, useLecturerNotifications, useLecturerProfile, useOpenSession, useRegisterLecturer,
-  useReopenSession, useSessionActivity, useSubmitReferenceRequest, verifyTwoFactor,
+  lecturerRegistrationDepartmentsKey, useLearnedProgrammeRecords, useLecturerNotifications,
+  useLecturerProfile, useOpenSession, useRegisterLecturer, useRegistrationDepartments, useReopenSession, useSessionActivity, useSubmitReferenceRequest,
+  useSessionLiveEvents, useVerifyLecturerRegistration, verifyTwoFactor,
 } from '@/lib/lecturerApi';
 import { getStudentPhotoUrl } from '@/lib/studentPhotos';
 import { exportClassRosterPdf, exportSessionSheetPdf } from '@/lib/reportPdf';
@@ -39,61 +42,81 @@ import { IdentityCheckTab } from '@/components/lecturer/IdentityCheckTab';
 import { SessionsPageContent } from '@/components/lecturer/SessionsPage';
 import { SettingsPageContent } from '@/components/lecturer/SettingsPage';
 import { ReportCardEnhanced, ReportsControls } from '@/components/lecturer/ReportsSection';
+import { HistoryPageContent } from '@/components/lecturer/HistoryPage';
 import { ReviewQueuePanel } from '@/components/lecturer/ReviewQueuePanel';
 import { SessionActivityTimeline } from '@/components/lecturer/SessionActivityTimeline';
 import { SessionProgressChart } from '@/components/lecturer/SessionProgressChart';
 import { StudentCheckinPage } from '@/components/student/StudentCheckinPage';
-import { StudentMobileSimulator } from '@/components/student/StudentMobileSimulator';
-import { AdminLoginPage } from '@/components/admin/AdminLoginPage';
 import {
   AdminAuthProvider,
   AdminGuard,
   AdminPortal,
-  setMemoryAuthToken,
+  SUPER_ADMIN_EMAIL,
+  SUPER_ADMIN_USER_ID,
   useAdminAuth,
 } from '@/components/admin/AdminPortal';
 import NotFound from '@/pages/not-found';
 import './index.css';
 
-const queryClient = new QueryClient();
+const queryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onError: (error, _variables, _context, mutation) => {
+      if (
+        mutation.options.onError ||
+        mutation.options.meta?.suppressActionErrorToast === true
+      ) {
+        return;
+      }
+
+      const description =
+        error instanceof Error && error.message.trim()
+          ? error.message
+          : 'Please try again. If the problem continues, contact support.';
+      dispatchToast({
+        title: 'Action could not be completed',
+        description,
+        variant: 'destructive',
+      });
+    },
+  }),
+});
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, '');
 
-interface MockUser {
+interface AppUser {
   id: string;
   fullName: string;
   firstName: string;
   primaryEmailAddress: { emailAddress: string };
 }
 
-interface MockAuthValue {
+interface AppAuthValue {
   isSignedIn: boolean;
-  user: MockUser;
-  setUser: (user: MockUser) => void;
+  isAuthReady: boolean;
+  authRestoreError: string | null;
+  user: AppUser | null;
+  setUser: (user: AppUser | null) => void;
   signOut: () => void;
   signIn: () => void;
+  retryAuthRestore: () => void;
 }
 
-const defaultUser: MockUser = {
-  id: 'user_mock_lecturer',
-  fullName: 'Dr. Kwesi Mensah',
-  firstName: 'Kwesi',
-  primaryEmailAddress: { emailAddress: 'mensah@school.edu.gh' },
-};
-
-const MockAuthContext = createContext<MockAuthValue>({
-  isSignedIn: true,
-  user: defaultUser,
+const AppAuthContext = createContext<AppAuthValue>({
+  isSignedIn: false,
+  isAuthReady: false,
+  authRestoreError: null,
+  user: null,
   setUser: () => {},
   signOut: () => {},
   signIn: () => {},
+  retryAuthRestore: () => {},
 });
 
 export function useUser() {
-  return useContext(MockAuthContext);
+  return useContext(AppAuthContext);
 }
 
 export function useClerk() {
-  const ctx = useContext(MockAuthContext);
+  const ctx = useContext(AppAuthContext);
   return {
     signOut: ctx.signOut,
     addListener: () => () => {},
@@ -101,10 +124,55 @@ export function useClerk() {
 }
 
 export function Show({ when, children }: { when: 'signed-in' | 'signed-out'; children: ReactNode }) {
-  const { isSignedIn } = useUser();
+  const { isAuthReady, isSignedIn } = useUser();
+  if (!isAuthReady) return null;
   if (when === 'signed-in' && isSignedIn) return <>{children}</>;
   if (when === 'signed-out' && !isSignedIn) return <>{children}</>;
   return null;
+}
+
+function AuthErrorNotice({ message, onDismiss }: { message: string; onDismiss: () => void }) {
+  return (
+    <div
+      className="mb-5 flex items-start gap-3 rounded-xl border border-rose-200 bg-rose-50/90 p-3.5 text-rose-950 shadow-sm dark:border-rose-900/70 dark:bg-rose-950/30 dark:text-rose-100"
+      role="alert"
+      aria-live="assertive"
+      data-testid="auth-error"
+    >
+      <span className="mt-0.5 grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-rose-100 text-rose-700 dark:bg-rose-900/50 dark:text-rose-300">
+        <AlertTriangle size={17} aria-hidden="true" />
+      </span>
+      <div className="min-w-0 flex-1">
+        <p className="text-sm font-bold">We couldn’t complete that</p>
+        <p className="mt-0.5 text-sm leading-5 text-rose-800 dark:text-rose-200">{message}</p>
+      </div>
+      <button
+        type="button"
+        onClick={onDismiss}
+        className="rounded-md p-1 text-rose-600 transition hover:bg-rose-100 hover:text-rose-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-rose-500 dark:text-rose-300 dark:hover:bg-rose-900/50 dark:hover:text-rose-100"
+        aria-label="Dismiss error message"
+      >
+        <X size={16} aria-hidden="true" />
+      </button>
+    </div>
+  );
+}
+
+function getAuthErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    const data = error.data;
+    if (data && typeof data === 'object' && 'error' in data) {
+      const message = data.error;
+      if (typeof message === 'string' && message.trim()) return message;
+    }
+    return error.status >= 500
+      ? 'The service is temporarily unavailable. Please try again.'
+      : fallback;
+  }
+  if (error instanceof TypeError) {
+    return 'Could not connect to Rollcallgo. Check your connection and try again.';
+  }
+  return fallback;
 }
 
 function SignInPage() {
@@ -113,55 +181,41 @@ function SignInPage() {
   const { signIn, setUser } = useUser();
   const { adminSignIn } = useAdminAuth();
 
-  const [accountType, setAccountType] = useState<'lecturer' | 'admin'>('lecturer');
-  const [email, setEmail] = useState('mensah@school.edu.gh');
+  const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [formError, setFormError] = useState('');
   const [challengeId, setChallengeId] = useState<string | null>(null);
   const [twoFactorCode, setTwoFactorCode] = useState('');
-  const [previewCodeHint, setPreviewCodeHint] = useState('');
   const [resetMode, setResetMode] = useState<'request' | 'confirm' | null>(null);
   const [resetCode, setResetCode] = useState('');
   const [resetNewPassword, setResetNewPassword] = useState('');
-  const [resetHint, setResetHint] = useState('');
   const [resetSuccessMsg, setResetSuccessMsg] = useState('');
-
-  const authStatusQuery = useQuery({
-    queryKey: ['auth-status'],
-    queryFn: fetchAuthStatus,
-  });
-
-  const authStatus = authStatusQuery.data;
-  const normalizedEmail = email.trim().toLowerCase();
-  const looksLikeAdminEmail =
-    normalizedEmail === 'admin@school.edu.gh' ||
-    normalizedEmail === 'dept.admin@school.edu.gh' ||
-    (Boolean(authStatus?.claimedAdminEmail) &&
-      authStatus?.claimedAdminEmail?.toLowerCase() === normalizedEmail);
-  const effectiveType: 'lecturer' | 'admin' = looksLikeAdminEmail ? 'admin' : accountType;
-  const needsAdminSetup =
-    effectiveType === 'admin' && Boolean(authStatus && !authStatus.adminPasswordConfigured);
-  const previewDemoAvailable = Boolean(authStatus?.previewDemoAvailable);
 
   const handleAuthSuccess = (res: Awaited<ReturnType<typeof loginUnified>>) => {
     if ('challengeId' in res) {
       setChallengeId(res.challengeId);
-      setPreviewCodeHint(res.previewTwoFactorCode ?? '');
-      setTwoFactorCode(res.previewTwoFactorCode ?? '');
+      setTwoFactorCode('');
       setFormError('');
       return;
     }
 
     qc.invalidateQueries({ queryKey: ['auth-status'] });
     if (res.accountType === 'admin') {
-      const role = res.user.role === 'department_admin' ? 'department_admin' : 'super_admin';
+      if (
+        res.user.role !== 'super_admin' ||
+        res.user.id !== SUPER_ADMIN_USER_ID ||
+        res.user.email.toLowerCase() !== SUPER_ADMIN_EMAIL
+      ) {
+        setFormError('Only the Super Admin account can access the administrator portal.');
+        return;
+      }
       adminSignIn(
         {
           id: res.user.id,
           fullName: res.user.fullName,
           email: res.user.email,
-          role,
+          role: 'super_admin',
           departments: res.user.departments,
         },
         res.token,
@@ -171,7 +225,6 @@ function SignInPage() {
       return;
     }
 
-    setMemoryAuthToken(res.token);
     setUser({
       id: res.user.id,
       fullName: res.user.fullName,
@@ -187,7 +240,7 @@ function SignInPage() {
     mutationFn: loginUnified,
     onSuccess: handleAuthSuccess,
     onError: (err) => {
-      setFormError(err instanceof Error ? err.message : 'Unable to sign in.');
+      setFormError(getAuthErrorMessage(err, 'Unable to sign in. Please try again.'));
     },
   });
 
@@ -195,30 +248,24 @@ function SignInPage() {
     mutationFn: verifyTwoFactor,
     onSuccess: handleAuthSuccess,
     onError: (err) => {
-      setFormError(err instanceof Error ? err.message : 'Invalid verification code.');
-    },
-  });
-
-  const claimMutation = useMutation({
-    mutationFn: claimAdminPassword,
-    onSuccess: handleAuthSuccess,
-    onError: (err) => {
-      setFormError(err instanceof Error ? err.message : 'Unable to configure admin password.');
+      setFormError(getAuthErrorMessage(err, 'We could not verify that code. Check it and try again.'));
     },
   });
 
   const resetRequestMutation = useMutation({
     mutationFn: requestLecturerPasswordReset,
-    onSuccess: (res) => {
+    onSuccess: (result) => {
       setFormError('');
-      setResetHint(res.previewResetCode ?? '');
-      if (res.previewResetCode) {
-        setResetCode(res.previewResetCode);
-      }
       setResetMode('confirm');
+      setResetCode(result.previewResetCode ?? '');
+      setResetSuccessMsg(
+        result.previewResetCode
+          ? `Development reset code: ${result.previewResetCode}`
+          : result.message,
+      );
     },
     onError: (err) => {
-      setFormError(err instanceof Error ? err.message : 'Unable to send password reset code.');
+      setFormError(getAuthErrorMessage(err, 'Unable to send the password reset code. Please try again.'));
     },
   });
 
@@ -231,39 +278,17 @@ function SignInPage() {
       setResetMode(null);
       setResetCode('');
       setResetNewPassword('');
-      setResetHint('');
     },
     onError: (err) => {
-      setFormError(err instanceof Error ? err.message : 'Could not verify reset code.');
+      setFormError(getAuthErrorMessage(err, 'Could not verify the reset code. Check it and try again.'));
     },
   });
 
   const isBusy =
     loginMutation.isPending ||
-    claimMutation.isPending ||
     verifyMutation.isPending ||
     resetRequestMutation.isPending ||
     resetConfirmMutation.isPending;
-
-  const switchRole = (role: 'lecturer' | 'admin') => {
-    setFormError('');
-    setPassword('');
-    setChallengeId(null);
-    setTwoFactorCode('');
-    setResetMode(null);
-    setResetCode('');
-    setResetNewPassword('');
-    setResetHint('');
-    setResetSuccessMsg('');
-    setAccountType(role);
-    if (role === 'admin') {
-      if (!looksLikeAdminEmail) {
-        setEmail(authStatus?.claimedAdminEmail || 'admin@school.edu.gh');
-      }
-    } else if (looksLikeAdminEmail) {
-      setEmail('mensah@school.edu.gh');
-    }
-  };
 
   const handleSignIn = (e: FormEvent) => {
     e.preventDefault();
@@ -280,79 +305,35 @@ function SignInPage() {
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
-      setFormError('Enter your institutional email.');
+      setFormError('Enter your email address.');
       return;
     }
 
-    if (needsAdminSetup) {
-      if (password.length < 6) {
-        setFormError('Create an admin password (6+ characters), or use Super Admin Demo below.');
-        return;
-      }
-      claimMutation.mutate({ email: trimmedEmail, password });
-      return;
-    }
-
-    if (effectiveType === 'admin' && !password) {
-      setFormError('Enter your administrator password.');
+    if (!password) {
+      setFormError('Enter your password.');
       return;
     }
 
     loginMutation.mutate({
       email: trimmedEmail,
-      password: password || undefined,
-      accountType: effectiveType,
+      password,
+      accountType: 'auto',
     });
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-8">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Welcome Back</h1>
+    <AuthFrame>
+      <div className="w-full max-w-md">
+        <div className="text-center mb-6">
+          <h1 className="font-serif text-4xl font-semibold tracking-[-0.045em] text-[#15171a]">Welcome back</h1>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-            Sign in with your student index number or university email
+            Sign in with your email address and password
+          </p>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Good to see you again. Your workspace opens automatically after sign-in.
           </p>
         </div>
 
-        {!challengeId && (
-          <div className="grid grid-cols-2 gap-2 rounded-lg bg-gray-100 dark:bg-gray-700 p-1 mb-6">
-            <button
-              type="button"
-              onClick={() => switchRole('lecturer')}
-              className={`rounded-md px-3 py-2 text-sm font-medium transition cursor-pointer ${
-                effectiveType === 'lecturer'
-                  ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-sm'
-                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
-              }`}
-              data-testid="button-role-lecturer"
-            >
-              Lecturer
-            </button>
-            <button
-              type="button"
-              onClick={() => switchRole('admin')}
-              className={`rounded-md px-3 py-2 text-sm font-medium transition cursor-pointer ${
-                effectiveType === 'admin'
-                  ? 'bg-white dark:bg-gray-600 text-gray-900 dark:text-white shadow-sm'
-                  : 'text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white'
-              }`}
-              data-testid="button-role-admin"
-            >
-              Administrator
-            </button>
-          </div>
-        )}
-
-        {needsAdminSetup && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/20 p-3 text-xs text-emerald-900 dark:text-emerald-200 mb-4">
-            <KeyRound size={15} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
-            <div>
-              <strong className="block font-semibold">First-run Admin setup</strong>
-              <span>Choose a password (6+ chars) to claim admin access, or click Demo below.</span>
-            </div>
-          </div>
-        )}
 
         {resetSuccessMsg && (
           <div className="rounded-lg border border-emerald-500/30 bg-emerald-50 dark:bg-emerald-950/20 p-3 text-xs text-emerald-900 dark:text-emerald-200 mb-4">
@@ -361,20 +342,13 @@ function SignInPage() {
         )}
 
         {formError && (
-          <div className="mb-4 rounded-lg bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 p-3 text-sm text-red-600 dark:text-red-400">
-            {formError}
-          </div>
+          <AuthErrorNotice message={formError} onDismiss={() => setFormError('')} />
         )}
 
         {challengeId ? (
           <div className="space-y-4">
             <div className="rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-950/20 p-3 text-sm text-gray-900 dark:text-gray-100">
               A verification challenge was issued for <strong>{email}</strong>.
-              {previewCodeHint && (
-                <span className="mt-1 block font-mono text-xs text-blue-600 dark:text-blue-400">
-                  Preview verification code: {previewCodeHint}
-                </span>
-              )}
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">6-digit verification code</label>
@@ -412,30 +386,25 @@ function SignInPage() {
             </div>
           </div>
         ) : (
-          <form onSubmit={handleSignIn} className="space-y-4">
-            {effectiveType === 'lecturer' && resetMode ? (
+          <form onSubmit={handleSignIn} className="auth-form space-y-3">
+            {resetMode ? (
               <div className="space-y-4">
                 <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 p-3 text-xs text-gray-600 dark:text-gray-400">
                   {resetMode === 'request'
-                    ? 'Enter your institutional lecturer email to generate a 6-digit password reset code.'
+                    ? 'Enter your registered email address to request a 6-digit password reset code.'
                     : 'Enter the 6-digit reset code and choose a new password (6+ characters).'}
-                  {resetHint && (
-                    <span className="mt-1.5 block font-mono text-[11px] font-semibold text-blue-600 dark:text-blue-400">
-                      Preview reset code: {resetHint}
-                    </span>
-                  )}
                 </div>
 
                 {resetMode === 'request' ? (
                   <>
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Institutional email</label>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email address</label>
                       <input
                         className="field"
                         type="email"
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
-                        placeholder="mensah@school.edu.gh"
+                        placeholder="name@example.com"
                         required
                         data-testid="input-reset-email"
                       />
@@ -531,7 +500,7 @@ function SignInPage() {
                     type="email"
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder={effectiveType === 'admin' ? 'admin@school.edu.gh' : 'mensah@school.edu.gh'}
+                    placeholder="name@example.com"
                     required
                     data-testid="input-signin-email"
                   />
@@ -539,13 +508,8 @@ function SignInPage() {
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
-                      {needsAdminSetup
-                        ? 'Create admin password (6+ chars)'
-                        : effectiveType === 'admin'
-                          ? 'Administrator password'
-                          : 'Password (optional for demo lecturer)'}
+                      Password
                     </label>
-                    {effectiveType === 'lecturer' && (
                       <button
                         type="button"
                         onClick={() => {
@@ -553,12 +517,11 @@ function SignInPage() {
                           setResetSuccessMsg('');
                           setResetMode('request');
                         }}
-                        className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline cursor-pointer"
+                        className="text-xs font-semibold text-[#171717] hover:underline cursor-pointer"
                         data-testid="button-forgot-password"
                       >
                         Forgot Password?
                       </button>
-                    )}
                   </div>
                   <div className="relative">
                     <input
@@ -566,14 +529,8 @@ function SignInPage() {
                       type={showPassword ? 'text' : 'password'}
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
-                      placeholder={
-                        needsAdminSetup
-                          ? 'Choose password (6+ characters)'
-                          : effectiveType === 'lecturer'
-                            ? 'Enter password or leave blank for demo'
-                            : 'Enter your password'
-                      }
-                      required={effectiveType === 'admin' && !needsAdminSetup}
+                      placeholder="Enter your password"
+                      required
                       data-testid="input-signin-password"
                     />
                     <button
@@ -601,15 +558,11 @@ function SignInPage() {
                 <button
                   type="submit"
                   disabled={isBusy}
-                  className="btn btn-primary w-full"
+                  className="btn w-full rounded-xl bg-[#151515] py-3 text-white hover:bg-[#2b2b2b]"
                   data-testid="button-sign-in-submit"
                 >
                   {isBusy ? <LoaderCircle size={15} className="animate-spin" /> : null}
-                  {needsAdminSetup
-                    ? 'Set Password & Open Admin Portal'
-                    : effectiveType === 'admin'
-                      ? 'Sign in to Admin Portal'
-                      : 'Sign In'}
+                  Sign In
                   <ArrowRight size={15} />
                 </button>
               </>
@@ -618,531 +571,99 @@ function SignInPage() {
         )}
 
         {!challengeId && (
-          <div className="mt-6">
-            <div className="relative my-6">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-gray-200 dark:border-gray-700"></div>
-              </div>
-              <div className="relative flex justify-center text-xs">
-                <span className="px-2 bg-white dark:bg-gray-800 text-gray-500 dark:text-gray-400">or continue with</span>
-              </div>
-            </div>
-            
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
-                <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                  <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                  <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.84.81-.81z"/>
-                  <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-                </svg>
-                <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Google</span>
-              </div>
-              
-              <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
-                <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
-                  <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8.98-.2 1.92-.86 3.25-.75 1.54.13 2.7.74 3.46 1.84-3.19 1.92-2.68 5.72.79 6.84-1.18 3.14-2.7 5.15-4.58 3.26zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
-                </svg>
-                <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Apple</span>
-              </div>
-            </div>
-            
-            <p className="mt-4 text-xs text-center text-gray-500 dark:text-gray-400">
-              Third-party logins are disabled for enhanced security and biometric verification.
-            </p>
-          </div>
-        )}
-
-        {!challengeId && (
-          <div className="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4 space-y-2.5">
-            <button
-              type="button"
-              disabled={isBusy}
-              className="btn btn-outline w-full"
-              onClick={() => {
-                setFormError('');
-                loginMutation.mutate({
-                  email: 'mensah@school.edu.gh',
-                  accountType: 'lecturer',
-                  demo: true,
-                });
-              }}
-              data-testid="button-mock-sign-in"
-            >
-              Continue as Dr. Kwesi Mensah (Lecturer) <ArrowRight size={15} />
-            </button>
-
-            {previewDemoAvailable && (
-              <button
-                type="button"
-                disabled={isBusy}
-                className="btn btn-outline w-full"
-                onClick={() => {
-                  setFormError('');
-                  loginMutation.mutate({
-                    email: 'admin@school.edu.gh',
-                    accountType: 'admin',
-                    demo: true,
-                  });
-                }}
-                data-testid="button-mock-admin-from-signin"
-              >
-                Continue as Super Admin (Demo) <ArrowRight size={15} />
-              </button>
-            )}
-
+          <div className="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4">
             <p className="pt-2 text-center text-sm text-gray-600 dark:text-gray-400">
               New lecturer?{' '}
-              <Link href="/sign-up" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+              <Link href="/sign-up" className="font-semibold text-[#171717] hover:underline">
                 Create your account
               </Link>
             </p>
-            <div className="pt-1 text-center">
-              <Link href="/student" className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:underline dark:text-emerald-400" data-testid="link-signin-student-app">
-                <Smartphone size={13} /> Open Student Mobile App (12 Screens Simulator)
-              </Link>
-            </div>
           </div>
         )}
       </div>
-    </div>
+    </AuthFrame>
   );
-            <div className="space-y-6">
-              <h2 className="text-2xl font-bold text-center">Two-Factor Verification</h2>
-              <p className="text-center text-muted-foreground">
-                Enter the 6-digit verification code for your administrator account.
-              </p>
-              <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm text-foreground">
-                A verification challenge was issued for <strong>{email}</strong>.
-                {previewCodeHint && (
-                  <span className="mt-1 block font-mono text-xs text-primary">
-                    Preview verification code: {previewCodeHint}
-                  </span>
-                )}
-              </div>
-              <label className="block text-sm font-medium">
-                6-digit verification code
-                <input
-                  className="field mt-1.5 font-mono text-center tracking-widest"
-                  value={twoFactorCode}
-                  onChange={(e) => setTwoFactorCode(e.target.value)}
-                  placeholder="123456"
-                  maxLength={6}
-                  required
-                  data-testid="input-signin-2fa"
-                />
-              </label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setChallengeId(null);
-                    setTwoFactorCode('');
-                    setFormError('');
-                  }}
-                  className="btn btn-outline flex-1"
-                >
-                  Back
-                </button>
-                <button
-                  type="submit"
-                  disabled={isBusy}
-                  className="btn btn-primary flex-1"
-                  data-testid="button-verify-2fa-submit"
-                >
-                  {isBusy ? <LoaderCircle size={15} className="animate-spin" /> : null}
-                  Verify & Sign in
-                </button>
-              </div>
-            </div>
-          ) : (
-            <form onSubmit={handleSignIn} className="space-y-4">
-              <h2 className="text-2xl font-bold text-center">Sign In</h2>
-              
-              {!challengeId && (
-                <div className="grid grid-cols-2 gap-2 rounded-lg bg-muted/50 p-1">
-                  <button
-                    type="button"
-                    onClick={() => switchRole('lecturer')}
-                    className={`rounded-md px-3 py-2 text-sm font-medium transition cursor-pointer ${
-                      effectiveType === 'lecturer'
-                        ? 'bg-background text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                    data-testid="button-role-lecturer"
-                  >
-                    Lecturer
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => switchRole('admin')}
-                    className={`rounded-md px-3 py-2 text-sm font-medium transition cursor-pointer ${
-                      effectiveType === 'admin'
-                        ? 'bg-background text-foreground shadow-sm'
-                        : 'text-muted-foreground hover:text-foreground'
-                    }`}
-                    data-testid="button-role-admin"
-                  >
-                    Administrator
-                  </button>
-                </div>
-              )}
 
-              {needsAdminSetup && (
-                <div className="flex items-start gap-2.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-900 dark:text-emerald-200">
-                  <KeyRound size={15} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
-                  <div>
-                    <strong className="block font-semibold">First-run Admin setup</strong>
-                    <span>Choose a password (6+ chars) to claim admin access, or click Demo below.</span>
-                  </div>
-                </div>
-              )}
-
-              {resetSuccessMsg && (
-                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-900 dark:text-emerald-200">
-                  {resetSuccessMsg}
-                </div>
-              )}
-
-              {formError && <div className="mt-4"><InlineError text={formError} /></div>}
-
-              {effectiveType === 'lecturer' && resetMode ? (
-                <div className="space-y-4">
-                  <div className="rounded-lg border bg-muted/40 p-3 text-xs text-muted-foreground">
-                    {resetMode === 'request'
-                      ? 'Enter your institutional lecturer email to generate a 6-digit password reset code.'
-                      : 'Enter the 6-digit reset code and choose a new password (6+ characters).'}
-                    {resetHint && (
-                      <span className="mt-1.5 block font-mono text-[11px] font-semibold text-primary">
-                        Preview reset code: {resetHint}
-                      </span>
-                    )}
-                  </div>
-
-                  {resetMode === 'request' ? (
-                    <>
-                      <label className="block text-sm font-medium">
-                        Institutional email
-                        <input
-                          className="field mt-1.5"
-                          type="email"
-                          value={email}
-                          onChange={(e) => setEmail(e.target.value)}
-                          placeholder="mensah@school.edu.gh"
-                          required
-                          data-testid="input-reset-email"
-                        />
-                      </label>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setResetMode(null);
-                            setFormError('');
-                          }}
-                          className="btn btn-outline flex-1"
-                        >
-                          Back
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy || !email.trim()}
-                          onClick={() => {
-                            setFormError('');
-                            resetRequestMutation.mutate(email.trim());
-                          }}
-                          className="btn btn-primary flex-1"
-                          data-testid="button-send-reset-code"
-                        >
-                          {resetRequestMutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
-                          Send reset code
-                        </button>
-                      </div>
-                    </>
-                  ) : (
-                    <>
-                      <label className="block text-sm font-medium">
-                        6-digit reset code
-                        <input
-                          className="field mt-1.5 font-mono text-center tracking-widest"
-                          value={resetCode}
-                          onChange={(e) => setResetCode(e.target.value)}
-                          maxLength={6}
-                          placeholder="123456"
-                          data-testid="input-reset-code"
-                        />
-                      </label>
-                      <label className="block text-sm font-medium">
-                        New password (6+ characters)
-                        <input
-                          className="field mt-1.5"
-                          type="password"
-                          value={resetNewPassword}
-                          onChange={(e) => setResetNewPassword(e.target.value)}
-                          placeholder="Enter new password"
-                          data-testid="input-reset-new-password"
-                        />
-                      </label>
-                      <div className="flex gap-2">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setResetMode(null);
-                            setFormError('');
-                          }}
-                          className="btn btn-outline flex-1"
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy || !resetCode.trim() || resetNewPassword.length < 6}
-                          onClick={() => {
-                            setFormError('');
-                            resetConfirmMutation.mutate({
-                              email: email.trim(),
-                              code: resetCode.trim(),
-                              newPassword: resetNewPassword,
-                            });
-                          }}
-                          className="btn btn-primary flex-1"
-                          data-testid="button-confirm-reset-password"
-                        >
-                          {resetConfirmMutation.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
-                          Update password
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <div>
-                    <label className="block text-sm font-medium mb-1">Email Address</label>
-                    <input
-                      className="field"
-                      type="email"
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder={effectiveType === 'admin' ? 'admin@school.edu.gh' : 'mensah@school.edu.gh'}
-                      required
-                      data-testid="input-signin-email"
-                    />
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between mb-1">
-                      <label className="text-sm font-medium">
-                        {needsAdminSetup
-                          ? 'Create admin password (6+ chars)'
-                          : effectiveType === 'admin'
-                            ? 'Administrator password'
-                            : 'Password (optional for demo lecturer)'}
-                      </label>
-                      {effectiveType === 'lecturer' && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFormError('');
-                            setResetSuccessMsg('');
-                            setResetMode('request');
-                          }}
-                          className="text-xs font-semibold text-primary hover:underline cursor-pointer"
-                          data-testid="button-forgot-password"
-                        >
-                          Forgot Password?
-                        </button>
-                      )}
-                    </div>
-                    <div className="relative">
-                      <input
-                        className="field pr-10"
-                        type={showPassword ? 'text' : 'password'}
-                        value={password}
-                        onChange={(e) => setPassword(e.target.value)}
-                        placeholder={
-                          needsAdminSetup
-                            ? 'Choose password (6+ characters)'
-                            : effectiveType === 'lecturer'
-                              ? 'Enter password or leave blank for demo'
-                              : 'Enter your password'
-                        }
-                        required={effectiveType === 'admin' && !needsAdminSetup}
-                        data-testid="input-signin-password"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowPassword((prev) => !prev)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-muted-foreground hover:text-foreground"
-                        aria-label={showPassword ? 'Hide password' : 'Show password'}
-                      >
-                        {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      id="remember"
-                      className="rounded border-gray-300"
-                    />
-                    <label htmlFor="remember" className="text-sm text-muted-foreground">
-                      Remember me
-                    </label>
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isBusy}
-                    className="btn btn-primary w-full"
-                    data-testid="button-sign-in-submit"
-                  >
-                    {isBusy ? <LoaderCircle size={15} className="animate-spin" /> : null}
-                    {needsAdminSetup
-                      ? 'Set Password & Open Admin Portal'
-                      : effectiveType === 'admin'
-                        ? 'Sign in to Admin Portal'
-                        : 'Sign In'}
-                    <ArrowRight size={15} />
-                  </button>
-                </>
-              )}
-            </form>
-          )}
-
-          {!challengeId && (
-            <div className="mt-6">
-              <div className="relative my-6">
-                <div className="absolute inset-0 flex items-center">
-                  <div className="w-full border-t border-border"></div>
-                </div>
-                <div className="relative flex justify-center text-xs">
-                  <span className="px-2 bg-white dark:bg-gray-800 text-muted-foreground">or continue with</span>
-                </div>
-              </div>
-              
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
-                  <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                    <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                    <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.84.81-.81z"/>
-                    <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-                  </svg>
-                  <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Google</span>
-                </div>
-                
-                <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
-                  <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
-                    <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8.98-.2 1.92-.86 3.25-.75 1.54.13 2.7.74 3.46 1.84-3.19 1.92-2.68 5.72.79 6.84-1.18 3.14-2.7 5.15-4.58 3.26zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
-                  </svg>
-                  <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Apple</span>
-                </div>
-              </div>
-              
-              <p className="mt-4 text-xs text-center text-muted-foreground">
-                Third-party logins are disabled for enhanced security and biometric verification.
-              </p>
-            </div>
-          )}
-
-          {!challengeId && (
-            <div className="mt-6 border-t pt-4 space-y-2.5">
-              <button
-                type="button"
-                disabled={isBusy}
-                className="btn btn-outline w-full"
-                onClick={() => {
-                  setFormError('');
-                  loginMutation.mutate({
-                    email: 'mensah@school.edu.gh',
-                    accountType: 'lecturer',
-                    demo: true,
-                  });
-                }}
-                data-testid="button-mock-sign-in"
-              >
-                Continue as Dr. Kwesi Mensah (Lecturer) <ArrowRight size={15} />
-              </button>
-
-              {previewDemoAvailable && (
-                <button
-                  type="button"
-                  disabled={isBusy}
-                  className="btn btn-outline w-full"
-                  onClick={() => {
-                    setFormError('');
-                    loginMutation.mutate({
-                      email: 'admin@school.edu.gh',
-                      accountType: 'admin',
-                      demo: true,
-                    });
-                  }}
-                  data-testid="button-mock-admin-from-signin"
-                >
-                  Continue as Super Admin (Demo) <ArrowRight size={15} />
-                </button>
-              )}
-
-              <p className="pt-2 text-center text-sm text-muted-foreground">
-                New lecturer?{' '}
-                <Link href="/sign-up" className="font-semibold text-primary underline">
-                  Create your account
-                </Link>
-              </p>
-              <div className="pt-1 text-center">
-                <Link href="/student" className="inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-700 hover:underline dark:text-emerald-400" data-testid="link-signin-student-app">
-                  <Smartphone size={13} /> Open Student Mobile App (12 Screens Simulator)
-                </Link>
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 function SignUpPage() {
   const [, setLocation] = useLocation();
   const qc = useQueryClient();
   const { signIn, setUser } = useUser();
-  const learnedDepts = useLearnedDepartments();
+  const learnedDepts = useRegistrationDepartments();
   const register = useRegisterLecturer();
+  const verifyRegistration = useVerifyLecturerRegistration();
 
   const [staffId, setStaffId] = useState('');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showRegistrationPassword, setShowRegistrationPassword] = useState(false);
+  const [showRegistrationPasswordConfirmation, setShowRegistrationPasswordConfirmation] = useState(false);
   const [selectedDepartments, setSelectedDepartments] = useState<string[]>([]);
+  const [departmentSearch, setDepartmentSearch] = useState('');
+  const [departmentMenuOpen, setDepartmentMenuOpen] = useState(false);
+  const [challengeId, setChallengeId] = useState('');
+  const [verificationCode, setVerificationCode] = useState('');
+  const [previewVerificationCode, setPreviewVerificationCode] = useState('');
   const [formError, setFormError] = useState('');
   const [agreeToTerms, setAgreeToTerms] = useState(false);
 
-  const availableDepartments = learnedDepts.data ?? [];
+  const availableDepartments = learnedDepts.data?.items ?? [];
+  const allowedStaffDomains = learnedDepts.data?.allowedDomains ?? [];
+  const allowPersonalEmails = learnedDepts.data?.allowPersonalEmails ?? false;
+  const emailDomain = email.trim().toLowerCase().split('@')[1] ?? '';
+  const emailDomainError =
+    !allowPersonalEmails &&
+    emailDomain &&
+    allowedStaffDomains.length > 0 &&
+    !allowedStaffDomains.some((domain) => domain.toLowerCase() === emailDomain)
+      ? `Use an approved institutional email domain: ${allowedStaffDomains.map((domain) => `@${domain}`).join(', ')}.`
+      : '';
+  const matchingDepartments = availableDepartments.filter((department) =>
+    department.toLowerCase().includes(departmentSearch.trim().toLowerCase()),
+  );
 
-  useEffect(() => {
-    if (selectedDepartments.length === 0 && availableDepartments.length > 0) {
-      setSelectedDepartments([availableDepartments[0]]);
+  const addDepartment = (department: string) => {
+    if (department) {
+      setSelectedDepartments((previous) =>
+        previous.includes(department) ? previous : [...previous, department],
+      );
     }
-  }, [availableDepartments, selectedDepartments.length]);
+  };
 
-  const toggleDepartment = (dept: string) => {
-    setSelectedDepartments((prev) =>
-      prev.includes(dept) ? prev.filter((item) => item !== dept) : [...prev, dept],
-    );
+  const removeDepartment = (department: string) => {
+    setSelectedDepartments((previous) => previous.filter((item) => item !== department));
   };
 
   const handleRegister = (e: FormEvent) => {
     e.preventDefault();
     setFormError('');
+    if (learnedDepts.isError) {
+      setFormError('Could not load active departments. Please try again.');
+      return;
+    }
+    if (!staffId.trim()) {
+      setFormError('Enter your staff ID.');
+      return;
+    }
     if (selectedDepartments.length === 0) {
       setFormError('Select at least one active department from the institutional list.');
       return;
     }
+    if (emailDomainError) {
+      setFormError(emailDomainError);
+      return;
+    }
 
-    if (password.trim().length > 0 && password.trim().length < 6) {
-      setFormError('Password must be at least 6 characters (or leave blank).');
+    if (password.trim().length < 6) {
+      setFormError('Password must be at least 6 characters.');
+      return;
+    }
+    if (password.trim() !== confirmPassword.trim()) {
+      setFormError('Passwords do not match.');
       return;
     }
 
@@ -1153,173 +674,551 @@ function SignUpPage() {
         email: email.trim(),
         phone: phone.trim(),
         departments: selectedDepartments,
-        ...(password.trim() ? { password: password.trim() } : {}),
+        password: password.trim(),
       },
       {
-        onSuccess: (created) => {
+        onSuccess: (challenge) => {
+          setChallengeId(challenge.challengeId);
+          setPreviewVerificationCode(challenge.previewVerificationCode ?? '');
+          setVerificationCode('');
+        },
+        onError: (err) => {
+          setFormError(getAuthErrorMessage(err, 'Could not begin lecturer registration. Please try again.'));
+        },
+      },
+    );
+  };
+
+  const handleVerifyRegistration = (e: FormEvent) => {
+    e.preventDefault();
+    setFormError('');
+    verifyRegistration.mutate(
+      { challengeId, code: verificationCode.trim() },
+      {
+        onSuccess: (result) => {
           qc.invalidateQueries({ queryKey: lecturerKeys.profile });
           qc.invalidateQueries({ queryKey: lecturerKeys.lists('departments') });
           setUser({
-            id: created.userId,
-            fullName: created.fullName,
-            firstName: created.fullName.split(/\s+/)[0] || 'Lecturer',
-            primaryEmailAddress: { emailAddress: created.email },
+            id: result.user.id,
+            fullName: result.user.fullName,
+            firstName: result.user.fullName.split(/\s+/)[0] || 'Lecturer',
+            primaryEmailAddress: { emailAddress: result.user.email },
           });
           signIn();
           setLocation('/app');
         },
         onError: (err) => {
-          setFormError(err instanceof Error ? err.message : 'Could not create lecturer account.');
+          setFormError(getAuthErrorMessage(err, 'Could not verify your email address. Check the code and try again.'));
         },
       },
     );
   };
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800 flex items-center justify-center p-4">
-      <div className="w-full max-w-md bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-8">
-        <div className="text-center mb-8">
-          <h1 className="text-3xl font-bold text-gray-900 dark:text-white">Create your account</h1>
+    <AuthFrame>
+      <div className="w-full max-w-md">
+        <div className="text-center mb-6">
+          <h1 className="font-serif text-4xl font-semibold tracking-[-0.045em] text-[#15171a]">
+            {challengeId ? 'Verify your email' : 'Create an account'}
+          </h1>
           <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-            Join our biometric attendance system for secure class registration
+            {challengeId
+              ? `Enter the 6-digit code sent to ${email}.`
+              : 'Set up your lecturer profile and start managing attendance.'}
           </p>
         </div>
 
         {formError && (
-          <div className="mb-4 rounded-lg bg-red-50 dark:bg-red-950/20 border border-red-200 dark:border-red-800 p-3 text-sm text-red-600 dark:text-red-400">
-            {formError}
-          </div>
+          <AuthErrorNotice message={formError} onDismiss={() => setFormError('')} />
         )}
 
-        <form onSubmit={handleRegister} className="space-y-4">
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Full Name</label>
-            <input
-              className="field"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              placeholder="Dr. Kwesi Mensah"
-              required
-              data-testid="input-register-fullname"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Email Address</label>
-            <input
-              className="field"
-              type="email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              placeholder="mensah@school.edu.gh"
-              required
-              data-testid="input-register-email"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Password (optional, 6+ characters)</label>
-            <input
-              className="field"
-              type="password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="Set a sign-in password"
-              data-testid="input-register-password"
-            />
-          </div>
-
-          <div className="flex items-start gap-2">
-            <input
-              type="checkbox"
-              id="terms"
-              checked={agreeToTerms}
-              onChange={(e) => setAgreeToTerms(e.target.checked)}
-              className="mt-0.5 rounded border-gray-300"
-              required
-            />
-            <label htmlFor="terms" className="text-sm text-gray-600 dark:text-gray-400">
-              I agree to the <Link href="#" className="text-blue-600 dark:text-blue-400 hover:underline">Terms & Privacy Policy</Link>
-            </label>
-          </div>
-
-          <button
-            type="submit"
-            disabled={register.isPending || !agreeToTerms}
-            className="btn btn-primary w-full"
-            data-testid="button-register-submit"
-          >
-            {register.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
-            Create account and start <ArrowRight size={15} />
-          </button>
-        </form>
-
-        <div className="mt-6">
-          <div className="relative my-6">
-            <div className="absolute inset-0 flex items-center">
-              <div className="w-full border-t border-gray-200 dark:border-gray-700"></div>
+        {challengeId ? (
+          <form onSubmit={handleVerifyRegistration} className="auth-form space-y-3">
+            {previewVerificationCode && (
+              <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800" role="status">
+                Development verification code: <strong>{previewVerificationCode}</strong>
+              </p>
+            )}
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="registration-code">
+                Verification code
+              </label>
+              <input
+                id="registration-code"
+                className="field"
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                value={verificationCode}
+                onChange={(e) => setVerificationCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                placeholder="Enter your 6-digit code"
+                required
+                data-testid="input-register-verification-code"
+              />
             </div>
-            <div className="relative flex justify-center text-xs">
-              <span className="px-2 bg-white dark:bg-gray-800 text-gray-500 dark:text-gray-400">or continue with</span>
+            <button
+              type="submit"
+              disabled={verifyRegistration.isPending || verificationCode.length !== 6}
+              className="btn w-full rounded-xl bg-[#151515] py-3 text-white hover:bg-[#2b2b2b]"
+            >
+              {verifyRegistration.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
+              Verify email <ArrowRight size={15} />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setChallengeId('');
+                setPreviewVerificationCode('');
+                setVerificationCode('');
+              }}
+              disabled={verifyRegistration.isPending}
+              className="w-full py-2 text-sm font-medium text-gray-600 hover:text-gray-900"
+            >
+              Back to account details
+            </button>
+          </form>
+        ) : (
+          <form onSubmit={handleRegister} className="auth-form space-y-3">
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="register-staff-id">
+                Staff ID
+              </label>
+              <input
+                id="register-staff-id"
+                className="field"
+                value={staffId}
+                onChange={(e) => setStaffId(e.target.value)}
+                placeholder="Your institutional staff ID"
+                autoComplete="username"
+                required
+                data-testid="input-register-staff-id"
+              />
             </div>
-          </div>
-          
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
-              <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/>
-                <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/>
-                <path d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.84.81-.81z"/>
-                <path d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"/>
-              </svg>
-              <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Google</span>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="register-fullname">
+                Full Name
+              </label>
+              <input
+                id="register-fullname"
+                className="field"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Your full name"
+                autoComplete="name"
+                required
+                data-testid="input-register-fullname"
+              />
             </div>
-            
-            <div className="flex items-center justify-center p-3 rounded-lg border-2 border-emerald-500 bg-emerald-50 dark:bg-emerald-950/20 cursor-not-allowed opacity-70">
-              <svg className="w-5 h-5 text-emerald-600 mr-2" viewBox="0 0 24 24" fill="currentColor">
-                <path d="M17.05 20.28c-.98.95-2.05.8-3.08.35-1.09-.46-2.09-.48-3.24 0-1.44.62-2.2.44-3.06-.35C2.79 15.25 3.51 7.59 9.05 7.31c1.35.07 2.29.74 3.08.8.98-.2 1.92-.86 3.25-.75 1.54.13 2.7.74 3.46 1.84-3.19 1.92-2.68 5.72.79 6.84-1.18 3.14-2.7 5.15-4.58 3.26zM12.03 7.25c-.15-2.23 1.66-4.07 3.74-4.25.29 2.58-2.34 4.5-3.74 4.25z"/>
-              </svg>
-              <span className="text-sm font-medium text-emerald-700 dark:text-emerald-400">Apple</span>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="register-email">
+                {allowPersonalEmails ? 'Email Address' : 'Institutional Email Address'}
+              </label>
+              <input
+                id="register-email"
+                className="field"
+                type="email"
+                value={email}
+                onChange={(e) => {
+                  setEmail(e.target.value);
+                  setFormError('');
+                }}
+                placeholder={
+                  allowPersonalEmails
+                    ? 'name@example.com'
+                    : allowedStaffDomains.length === 1
+                    ? `name@${allowedStaffDomains[0]}`
+                    : 'name@your-institution.edu'
+                }
+                autoComplete="email"
+                aria-invalid={Boolean(emailDomainError)}
+                aria-describedby="register-email-domain-hint"
+                required
+                data-testid="input-register-email"
+              />
+              <p
+                id="register-email-domain-hint"
+                className={`mt-1 text-xs ${emailDomainError ? 'text-red-600' : 'text-gray-500'}`}
+                aria-live="polite"
+              >
+                {emailDomainError ||
+                  (allowPersonalEmails
+                    ? 'Any valid email address is accepted. You must verify access before your account is created.'
+                    : allowedStaffDomains.length > 0
+                      ? `Use an approved staff email domain: ${allowedStaffDomains.map((domain) => `@${domain}`).join(', ')}.`
+                      : 'Use your email address.')}
+              </p>
             </div>
-          </div>
-          
-          <p className="mt-4 text-xs text-center text-gray-500 dark:text-gray-400">
-            Third-party logins are disabled for enhanced security and biometric verification.
-          </p>
-        </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="register-phone">
+                Phone Number
+              </label>
+              <input
+                id="register-phone"
+                className="field"
+                type="tel"
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="Your phone number"
+                autoComplete="tel"
+                required
+                data-testid="input-register-phone"
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1" htmlFor="register-password">
+                Password (at least 6 characters)
+              </label>
+              <div className="relative">
+                <input
+                  id="register-password"
+                  className="field pr-11"
+                  type={showRegistrationPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Set a sign-in password"
+                  autoComplete="new-password"
+                  minLength={6}
+                  required
+                  data-testid="input-register-password"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowRegistrationPassword((visible) => !visible)}
+                  className="absolute inset-y-0 right-3 flex items-center text-gray-500 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b88937]"
+                  aria-label={showRegistrationPassword ? 'Hide password' : 'Show password'}
+                  aria-pressed={showRegistrationPassword}
+                  data-testid="button-toggle-register-password"
+                >
+                  {showRegistrationPassword ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
+            </div>
+            <div>
+              <label
+                className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1"
+                htmlFor="register-confirm-password"
+              >
+                Confirm Password
+              </label>
+              <div className="relative">
+                <input
+                  id="register-confirm-password"
+                  className="field pr-11"
+                  type={showRegistrationPasswordConfirmation ? 'text' : 'password'}
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  placeholder="Enter your password again"
+                  autoComplete="new-password"
+                  minLength={6}
+                  required
+                  aria-invalid={Boolean(confirmPassword) && password.trim() !== confirmPassword.trim()}
+                  aria-describedby="register-password-confirmation"
+                  data-testid="input-register-password-confirm"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowRegistrationPasswordConfirmation((visible) => !visible)}
+                  className="absolute inset-y-0 right-3 flex items-center text-gray-500 hover:text-gray-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b88937]"
+                  aria-label={showRegistrationPasswordConfirmation ? 'Hide confirmation password' : 'Show confirmation password'}
+                  aria-pressed={showRegistrationPasswordConfirmation}
+                  data-testid="button-toggle-register-password-confirm"
+                >
+                  {showRegistrationPasswordConfirmation ? <EyeOff size={17} /> : <Eye size={17} />}
+                </button>
+              </div>
+              <p
+                id="register-password-confirmation"
+                className={`mt-1 text-xs ${
+                  confirmPassword && password.trim() !== confirmPassword.trim()
+                    ? 'text-red-600'
+                    : 'text-gray-500'
+                }`}
+                aria-live="polite"
+              >
+                {confirmPassword && password.trim() !== confirmPassword.trim()
+                  ? 'Passwords do not match.'
+                  : 'Re-enter your password to confirm it.'}
+              </p>
+            </div>
+            <div>
+              <label
+                htmlFor="register-departments"
+                className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300"
+              >
+                Department(s)
+              </label>
+              {learnedDepts.isPending ? (
+                <p className="text-sm text-gray-500">Loading active departments...</p>
+              ) : learnedDepts.isError ? (
+                <div className="space-y-2" role="alert" data-testid="register-departments-error">
+                  <p className="text-sm text-red-600">
+                    Could not load active departments.
+                    {learnedDepts.error instanceof Error ? ` ${learnedDepts.error.message}` : ' Check your connection and try again.'}
+                  </p>
+                  <button
+                    type="button"
+                    disabled={learnedDepts.isFetching}
+                    onClick={() => {
+                      setFormError('');
+                      void learnedDepts.refetch();
+                    }}
+                    className="text-sm font-semibold text-[#171717] underline underline-offset-2 disabled:opacity-50"
+                    data-testid="button-retry-register-departments"
+                  >
+                    {learnedDepts.isFetching ? 'Retrying…' : 'Retry loading departments'}
+                  </button>
+                </div>
+              ) : availableDepartments.length === 0 ? (
+                <p className="text-sm text-gray-500" role="status">
+                  No active departments are available. Ask the administrator to add and activate a department.
+                </p>
+              ) : (
+                <>
+                  <Popover
+                    open={departmentMenuOpen}
+                    onOpenChange={(open) => {
+                      setDepartmentMenuOpen(open);
+                      if (!open) setDepartmentSearch('');
+                    }}
+                  >
+                    <PopoverTrigger asChild>
+                      <button
+                        id="register-departments"
+                        type="button"
+                        className="field flex items-center justify-between gap-3 text-left focus-visible:ring-2 focus-visible:ring-[#b88937]"
+                        aria-label="Select departments you teach"
+                        data-testid="select-register-departments"
+                      >
+                        <span className="min-w-0 truncate font-medium">
+                          {selectedDepartments.length === 0
+                            ? 'Select departments you teach'
+                            : selectedDepartments.length === 1
+                              ? selectedDepartments[0]
+                              : `${selectedDepartments.length} departments selected`}
+                        </span>
+                        <span className="flex shrink-0 items-center gap-2">
+                          {selectedDepartments.length > 0 && (
+                            <span className="rounded-full bg-[#f3ead7] px-2 py-0.5 text-xs font-semibold text-[#72571f]">
+                              {selectedDepartments.length}
+                            </span>
+                          )}
+                          <ChevronsUpDown size={16} className="text-gray-500" aria-hidden="true" />
+                        </span>
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="start"
+                      sideOffset={6}
+                      className="z-[70] overflow-hidden rounded-xl border border-gray-200 bg-white p-0 shadow-xl"
+                      style={{ width: 'var(--radix-popover-trigger-width)' }}
+                    >
+                      <div className="border-b border-gray-100 p-3">
+                        <div className="relative">
+                          <Search
+                            size={15}
+                            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+                            aria-hidden="true"
+                          />
+                          <input
+                            type="search"
+                            className="h-10 w-full rounded-lg border border-gray-200 bg-gray-50 pl-9 pr-3 text-sm text-gray-800 outline-none transition placeholder:text-gray-400 focus:border-[#b88937] focus:ring-2 focus:ring-[#b88937]/15"
+                            value={departmentSearch}
+                            onChange={(event) => setDepartmentSearch(event.target.value)}
+                            placeholder="Search departments"
+                            aria-label="Search departments"
+                          />
+                        </div>
+                        <p className="mt-2 px-1 text-xs text-gray-500">
+                          Select every department you teach.
+                        </p>
+                      </div>
+                      <div
+                        role="group"
+                        aria-label="Available departments"
+                        className="max-h-56 overflow-y-auto p-2"
+                      >
+                        {matchingDepartments.length > 0 ? (
+                          matchingDepartments.map((department) => {
+                            const isSelected = selectedDepartments.includes(department);
+                            return (
+                              <button
+                                key={department}
+                                type="button"
+                                role="checkbox"
+                                aria-checked={isSelected}
+                                onClick={() =>
+                                  isSelected
+                                    ? removeDepartment(department)
+                                    : addDepartment(department)
+                                }
+                                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b88937] ${
+                                  isSelected
+                                    ? 'bg-[#fbf7ee] text-[#29251d]'
+                                    : 'text-gray-700 hover:bg-gray-50'
+                                }`}
+                              >
+                                <span
+                                  className={`grid h-4 w-4 shrink-0 place-items-center rounded border ${
+                                    isSelected
+                                      ? 'border-[#171717] bg-[#171717] text-white'
+                                      : 'border-gray-300 bg-white'
+                                  }`}
+                                  aria-hidden="true"
+                                >
+                                  {isSelected && <Check size={12} strokeWidth={3} />}
+                                </span>
+                                <span className="min-w-0 flex-1 truncate">{department}</span>
+                                {isSelected && (
+                                  <span className="text-xs font-medium text-[#8a6c2d]">Selected</span>
+                                )}
+                              </button>
+                            );
+                          })
+                        ) : (
+                          <p className="px-3 py-6 text-center text-sm text-gray-500">
+                            No matches for: {departmentSearch.trim()}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-between border-t border-gray-100 px-3 py-2.5">
+                        <span className="text-xs text-gray-500">
+                          {selectedDepartments.length} selected
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedDepartments([])}
+                          disabled={selectedDepartments.length === 0}
+                          className="text-xs font-semibold text-[#72571f] transition hover:text-[#171717] disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          Clear selection
+                        </button>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                  {selectedDepartments.length > 0 && (
+                    <ul className="mt-2 flex flex-wrap gap-2" aria-label="Selected departments">
+                      {selectedDepartments.map((department) => (
+                        <li
+                          key={department}
+                          className="inline-flex items-center gap-1.5 rounded-full border border-[#eadfc7] bg-[#fbf7ee] py-1 pl-3 pr-1 text-xs font-medium text-[#51462f]"
+                        >
+                          <span>{department}</span>
+                          <button
+                            type="button"
+                            onClick={() => removeDepartment(department)}
+                            className="grid h-6 w-6 place-items-center rounded-full text-[#72571f] transition hover:bg-[#eee3cc] hover:text-[#171717] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b88937]"
+                            aria-label={`Remove ${department}`}
+                          >
+                            <X size={13} aria-hidden="true" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <p className="mt-1 text-xs text-gray-500">
+                    Select every department you teach.
+                  </p>
+                </>
+              )}
+            </div>
+            <div className="flex items-start gap-2">
+              <input
+                type="checkbox"
+                id="terms"
+                checked={agreeToTerms}
+                onChange={(e) => setAgreeToTerms(e.target.checked)}
+                className="mt-0.5 rounded border-gray-300"
+                required
+              />
+              <label htmlFor="terms" className="text-sm text-gray-600 dark:text-gray-400">
+                I agree to the <Link href="#" className="text-[#171717] hover:underline">Terms & Privacy Policy</Link>
+              </label>
+            </div>
+            <button
+              type="submit"
+              disabled={
+                register.isPending ||
+                !agreeToTerms ||
+                learnedDepts.isPending ||
+                availableDepartments.length === 0 ||
+                Boolean(emailDomainError) ||
+                password.trim().length < 6 ||
+                password.trim() !== confirmPassword.trim()
+              }
+              className="btn w-full rounded-xl bg-[#151515] py-3 text-white hover:bg-[#2b2b2b]"
+              data-testid="button-register-submit"
+            >
+              {register.isPending ? <LoaderCircle size={15} className="animate-spin" /> : null}
+              Continue to email verification <ArrowRight size={15} />
+            </button>
+          </form>
+        )}
 
         <div className="mt-6 border-t border-gray-200 dark:border-gray-700 pt-4">
-          <button
-            type="button"
-            className="btn btn-outline w-full"
-            onClick={() => {
-              setUser(defaultUser);
-              signIn();
-              setLocation('/app');
-            }}
-            data-testid="button-mock-sign-up"
-          >
-            Continue with demo account <ArrowRight size={15} />
-          </button>
           <p className="mt-4 text-center text-sm text-gray-600 dark:text-gray-400">
             Already registered?{' '}
-            <Link href="/sign-in" className="font-semibold text-blue-600 dark:text-blue-400 hover:underline">
+            <Link href="/sign-in" className="font-semibold text-[#171717] hover:underline">
               Sign in
             </Link>
           </p>
         </div>
       </div>
-    </div>
+    </AuthFrame>
   );
 }
 
 function AuthFrame({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-[100dvh] bg-background flex flex-col items-center justify-center px-4 py-12">
-      <Link href="/" className="mb-7 flex items-center gap-2 text-sm font-bold">
-        <Mark /> Attendance desk
-      </Link>
-      {children}
-      <p className="mt-7 text-xs text-muted-foreground">A clear record for every lecture.</p>
-    </div>
+    <main className="auth-shell bg-white text-[#15171a]">
+      <div className="auth-layout">
+        <aside className="auth-image-panel relative isolate flex overflow-hidden bg-[#111d32]">
+          <img
+            src="/lecture-hall.jpg"
+            alt=""
+            aria-hidden="true"
+            className="absolute inset-0 h-full w-full object-cover object-center"
+          />
+          <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-br from-[#101729]/65 via-[#101729]/45 to-[#101729]/75" />
+          <div aria-hidden="true" className="auth-ambient-glow" />
+          <Link href="/" className="relative z-10 inline-flex w-fit items-center gap-3" aria-label="Rollcallgo home">
+            <img src="/attendiq-mark.png" alt="" className="h-11 w-11 object-contain" />
+            <span className="text-xl font-extrabold tracking-[-0.04em] text-white">Rollcallgo</span>
+          </Link>
+          <div className="auth-promo relative z-10 max-w-lg">
+            <div className="auth-promo-kicker">Attendance, in sync</div>
+            <h2 className="font-serif text-3xl font-semibold leading-tight tracking-[-0.04em] text-white sm:text-4xl">
+              Attendance that keeps every <span className="auth-promo-highlight">class in focus.</span>
+            </h2>
+            <p className="mt-4 max-w-md text-sm leading-6 text-white/75 sm:text-base sm:leading-7">
+              Run class check-ins, review uncertain records, and leave the final attendance decision with lecturers.
+            </p>
+          </div>
+          <div className="auth-feature-row">
+            <div className="auth-feature">
+              <span className="auth-feature-icon"><Radio size={17} aria-hidden="true" /></span>
+              <span>
+                <strong>Live check-ins</strong>
+                <small>Simple class entry</small>
+              </span>
+            </div>
+            <div className="auth-feature">
+              <span className="auth-feature-icon"><ShieldCheck size={17} aria-hidden="true" /></span>
+              <span>
+                <strong>Lecturer-led</strong>
+                <small>People make the final call</small>
+              </span>
+            </div>
+          </div>
+        </aside>
+        <section className="auth-content flex min-w-0 items-center justify-center">
+          <div className="w-full max-w-[500px]">
+            {children}
+          </div>
+        </section>
+      </div>
+    </main>
   );
 }
 
@@ -1332,133 +1231,223 @@ function Mark({ light = false }: { light?: boolean }) {
 }
 
 function Home() {
+  useEffect(() => {
+    const revealElements = document.querySelectorAll<HTMLElement>('.home-reveal');
+    if (!('IntersectionObserver' in window)) {
+      revealElements.forEach((element) => element.classList.add('is-visible'));
+      return undefined;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('is-visible');
+            observer.unobserve(entry.target);
+          }
+        });
+      },
+      { threshold: 0.12 },
+    );
+    revealElements.forEach((element) => observer.observe(element));
+    return () => observer.disconnect();
+  }, []);
+
+  const workflow = [
+    {
+      icon: QrCode,
+      title: 'Prepare the session',
+      description: 'Organize your classes and roster, then open a session with a rotating check-in code.',
+    },
+    {
+      icon: ShieldCheck,
+      title: 'Review each record',
+      description: 'See check-ins that need attention, assess the available context, and record your decision.',
+    },
+    {
+      icon: BarChart3,
+      title: 'Understand attendance',
+      description: 'Follow class participation over time and prepare clear records for reporting.',
+    },
+  ];
+
   return (
-    <main className="min-h-[100dvh] overflow-hidden bg-background">
-      <header className="mx-auto flex max-w-7xl items-center justify-between px-5 py-5 lg:px-10">
-        <Link href="/" className="flex items-center gap-3">
-          <Mark />
-          <span className="font-bold tracking-tight">Attendance desk</span>
-        </Link>
-        <div className="flex items-center gap-2">
-          <Link href="/student" className="btn btn-outline !text-xs flex items-center gap-1.5 border-emerald-600/30 text-emerald-700 dark:text-emerald-300 bg-emerald-50/50 dark:bg-emerald-950/30 hover:bg-emerald-100/50" data-testid="link-student-app">
-            <Smartphone size={14} className="text-emerald-600 dark:text-emerald-400" />
-            <span>Student Mobile App</span>
+    <main className="min-h-[100dvh] overflow-hidden bg-[#f8f7f3] text-[#19253a]">
+      <header className="relative z-30 bg-white">
+        <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-3.5 sm:px-8 lg:px-10">
+          <Link href="/" className="flex items-center gap-2.5" aria-label="Rollcallgo home">
+            <img src="/attendiq-mark.png" alt="" className="h-11 w-11 object-contain" />
+            <span className="font-serif text-xl font-extrabold tracking-[-0.05em]">Rollcallgo</span>
           </Link>
-          <Link href="/admin/login" className="btn btn-outline !text-xs" data-testid="link-admin-login">Admin Portal</Link>
-          <Link href="/sign-in" className="btn btn-outline" data-testid="link-sign-in">Sign in</Link>
-          <Link href="/sign-up" className="btn btn-primary" data-testid="link-sign-up">Create account <ArrowRight size={15} /></Link>
-        </div>
-      </header>
-      <section className="mx-auto grid max-w-7xl items-center gap-12 px-5 pb-20 pt-10 lg:grid-cols-[1.08fr_.92fr] lg:px-10 lg:pb-28 lg:pt-20">
-        <div className="rise-in">
-          <div className="eyebrow mb-5 flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-primary" /> Built for Ghana's lecture day
-          </div>
-          <h1 className="max-w-3xl font-serif text-5xl font-extrabold leading-[1.03] tracking-[-.055em] sm:text-6xl lg:text-[76px]">
-            Attendance, with a clear record.
-          </h1>
-          <p className="mt-6 max-w-xl text-lg leading-8 text-muted-foreground">
-            A focused workspace for lecturers to run class, resolve uncertain marks and understand who may need a check-in.
-          </p>
-          <div className="mt-8 flex flex-wrap gap-3">
-            <Link href="/sign-up" className="btn btn-primary px-5 py-3" data-testid="link-get-started">Get started <ArrowRight size={16} /></Link>
-            <Link href="/sign-in" className="btn btn-outline px-5 py-3" data-testid="link-home-sign-in">I already have an account</Link>
-            <Link href="/student" className="btn btn-outline px-5 py-3 flex items-center gap-2 border-emerald-600/40 text-emerald-800 dark:text-emerald-300 hover:bg-emerald-50 dark:hover:bg-emerald-950/40" data-testid="link-hero-student-app">
-              <Smartphone size={16} className="text-emerald-600" /> Open Student App (Simulator)
+          <nav aria-label="Homepage navigation" className="hidden items-center gap-8 md:flex">
+            <Link
+              href="/sign-in"
+              className="inline-flex items-center gap-2 rounded-lg bg-[#17243d] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#263b5d]"
+              data-testid="link-sign-up"
+            >
+              Get started <ArrowRight size={16} />
+            </Link>
+          </nav>
+          <div className="md:hidden">
+            <Link
+              href="/sign-in"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243d] px-3.5 py-2.5 text-xs font-bold text-white"
+              data-testid="link-sign-up-mobile"
+            >
+              Get started <ArrowRight size={14} />
             </Link>
           </div>
-          <div className="mt-9 flex items-center gap-4 text-xs text-muted-foreground">
-            <ShieldCheck size={17} className="text-primary" /> Clear decisions. Accountable records. Lecturer-led review.
-          </div>
         </div>
-        <div className="relative rise-in stagger-1">
-          <div className="absolute -right-16 -top-16 h-72 w-72 rounded-full bg-accent/30 blur-3xl" />
-          <div className="relative rotate-[1deg] rounded-[2rem] border border-border bg-card p-3 shadow-xl shadow-slate-900/5">
-            <div className="rounded-[1.4rem] bg-[#263a43] p-6 text-white sm:p-8">
-              <div className="flex items-start justify-between">
+      </header>
+
+      <section className="relative isolate flex min-h-[620px] items-center overflow-hidden bg-[#15233a] sm:min-h-[680px]">
+        <img
+          src="/lecture-hall.jpg"
+          alt=""
+          aria-hidden="true"
+          className="home-hero-photo absolute inset-0 h-full w-full object-cover object-[center_55%]"
+        />
+        <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-r from-[#101b30]/82 via-[#14223a]/55 to-[#14223a]/15" />
+        <div aria-hidden="true" className="absolute inset-0 bg-gradient-to-t from-[#101b30]/35 via-transparent to-transparent" />
+        <div className="relative mx-auto grid w-full max-w-7xl items-center px-5 py-20 sm:px-8 lg:grid-cols-[1.1fr_.9fr] lg:px-10 lg:py-24">
+          <div className="home-reveal max-w-3xl">
+            <h1 className="mt-5 font-serif text-5xl font-extrabold leading-[1.02] tracking-[-0.055em] text-white sm:text-6xl lg:text-[74px]">
+              Make every lecture count.
+            </h1>
+            <p className="mt-6 max-w-2xl text-base leading-7 text-white/80 sm:text-lg sm:leading-8">
+              Rollcallgo gives lecturers one clear place to run class check-ins, review uncertain attendance, and keep dependable records for every course.
+            </p>
+            <div className="mt-9 flex flex-col gap-3 sm:flex-row sm:items-center">
+              <Link
+                href="/sign-in"
+                className="inline-flex min-h-12 items-center justify-center gap-2 rounded-lg bg-[#f0b640] px-6 py-3 text-sm font-extrabold text-[#18243a] transition hover:bg-[#ffd16d]"
+                data-testid="link-get-started"
+              >
+                Get started <ArrowRight size={17} />
+              </Link>
+              <a href="#how-it-works" className="inline-flex min-h-12 items-center justify-center rounded-lg border border-white/35 px-6 py-3 text-sm font-bold text-white transition hover:bg-white/10">
+                Explore the workflow
+              </a>
+            </div>
+          </div>
+          <div className="home-reveal home-hero-benefits lg:pl-8">
+            <div className="border-l border-white/30 pl-8">
+              <article className="flex gap-4 border-b border-white/20 py-6">
+                <QrCode size={24} strokeWidth={1.7} className="mt-1 shrink-0 text-[#f0b640]" aria-hidden="true" />
                 <div>
-                  <div className="eyebrow !text-white/60">EXAMPLE SESSION · ILLUSTRATIVE</div>
-                  <h2 className="mt-3 text-2xl font-bold">CS 305 · Computer Networks</h2>
-                  <p className="mt-1 text-sm text-white/65">Lecture Theatre 2 · 10:00 am</p>
+                  <h2 className="text-lg font-bold text-white">Organized class check-ins</h2>
+                  <p className="mt-1.5 max-w-sm text-sm leading-6 text-white/70">Open a session and keep student check-ins connected to the right class.</p>
                 </div>
-                <span className="rounded-full bg-emerald-300/15 px-3 py-1 text-xs font-semibold text-emerald-200">Open</span>
-              </div>
-              <div className="mt-8 grid grid-cols-3 gap-3">
-                <MiniMetric label="Checked in" value="62" />
-                <MiniMetric label="On roster" value="96" />
-                <MiniMetric label="Needs review" value="3" />
-              </div>
-              <div className="mt-7 rounded-2xl border border-white/10 bg-white/5 p-4">
-                <div className="flex justify-between text-sm">
-                  <span className="font-semibold">Attendance progress</span>
-                  <span className="font-mono text-amber-200">65%</span>
+              </article>
+              <article className="flex gap-4 border-b border-white/20 py-6">
+                <ShieldCheck size={24} strokeWidth={1.7} className="mt-1 shrink-0 text-[#f0b640]" aria-hidden="true" />
+                <div>
+                  <h2 className="text-lg font-bold text-white">Lecturer-led decisions</h2>
+                  <p className="mt-1.5 max-w-sm text-sm leading-6 text-white/70">Review uncertain records with context before attendance is finalized.</p>
                 </div>
-                <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
-                  <div className="h-full w-[65%] rounded-full bg-[#e7bd62]" />
+              </article>
+              <article className="flex gap-4 py-6">
+                <BarChart3 size={24} strokeWidth={1.7} className="mt-1 shrink-0 text-[#f0b640]" aria-hidden="true" />
+                <div>
+                  <h2 className="text-lg font-bold text-white">Clear course reporting</h2>
+                  <p className="mt-1.5 max-w-sm text-sm leading-6 text-white/70">Keep session history and attendance summaries together.</p>
                 </div>
-                <div className="mt-4 flex items-center gap-2 text-xs text-white/60">
-                  <Clock3 size={13} /> Live roster updates as marks arrive
-                </div>
-              </div>
-              <div className="mt-4 divide-y divide-white/10">
-                {[['Ama Boateng', '5231001', 'Present'], ['Yaw Darko', '5231003', 'Needs review']].map(([n, i, s]) => (
-                  <div className="flex items-center justify-between py-3" key={i}>
-                    <div>
-                      <div className="text-sm font-semibold">{n}</div>
-                      <div className="mt-1 font-mono text-[10px] text-white/45">{i}</div>
-                    </div>
-                    <span className={`text-xs font-semibold ${s === 'Present' ? 'text-emerald-200' : 'text-amber-200'}`}>{s}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-          <div className="absolute -bottom-6 -left-5 flex items-center gap-3 rounded-xl border bg-card px-4 py-3 shadow-lg">
-            <div className="grid h-9 w-9 place-items-center rounded-lg bg-accent/30 text-foreground"><Check size={18} /></div>
-            <div>
-              <div className="text-sm font-bold">Every mark has context</div>
-              <div className="text-xs text-muted-foreground">Review before finalising</div>
+              </article>
             </div>
           </div>
         </div>
       </section>
-      <section className="border-y border-border/70 bg-[#f2f0e9]">
-        <div className="mx-auto grid max-w-7xl gap-8 px-5 py-12 sm:grid-cols-3 lg:px-10">
-          {[
-            ['01', 'Run the room', 'Open a session, display a rotating QR & typed code, and keep a clear class record.'],
-            ['02', 'Resolve uncertainty', 'Review flagged marks and record manual decisions with a mandatory reason.'],
-            ['03', 'Know where to look', 'Spot attendance patterns and students below your 75% class threshold.'],
-          ].map(([n, t, d]) => (
-            <div className="flex gap-4" key={n}>
-              <span className="font-mono text-sm text-primary">{n}</span>
-              <div>
-                <h3 className="font-bold">{t}</h3>
-                <p className="mt-2 max-w-xs text-sm leading-6 text-muted-foreground">{d}</p>
-              </div>
-            </div>
-          ))}
+
+      <section id="how-it-works" className="scroll-mt-8 bg-white px-5 py-16 sm:px-8 sm:py-20 lg:px-10">
+        <div className="mx-auto max-w-7xl">
+          <div className="max-w-3xl home-reveal">
+            <h2 className="font-serif text-3xl font-extrabold leading-tight tracking-[-0.045em] text-[#19253a] sm:text-4xl">
+              From class check-in to a record you can trust.
+            </h2>
+            <p className="mt-4 max-w-2xl text-base leading-7 text-[#68738a]">
+              Replace scattered attendance steps with a lecturer-led process that keeps students, class sessions, and decisions connected.
+            </p>
+          </div>
+          <div className="mt-12 grid gap-9 border-t border-[#e8e8e3] pt-9 md:grid-cols-3 md:gap-8">
+            {workflow.map(({ icon: Icon, title, description }) => (
+              <article className="home-reveal flex gap-4" key={title}>
+                <Icon size={25} strokeWidth={1.8} className="mt-0.5 shrink-0 text-[#bd841f]" aria-hidden="true" />
+                <div>
+                  <h3 className="text-lg font-bold tracking-[-0.02em] text-[#19253a]">{title}</h3>
+                  <p className="mt-2 text-sm leading-6 text-[#68738a]">{description}</p>
+                </div>
+              </article>
+            ))}
+          </div>
         </div>
       </section>
-      <footer className="mx-auto flex max-w-7xl flex-col justify-between gap-3 px-5 py-7 text-xs text-muted-foreground sm:flex-row lg:px-10">
-        <span>Attendance desk · Lecturer pilot · Example data is illustrative, not live.</span>
-        <span>Lecturer-led verification and review.</span>
+
+      <section id="review" className="scroll-mt-8 border-y border-[#e7e5df] bg-[#f1efe9] px-5 py-16 sm:px-8 sm:py-20 lg:px-10">
+        <div className="mx-auto grid max-w-7xl gap-10 lg:grid-cols-[.85fr_1.15fr] lg:items-center lg:gap-20">
+          <div className="home-reveal">
+            <h2 className="font-serif text-3xl font-extrabold leading-tight tracking-[-0.045em] text-[#19253a] sm:text-4xl">
+              Technology supports the record. Lecturers remain in control.
+            </h2>
+          </div>
+          <div className="home-reveal">
+            <p className="text-base leading-7 text-[#5e697d]">
+              Check-in signals help organize the work, not make the final call. Rollcallgo brings exceptions forward with context so lecturers can verify attendance and record clear decisions.
+            </p>
+            <div className="mt-7 grid gap-4 sm:grid-cols-2">
+              <div className="flex items-start gap-3">
+                <ShieldCheck size={20} className="mt-0.5 shrink-0 text-[#bd841f]" aria-hidden="true" />
+                <p className="text-sm leading-6 text-[#34415d]">Review uncertain records before they become final attendance marks.</p>
+              </div>
+              <div className="flex items-start gap-3">
+                <FileText size={20} className="mt-0.5 shrink-0 text-[#bd841f]" aria-hidden="true" />
+                <p className="text-sm leading-6 text-[#34415d]">Keep session history and reporting connected to your classes.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="bg-[#17243d] px-5 py-14 text-white sm:px-8 sm:py-16 lg:px-10">
+        <div className="mx-auto flex max-w-7xl flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <h2 className="font-serif text-2xl font-extrabold tracking-[-0.035em] sm:text-3xl">Bring your attendance workflow together.</h2>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-white/70">Sign in to manage your classes, run sessions, and review attendance.</p>
+          </div>
+          <Link href="/sign-in" className="inline-flex min-h-12 shrink-0 items-center justify-center gap-2 rounded-lg bg-[#f0b640] px-6 py-3 text-sm font-extrabold text-[#18243a] transition hover:bg-[#ffd16d]">
+            Get started <ArrowRight size={17} />
+          </Link>
+        </div>
+      </section>
+
+      <footer className="bg-[#111d32] px-5 py-10 text-white sm:px-8 lg:px-10">
+        <div className="mx-auto max-w-7xl">
+          <div className="grid gap-7 md:grid-cols-[1fr_1.2fr_1.2fr] md:items-start">
+            <Link href="/" className="flex items-center gap-3" aria-label="Rollcallgo home">
+              <img src="/attendiq-mark.png" alt="" className="h-10 w-10 object-contain" />
+              <span>
+                <strong className="block text-lg font-extrabold tracking-[-0.04em]">Rollcallgo</strong>
+                <span className="mt-0.5 block text-xs text-white/60">Attendance management</span>
+              </span>
+            </Link>
+            <p className="max-w-sm text-sm leading-6 text-white/70">
+              One workspace for class check-ins, attendance review, lecturer access, and course reporting.
+            </p>
+            <p className="max-w-sm text-sm leading-6 text-white/70">
+              Lecturers manage classes and attendance. Administrators oversee lecturer access, academic lists, and audit records.
+            </p>
+          </div>
+          <div className="mt-8 flex flex-col gap-3 border-t border-white/15 pt-5 text-xs text-white/55 sm:flex-row sm:items-center sm:justify-between">
+            <span>© {new Date().getFullYear()} Rollcallgo. All rights reserved.</span>
+          </div>
+        </div>
       </footer>
     </main>
-  );
-}
-
-function MiniMetric({ label, value }: { label: string; value: string }) {
-  return (
-    <div className="rounded-xl border border-white/10 bg-white/5 p-3">
-      <div className="font-mono text-2xl font-bold">{value}</div>
-      <div className="mt-1 text-[10px] text-white/55">{label}</div>
-    </div>
   );
 }
 
 const navItems = [
   { href: '/app', title: 'Overview', icon: LayoutDashboard },
   { href: '/classes', title: 'Classes', icon: BookOpen },
+  { href: '/history', title: 'History', icon: Archive },
   { href: '/sessions', title: 'Sessions', icon: Radio },
   { href: '/reports', title: 'Reports', icon: BarChart3 },
   { href: '/settings', title: 'Settings', icon: Settings },
@@ -1467,27 +1456,42 @@ const navItems = [
 export function Shell({ children, title }: { children: ReactNode; title: string }) {
   const [location, setLocation] = useLocation();
   const [open, setOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const { user } = useUser();
   const { signOut } = useClerk();
   const profile = useLecturerProfile();
   const displayName = profile.data?.fullName || user?.fullName || user?.primaryEmailAddress?.emailAddress || 'Lecturer';
 
   return (
-    <div className="min-h-[100dvh] bg-background">
-      <aside className={`fixed inset-y-0 left-0 z-40 flex w-[248px] flex-col bg-sidebar px-4 py-5 text-sidebar-foreground transition-transform md:translate-x-0 ${open ? 'translate-x-0' : '-translate-x-full'}`}>
-        <Link href="/app" className="flex items-center gap-3 px-2">
-          <Mark light />
-          <span>
-            <strong className="block text-sm tracking-tight">Attendance desk</strong>
-            <span className="text-[10px] text-white/45">LECTURER WORKSPACE</span>
-          </span>
-        </Link>
-        <div className="eyebrow mt-10 px-3 !text-white/40">Workspace</div>
-        <nav className="mt-3 space-y-1">
+    <div className="lecturer-workspace flex min-h-[100dvh] bg-[#f5f7fb] text-[#1f2937]">
+      <aside className={`lecturer-sidebar fixed inset-y-0 left-0 z-40 flex flex-col border-r border-[#e8ebf2] bg-[#f8f9fc] px-3 py-4 shadow-xl transition-[width,transform] duration-300 ease-in-out md:translate-x-0 md:shadow-none ${open ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'md:w-[76px]' : 'md:w-[256px]'} w-[256px]`}>
+        <div className="flex items-center justify-between pb-4 md:justify-center">
+          <Link href="/app" className={`flex min-w-0 items-center ${sidebarCollapsed ? 'md:justify-center' : 'gap-2.5'}`} onClick={() => setOpen(false)}>
+            <img
+              src="/rollcallgo-logo.png"
+              alt=""
+              className="h-10 w-auto max-w-[42px] object-contain"
+            />
+            <strong className={`lecturer-brand-name truncate text-sm font-bold text-[#252b37] ${sidebarCollapsed ? 'md:hidden' : ''}`}>
+              Rollcallgo
+            </strong>
+          </Link>
+          <button
+            type="button"
+            className="rounded-lg p-1 text-[#697386] hover:bg-[#eceff5] md:hidden"
+            onClick={() => setOpen(false)}
+            aria-label="Close lecturer navigation"
+          >
+            <X size={16} />
+          </button>
+        </div>
+        <div className="mt-2 border-t border-[#edf0f5] pt-3" />
+        <nav className="flex-1 space-y-1.5 overflow-y-auto">
           {navItems.map(({ href, title: label, icon: Icon }) => {
             const active =
               location === href ||
               (href === '/classes' && location.startsWith('/classes/')) ||
+              (href === '/history' && location.startsWith('/history/')) ||
               (href === '/sessions' && location.startsWith('/sessions/'));
             return (
               <Link
@@ -1495,76 +1499,120 @@ export function Shell({ children, title }: { children: ReactNode; title: string 
                 href={href}
                 data-testid={`nav-${label.toLowerCase()}`}
                 onClick={() => setOpen(false)}
-                className={`flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
+                title={sidebarCollapsed ? label : undefined}
+                className={`lecturer-nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-sidebar-accent text-white'
-                    : 'text-white/65 hover:bg-white/5 hover:text-white'
-                }`}
+                    ? 'bg-gradient-to-br from-[#6558d9] to-[#8b7cf6] text-white shadow-[0_8px_18px_rgba(101,88,217,.18)]'
+                    : 'text-[#8b93a3] hover:bg-[#eef1f7] hover:text-[#6558d9]'
+                } ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : 'md:w-full md:justify-start md:px-3'}`}
               >
                 <Icon size={17} />
-                {label}
+                <span className={sidebarCollapsed ? 'lecturer-nav-label md:hidden' : 'lecturer-nav-label'}>{label}</span>
               </Link>
             );
           })}
         </nav>
-        <div className="mt-auto rounded-xl border border-white/10 bg-white/5 p-4">
-          <div className="flex items-center gap-2 text-xs font-semibold">
-            <ShieldCheck size={15} className="text-accent" /> Pilot boundaries
+        {!sidebarCollapsed && (
+          <div className="mt-3 rounded-xl border border-[#edf0f5] bg-white p-3">
+            <div className="flex items-center gap-2 text-xs font-semibold text-[#252b37]">
+              <ShieldCheck size={15} className="text-[#6558d9]" /> Lecturer workspace
+            </div>
+            <p className="mt-2 text-[11px] leading-5 text-[#8b93a3]">
+              Lecturer-reviewed attendance with an audit trail.
+            </p>
           </div>
-          <p className="mt-2 text-[11px] leading-5 text-white/55">
-            Lecturer-reviewed attendance with audit trail and 45s rotating codes.
-          </p>
-        </div>
-        <div className="mt-4 flex items-center justify-between border-t border-white/10 pt-4">
-          <div className="min-w-0">
-            <div className="truncate text-xs font-semibold">{displayName}</div>
-            <div className="mt-1 font-mono text-[10px] text-white/45">{profile.data?.staffId ?? 'Lecturer account'}</div>
+        )}
+        <div className="mt-auto border-t border-[#edf0f5] pt-3">
+          <div className="flex items-center justify-between">
+            <div className={`lecturer-user-details min-w-0 ${sidebarCollapsed ? 'md:hidden' : ''}`}>
+              <div className="truncate text-xs font-bold text-[#252b37]">{displayName}</div>
+              <div className="truncate font-mono text-[10px] text-[#98a0ae]">{profile.data?.staffId ?? 'Lecturer account'}</div>
+            </div>
+            <div className={`h-9 w-9 shrink-0 place-items-center rounded-full bg-[#e8ebf5] text-xs font-bold text-[#6558d9] ${sidebarCollapsed ? 'md:grid' : 'hidden md:grid'}`}>
+              {displayName.charAt(0).toUpperCase()}
+            </div>
           </div>
           <button
-            className="rounded-lg p-2 text-white/55 hover:bg-white/10 hover:text-white cursor-pointer"
+            className={`mt-3 flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-[#8b93a3] transition hover:bg-[#eef1f7] hover:text-[#252b37] ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0' : ''}`}
             aria-label="Sign out"
             data-testid="button-sign-out"
+            title={sidebarCollapsed ? 'Sign out' : undefined}
             onClick={() => {
               void logoutUnified();
-              setMemoryAuthToken(null);
               signOut();
               setLocation('/');
             }}
           >
             <LogOut size={16} />
+            <span className={sidebarCollapsed ? 'md:hidden' : ''}>Sign out</span>
           </button>
         </div>
       </aside>
-      {open && <button className="fixed inset-0 z-30 bg-black/30 md:hidden" onClick={() => setOpen(false)} aria-label="Close navigation" />}
-      <div className="md:pl-[248px]">
-        <header className="sticky top-0 z-20 flex h-[68px] items-center justify-between border-b border-border/80 bg-background/90 px-5 backdrop-blur-md lg:px-9">
+      {open && <button className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setOpen(false)} aria-label="Close navigation overlay" />}
+      <div className={`lecturer-main flex min-h-[100dvh] w-full flex-1 flex-col transition-[padding] duration-300 ${sidebarCollapsed ? 'md:pl-[76px]' : 'md:pl-[256px]'}`}>
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#edf0f5] bg-white/95 px-4 backdrop-blur-md sm:px-8">
           <div className="flex items-center gap-3">
-            <button className="rounded-lg p-2 hover:bg-muted md:hidden" onClick={() => setOpen(true)} aria-label="Open navigation" data-testid="button-open-navigation">
-              <Menu size={19} />
+            <button
+              className="rounded-lg p-2 text-[#697386] transition hover:bg-[#eef1f7] hover:text-[#252b37]"
+              onClick={() => {
+                if (window.matchMedia('(max-width: 767px)').matches) {
+                  setOpen((isOpen) => !isOpen);
+                } else {
+                  setSidebarCollapsed((collapsed) => !collapsed);
+                }
+              }}
+              aria-label="Toggle lecturer navigation"
+              data-testid="button-open-navigation"
+              title="Toggle navigation"
+            >
+              <Menu size={18} />
             </button>
-            <span className="text-sm font-semibold">{title}</span>
+            <span className="font-serif text-base font-bold text-[#252b37] sm:text-lg">{title}</span>
           </div>
-          <div className="flex items-center gap-3">
-            <Link href="/settings" className="hidden items-center gap-2 rounded-lg border bg-card px-3 py-1.5 text-xs text-muted-foreground hover:text-foreground sm:flex">
-              <span className="h-1.5 w-1.5 rounded-full bg-primary" /> {profile.data?.staffId ?? 'Lecturer workspace'}
+          <div className="flex items-center gap-2.5 text-xs text-[#697386] sm:gap-3">
+            <span className="hidden sm:inline">Lecturer</span>
+            <Link href="/settings" className="grid h-9 w-9 place-items-center rounded-full bg-[#e8ebf5] text-xs font-bold text-[#6558d9]" aria-label="Open lecturer settings">
+              {displayName.charAt(0).toUpperCase()}
             </Link>
-            <span className="grid h-8 w-8 place-items-center rounded-full bg-secondary text-xs font-bold">
-              {displayName.slice(0, 1).toUpperCase()}
-            </span>
+            <span className="hidden font-semibold text-[#252b37] lg:inline">{displayName}</span>
           </div>
         </header>
-        <main className="mx-auto max-w-[1440px] px-5 py-7 lg:px-9 lg:py-9">{children}</main>
+        <main className="flex-1 space-y-6 p-4 sm:p-6 lg:p-8">{children}</main>
       </div>
     </div>
   );
 }
 
 function Guard({ children }: { children: ReactNode }) {
+  const { isAuthReady, isSignedIn, authRestoreError, retryAuthRestore } = useUser();
+  if (!isAuthReady || authRestoreError) {
+    return <AuthRestoreStatus error={authRestoreError} retry={retryAuthRestore} />;
+  }
+  return isSignedIn ? <>{children}</> : <Redirect to="/" />;
+}
+
+function AuthRestoreStatus({
+  error,
+  retry,
+}: {
+  error: string | null;
+  retry: () => void;
+}) {
   return (
-    <>
-      <Show when="signed-in">{children}</Show>
-      <Show when="signed-out"><Redirect to="/" /></Show>
-    </>
+    <main className="grid min-h-screen place-items-center bg-background p-6">
+      <div className="surface w-full max-w-md space-y-4 p-6 text-center" role={error ? 'alert' : 'status'}>
+        {error ? (
+          <>
+            <p className="text-sm text-muted-foreground">{error}</p>
+            <button type="button" className="btn btn-primary" onClick={retry}>Try again</button>
+          </>
+        ) : (
+          <p className="flex items-center justify-center gap-2 text-sm text-muted-foreground">
+            <LoaderCircle size={16} className="animate-spin" /> Checking your Rollcallgo session…
+          </p>
+        )}
+      </div>
+    </main>
   );
 }
 
@@ -1652,12 +1700,13 @@ function StatusBadge({ status }: { status: string }) {
 }
 
 function Dashboard() {
-  const overview = useGetAttendanceOverview();
-  const activity = useGetAttendanceActivity();
-  const notifications = useLecturerNotifications();
+  const overview = useGetAttendanceOverview({ query: { refetchInterval: 15_000 } });
+  const activity = useGetAttendanceActivity({ query: { refetchInterval: 30_000 } });
+  const notifications = useLecturerNotifications(30_000);
   if (overview.isLoading) return <Shell title="Overview"><LoadingBlock /></Shell>;
   if (overview.isError) return <Shell title="Overview"><ErrorState retry={() => overview.refetch()} /></Shell>;
   const data = overview.data;
+  const attendanceWeeks = data?.attendanceByWeek.filter((week) => week.expected > 0) ?? [];
 
   return (
     <Shell title="Overview">
@@ -1685,7 +1734,7 @@ function Dashboard() {
               <h2 className="mt-1 font-bold">Active sessions</h2>
             </div>
             <span className="flex items-center gap-2 text-xs text-muted-foreground">
-              <span className="h-2 w-2 animate-pulse rounded-full bg-primary" /> Updates as marks arrive
+              <span className="h-2 w-2 rounded-full bg-emerald-500" /> Refreshes every 15 seconds
             </span>
           </div>
           {data?.activeSessions?.length ? (
@@ -1736,25 +1785,37 @@ function Dashboard() {
             </div>
             <span className="grid h-9 w-9 place-items-center rounded-xl bg-accent/30"><BarChart3 size={17} /></span>
           </div>
-          <div className="mt-7 flex items-end gap-2">
-            <strong className="font-serif text-5xl tracking-tight">{data?.attendanceRate ?? 0}<span className="text-2xl">%</span></strong>
-            <span className="mb-2 text-xs text-muted-foreground">overall attendance</span>
-          </div>
-          <div className="mt-5 flex h-32 items-end gap-2 border-b border-border pb-2">
-            {(data?.attendanceByWeek || []).map((w) => {
-              const height = w.expected ? Math.max(8, Math.round((w.attended / w.expected) * 100)) : 8;
-              return (
-                <div key={w.week} className="group flex flex-1 flex-col items-center gap-2">
-                  <div
-                    className="relative w-full rounded-t-md bg-primary/80 transition-all group-hover:bg-primary"
-                    style={{ height: `${height}%` }}
-                    title={`${w.week}: ${w.attended} of ${w.expected}`}
-                  />
-                  <span className="font-mono text-[9px] text-muted-foreground">{w.week}</span>
-                </div>
-              );
-            })}
-          </div>
+          {data?.attendanceRate == null ? (
+            <p className="mt-7 text-sm text-muted-foreground">
+              Attendance data will appear after a session is finalized.
+            </p>
+          ) : (
+            <div className="mt-7 flex items-end gap-2">
+              <strong className="font-serif text-5xl tracking-tight">{data.attendanceRate}<span className="text-2xl">%</span></strong>
+              <span className="mb-2 text-xs text-muted-foreground">overall attendance</span>
+            </div>
+          )}
+          {attendanceWeeks.length ? (
+            <div className="mt-5 flex h-32 items-end gap-2 border-b border-border pb-2">
+              {attendanceWeeks.map((w) => {
+                const height = Math.round((w.attended / w.expected) * 100);
+                return (
+                  <div key={w.week} className="group flex flex-1 flex-col items-center gap-2">
+                    <div
+                      className="relative w-full rounded-t-md bg-primary/80 transition-all group-hover:bg-primary"
+                      style={{ height: `${height}%` }}
+                      title={`${w.week}: ${w.attended} of ${w.expected}`}
+                    />
+                    <span className="font-mono text-[9px] text-muted-foreground">{w.week}</span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="mt-5 grid h-32 place-items-center rounded-lg border border-dashed border-border px-4 text-center text-sm text-muted-foreground">
+              No finalized sessions in the recent weeks.
+            </div>
+          )}
           <div className="mt-4 flex justify-between text-[11px] text-muted-foreground">
             <span>Weekly attendance</span>
             <span>Recent weeks</span>
@@ -1843,15 +1904,15 @@ function Dashboard() {
         </section>
       </div>
 
-      <div className="mt-5 flex flex-col justify-between gap-4 rounded-xl bg-[#263a43] p-6 text-white sm:flex-row sm:items-center">
+      <div className="surface mt-5 flex flex-col justify-between gap-4 p-6 sm:flex-row sm:items-center">
         <div>
-          <div className="eyebrow !text-white/50">Accountable by design</div>
+          <div className="eyebrow">Accountable by design</div>
           <h2 className="mt-2 font-serif text-2xl font-bold">A decision is only useful when its story is clear.</h2>
-          <p className="mt-1.5 max-w-2xl text-sm leading-6 text-white/65">
+          <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted-foreground">
             Review uncertain marks, capture reasons for manual attendance and finalise each class session when the record is ready.
           </p>
         </div>
-        <Link href="/reports" className="inline-flex shrink-0 items-center gap-2 text-sm font-semibold text-accent whitespace-nowrap" data-testid="link-dashboard-reports">
+        <Link href="/reports" className="inline-flex shrink-0 items-center gap-2 text-sm font-semibold text-primary whitespace-nowrap" data-testid="link-dashboard-reports">
           View attendance reports <ArrowRight size={15} />
         </Link>
       </div>
@@ -1862,11 +1923,12 @@ function Dashboard() {
 function ClassesPage() {
   const { toast } = useToast();
   const [showArchived, setShowArchived] = useState(false);
-  const list = useAllClasses(showArchived);
-  const allSessions = useAllSessions();
+  const list = useAllClasses(true);
+  const allSessions = useAllSessions(true);
   const learnedDepts = useLearnedDepartments();
   const learnedProgRecords = useLearnedProgrammeRecords();
   const learnedCourses = useLearnedCourses();
+  const lecturerProfile = useLecturerProfile();
   const learnedAcademic = useLearnedAcademic();
   const submitRefRequest = useSubmitReferenceRequest();
   const qc = useQueryClient();
@@ -1887,7 +1949,11 @@ function ClassesPage() {
   const [reqCourseTitle, setReqCourseTitle] = useState('');
   const [reqCourseNote, setReqCourseNote] = useState('');
 
-  const activeDepartments = learnedDepts.data ?? [];
+  const activeDepartments = (learnedDepts.data ?? []).filter((department) =>
+    lecturerProfile.data?.departments.some(
+      (allowed) => allowed.trim().toLowerCase() === department.trim().toLowerCase(),
+    ),
+  );
   const filteredProgrammes = (learnedProgRecords.data ?? []).filter(
     (p) => !department || p.departmentName === department,
   );
@@ -2036,7 +2102,10 @@ function ClassesPage() {
   const totalOnRosters = allLoadedClasses
     .filter((c) => !c.archived)
     .reduce((sum, c) => sum + c.rosterCount, 0);
-  const openSessionsCount = (allSessions.data || []).filter((s) => s.status === 'open').length;
+  const activeClassIds = new Set(allLoadedClasses.filter((item) => !item.archived).map((item) => item.id));
+  const openSessionsCount = (allSessions.data || []).filter(
+    (session) => session.status === 'open' && activeClassIds.has(session.classId),
+  ).length;
 
   const levelsList = learnedAcademic.data?.levels ?? [100, 200, 300, 400];
   const semestersList = learnedAcademic.data?.semesters ?? ['Semester 1', 'Semester 2'];
@@ -2091,7 +2160,7 @@ function ClassesPage() {
           <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
           <input
             className="field pl-9"
-            placeholder="Search course or programme"
+            placeholder="Search class, course code, or programme"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             data-testid="input-search-classes"
@@ -2151,13 +2220,39 @@ function ClassesPage() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {classes.map((c, i) => (
-            <ClassCard key={c.id} item={c} index={i} />
+            <ClassCard
+              key={c.id}
+              item={c}
+              index={i}
+              hasFinalizedSessions={(allSessions.data ?? []).some(
+                (session) => session.classId === c.id && session.status === 'finalized',
+              )}
+            />
           ))}
         </div>
       )}
       {show && (
         <Modal title="Add a class" close={() => setShow(false)}>
           <form className="space-y-4" onSubmit={submit}>
+            {lecturerProfile.isError && (
+              <p className="text-sm text-destructive" role="alert">
+                Could not load your department access.{' '}
+                <button
+                  type="button"
+                  className="font-semibold underline"
+                  onClick={() => lecturerProfile.refetch()}
+                >
+                  Retry
+                </button>
+              </p>
+            )}
+            {!lecturerProfile.isLoading &&
+              !lecturerProfile.isError &&
+              activeDepartments.length === 0 && (
+                <p className="text-sm text-muted-foreground" role="status">
+                  Select at least one department in Settings before creating a class.
+                </p>
+              )}
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-xs font-semibold text-foreground">
                 Department
@@ -2365,7 +2460,15 @@ function ClassesPage() {
   );
 }
 
-function ClassCard({ item: c, index }: { item: ClassItem; index: number }) {
+function ClassCard({
+  item: c,
+  index,
+  hasFinalizedSessions,
+}: {
+  item: ClassItem;
+  index: number;
+  hasFinalizedSessions: boolean;
+}) {
   return (
     <Link
       href={`/classes/${c.id}`}
@@ -2375,16 +2478,14 @@ function ClassCard({ item: c, index }: { item: ClassItem; index: number }) {
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="eyebrow">{c.department}</div>
-          <h2 className="mt-2 truncate font-serif text-xl font-extrabold">{c.courseCode}</h2>
-          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{c.courseTitle}</p>
+          <h2 className="mt-2 truncate font-serif text-xl font-extrabold">{c.courseTitle}</h2>
+          <p className="mt-1 line-clamp-2 text-sm text-muted-foreground">{c.programme}</p>
         </div>
         <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-secondary text-primary transition group-hover:bg-primary group-hover:text-white">
           <ArrowUpRight size={18} />
         </span>
       </div>
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-        <span className="font-medium text-foreground">{c.programme}</span>
-        <span>·</span>
         <span>Level {c.level}</span>
         <span>·</span>
         <span>{c.semester}</span>
@@ -2396,8 +2497,12 @@ function ClassCard({ item: c, index }: { item: ClassItem; index: number }) {
           <div className="text-[10px] text-muted-foreground">students</div>
         </div>
         <div>
-          <div className="font-mono text-lg font-bold">{c.averageAttendance}%</div>
-          <div className="text-[10px] text-muted-foreground">avg attendance</div>
+          <div className="font-mono text-lg font-bold">
+            {!hasFinalizedSessions || c.averageAttendance === null ? '—' : `${c.averageAttendance}%`}
+          </div>
+          <div className="text-[10px] text-muted-foreground">
+            {!hasFinalizedSessions || c.averageAttendance === null ? 'no finalized data' : 'avg attendance'}
+          </div>
         </div>
         <div>
           <div className="font-mono text-xs font-bold">{formatDate(c.lastSessionAt)}</div>
@@ -2716,7 +2821,7 @@ function ClassPage({ classId }: { classId: string }) {
           setCopyOpen(false);
           toast({
             title: 'Class copied to new semester',
-            description: `${copied.courseCode} created for ${copied.semester} · ${copied.academicYear}.`,
+            description: `${copied.courseTitle} created for ${copied.semester} · ${copied.academicYear}.`,
           });
           setLocation(`/classes/${copied.id}`);
         },
@@ -2738,7 +2843,7 @@ function ClassPage({ classId }: { classId: string }) {
       </Link>
       <PageHeading
         eyebrow={`${c.department} · ${c.programme}`}
-        title={`${c.courseCode} — ${c.courseTitle}`}
+        title={c.courseTitle}
         subtitle={`${c.semester} · ${c.academicYear} · Level ${c.level}${c.archived ? ' · Archived' : ''}`}
         action={
           <div className="flex flex-wrap items-center gap-2">
@@ -2750,14 +2855,16 @@ function ClassPage({ classId }: { classId: string }) {
             >
               <Copy size={15} /> Copy to new semester
             </button>
-            <button
+            {!c.archived && (
+              <button
               type="button"
               className="btn btn-outline !px-3 whitespace-nowrap shrink-0"
               onClick={() => setEditOpen(true)}
               data-testid="button-edit-class"
-            >
-              <Edit3 size={15} /> Edit class
-            </button>
+              >
+                <Edit3 size={15} /> Edit class
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-outline !px-3 whitespace-nowrap shrink-0"
@@ -2776,11 +2883,10 @@ function ClassPage({ classId }: { classId: string }) {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard label="Class roster" value={roster.data?.rosterCount ?? c.rosterCount} note="Enrolled students" icon={Users} />
         <StatCard label="Registered" value={roster.data?.registeredCount ?? c.registeredCount} note="Linked to an account" icon={CheckCircle2} />
-        <StatCard label="Face enrolled" value={roster.data?.faceEnrolledCount ?? c.faceEnrolledCount} note="Ready for verification" icon={ShieldCheck} />
-        <StatCard label="To confirm" value={roster.data?.toConfirmCount ?? c.toConfirmCount ?? 0} note="Photos awaiting check" icon={UserCheck} accent />
+        <StatCard label="Face enrolled" value={roster.data?.faceEnrolledCount ?? c.faceEnrolledCount} note="Biometric registration completed" icon={ShieldCheck} />
       </div>
 
       <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-b pb-3">
@@ -2807,7 +2913,18 @@ function ClassPage({ classId }: { classId: string }) {
           ))}
         </div>
         <span className="text-xs text-muted-foreground tabular-nums">
-          Average attendance: <b className="font-mono text-foreground">{c.averageAttendance}%</b>
+          Average attendance:{' '}
+          <b className="font-mono text-foreground">
+            {sessions.isLoading
+              ? 'Loading…'
+              : sessions.isError
+                ? 'Unavailable'
+                : sessions.data?.some((session) => session.status === 'finalized')
+                  ? c.averageAttendance === null
+                    ? 'No finalized data'
+                    : `${c.averageAttendance}%`
+                  : 'No finalized data'}
+          </b>
         </span>
       </div>
 
@@ -2825,7 +2942,7 @@ function ClassPage({ classId }: { classId: string }) {
                 onClick={async () => {
                   try {
                     setExportingExcel(true);
-                    const safeName = c.courseCode.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+                    const safeName = c.courseTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
                     await downloadApiFile(
                       `/api/classes/${c.id}/roster/export`,
                       `${safeName}-roster-attendance.xlsx`,
@@ -2854,16 +2971,20 @@ function ClassPage({ classId }: { classId: string }) {
               >
                 <Printer size={15} /> Print Student List
               </button>
-              <button className="btn btn-outline !px-3" onClick={() => setImportOpen(true)} data-testid="button-import-roster">
-                <Download size={15} /> Import roster
-              </button>
-              <button
-                className="btn btn-primary !px-3"
-                onClick={() => setStudentModal({ open: true, target: null })}
-                data-testid="button-add-student"
-              >
-                <UserPlus size={15} /> Add student
-              </button>
+              {!c.archived && (
+                <>
+                  <button className="btn btn-outline !px-3" onClick={() => setImportOpen(true)} data-testid="button-import-roster">
+                    <Download size={15} /> Import roster
+                  </button>
+                  <button
+                    className="btn btn-primary !px-3"
+                    onClick={() => setStudentModal({ open: true, target: null })}
+                    data-testid="button-add-student"
+                  >
+                    <UserPlus size={15} /> Add student
+                  </button>
+                </>
+              )}
             </div>
           </div>
           {roster.isLoading ? (
@@ -2877,53 +2998,54 @@ function ClassPage({ classId }: { classId: string }) {
                   <tr className="table-head border-b text-left">
                     <th className="px-5 py-3">Student</th>
                     <th className="px-3 py-3">Index number</th>
-                    <th className="px-3 py-3">Face profile</th>
-                    <th className="px-3 py-3">Account link</th>
-                    <th className="px-5 py-3 text-right">Actions</th>
+                    <th className="px-3 py-3">Phone number</th>
+                    <th className="px-3 py-3">Status</th>
+                    {!c.archived && <th className="px-5 py-3 text-right">Actions</th>}
                   </tr>
                 </thead>
                 <tbody className="divide-y">
-                  {roster.data.rows.map((r) => (
-                    <tr key={r.id} data-testid={`row-student-${r.id}`} className="text-sm">
-                      <td className="px-5 py-3.5">
-                        <div className="font-semibold">{r.fullName}</div>
-                        <div className="mt-0.5 text-xs text-muted-foreground">{r.email}</div>
-                      </td>
-                      <td className="px-3 py-3.5 font-mono text-xs">{r.indexNumber}</td>
-                      <td className="px-3 py-3.5 text-xs text-muted-foreground">
-                        {r.faceEnrolled ? 'Enrolled' : 'Pending'}
-                        {r.verificationStatus === 'confirmed' && ' · Confirmed'}
-                        {r.verificationStatus === 'disputed' && ' · Disputed'}
-                      </td>
-                      <td className="px-3 py-3.5">
-                        <Badge tone={r.linkStatus === 'matched' ? 'good' : r.linkStatus === 'conflict' ? 'bad' : 'warn'}>
-                          {r.linkStatus.replace('_', ' ')}
-                        </Badge>
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <div className="inline-flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() => setStudentModal({ open: true, target: r })}
-                            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
-                            title="Edit student"
-                            data-testid={`button-edit-student-${r.indexNumber}`}
-                          >
-                            <Edit3 size={14} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setRemoveTarget(r)}
-                            className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive cursor-pointer"
-                            title="Remove student"
-                            data-testid={`button-remove-student-${r.indexNumber}`}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
+                  {roster.data.rows.map((r) => {
+                    const isActive = r.linkStatus === 'matched';
+                    return (
+                      <tr key={r.id} data-testid={`row-student-${r.id}`} className="text-sm">
+                        <td className="px-5 py-3.5">
+                          <div className="font-semibold">{r.fullName}</div>
+                          <div className="mt-0.5 text-xs text-muted-foreground">{r.email}</div>
+                        </td>
+                        <td className="px-3 py-3.5 font-mono text-xs">{r.indexNumber}</td>
+                        <td className="px-3 py-3.5">
+                          <span className="text-xs text-muted-foreground">{r.phone || '—'}</span>
+                        </td>
+                        <td className="px-3 py-3.5">
+                          <Badge tone={isActive ? 'good' : 'warn'}>{isActive ? 'Active' : 'Inactive'}</Badge>
+                        </td>
+                        {!c.archived && (
+                          <td className="px-5 py-3.5 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setStudentModal({ open: true, target: r })}
+                                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-foreground cursor-pointer"
+                                title="Edit student"
+                                data-testid={`button-edit-student-${r.indexNumber}`}
+                              >
+                                <Edit3 size={14} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setRemoveTarget(r)}
+                                className="rounded-lg p-1.5 text-muted-foreground hover:bg-muted hover:text-destructive cursor-pointer"
+                                title="Remove student"
+                                data-testid={`button-remove-student-${r.indexNumber}`}
+                              >
+                                <Trash2 size={14} />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -2931,11 +3053,15 @@ function ClassPage({ classId }: { classId: string }) {
             <div className="p-5">
               <EmptyState
                 title="No students on the roster"
-                body="Import a class list or add students individually to prepare for attendance."
+                body={c.archived
+                  ? 'This archived class has no saved roster records.'
+                  : 'Import a class list or add students individually to prepare for attendance.'}
                 action={
-                  <button className="btn btn-primary" onClick={() => setImportOpen(true)} data-testid="button-empty-import-roster">
-                    <Download size={15} /> Import roster
-                  </button>
+                  !c.archived && (
+                    <button className="btn btn-primary" onClick={() => setImportOpen(true)} data-testid="button-empty-import-roster">
+                      <Download size={15} /> Import roster
+                    </button>
+                  )
                 }
               />
             </div>
@@ -2945,7 +3071,7 @@ function ClassPage({ classId }: { classId: string }) {
 
       {activeTab === 'identity' && (
         <div className="mt-5">
-          <IdentityCheckTab classId={classId} />
+          <IdentityCheckTab classId={classId} readOnly={c.archived} />
         </div>
       )}
 
@@ -2997,7 +3123,7 @@ function ClassPage({ classId }: { classId: string }) {
           <div className="surface flex flex-wrap items-center justify-between gap-3 px-5 py-4">
             <div>
               <div className="eyebrow">Course analytics</div>
-              <h2 className="mt-1 font-bold">{c.courseCode} attendance summary</h2>
+              <h2 className="mt-1 font-bold">{c.courseTitle} attendance summary</h2>
             </div>
             <ReportsControls threshold={reportThreshold} onThresholdChange={setReportThreshold} />
           </div>
@@ -3277,8 +3403,8 @@ function ClassPage({ classId }: { classId: string }) {
         <Modal title={c.archived ? 'Restore class?' : 'Archive class?'} close={() => setArchiveConfirmOpen(false)}>
           <p className="text-sm leading-6 text-muted-foreground">
             {c.archived
-              ? `Restore ${c.courseCode} to your active teaching workspace.`
-              : `Archive ${c.courseCode} (${c.courseTitle}). Past sessions and attendance reports remain preserved in read-only history.`}
+              ? `Restore ${c.courseTitle} to your active teaching workspace.`
+              : `Archive ${c.courseTitle}. Past sessions and attendance reports remain preserved in read-only history.`}
           </p>
           <div className="mt-5 flex justify-end gap-2">
             <button type="button" className="btn btn-outline" onClick={() => setArchiveConfirmOpen(false)}>Cancel</button>
@@ -3299,7 +3425,7 @@ function ClassPage({ classId }: { classId: string }) {
         <Modal title="Copy class to new semester" close={() => setCopyOpen(false)}>
           <form onSubmit={handleCopyClass} className="space-y-4">
             <p className="text-xs leading-5 text-muted-foreground">
-              Create a new offering of <strong>{c.courseCode} — {c.courseTitle}</strong> using the same programme and level.
+              Create a new offering of <strong>{c.courseTitle}</strong> using the same programme and level.
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-xs font-semibold">
@@ -3391,10 +3517,11 @@ function ClassPage({ classId }: { classId: string }) {
 
 function SessionPage({ sessionId }: { sessionId: string }) {
   const { toast } = useToast();
+  const liveConnected = useSessionLiveEvents(sessionId);
   const detail = useGetSession(sessionId, {
     query: {
       queryKey: getGetSessionQueryKey(sessionId),
-      refetchInterval: 4000,
+      refetchInterval: liveConnected ? false : 10000,
     },
   });
   const code = useGetSessionCode(sessionId, {
@@ -3404,10 +3531,15 @@ function SessionPage({ sessionId }: { sessionId: string }) {
       refetchInterval: 5000,
     },
   });
-  const review = useGetReviewQueue(sessionId, { query: { queryKey: getGetReviewQueueQueryKey(sessionId) } });
+  const review = useGetReviewQueue(sessionId, {
+    query: {
+      queryKey: getGetReviewQueueQueryKey(sessionId),
+      refetchInterval: liveConnected ? false : 10000,
+    },
+  });
   const activity = useSessionActivity(
     sessionId,
-    detail.data?.session.status === 'open' ? 4000 : undefined,
+    liveConnected ? false : detail.data?.session.status === 'open' ? 10000 : undefined,
   );
   const openSession = useOpenSession();
   const extendSession = useExtendSession();
@@ -3426,7 +3558,7 @@ function SessionPage({ sessionId }: { sessionId: string }) {
   const [reopenReason, setReopenReason] = useState('');
   const [projectorFullscreen, setProjectorFullscreen] = useState(false);
   const [projectorPinned, setProjectorPinned] = useState(false);
-  const [qrMode, setQrMode] = useState<'url' | 'payload'>('url');
+  const [qrMode, setQrMode] = useState<'url' | 'payload'>('payload');
   const [qrSize, setQrSize] = useState<'normal' | 'large'>('normal');
   const [projectorTheme, setProjectorTheme] = useState<'dark' | 'light'>('dark');
   const [selectedRecordIds, setSelectedRecordIds] = useState<string[]>([]);
@@ -3616,9 +3748,7 @@ function SessionPage({ sessionId }: { sessionId: string }) {
     }
   };
 
-  const quickAttendanceUrl = `${window.location.origin}${basePath}/check-in?session=${s.id}${
-    code.data?.code ? `&code=${encodeURIComponent(code.data.code)}` : ''
-  }`;
+  const quickAttendanceUrl = `${window.location.origin}${basePath}/check-in?session=${s.id}`;
 
   const activeQrValue =
     qrMode === 'url'
@@ -3649,11 +3779,11 @@ function SessionPage({ sessionId }: { sessionId: string }) {
     try {
       await navigator.clipboard.writeText(quickAttendanceUrl);
       toast({
-        title: 'Quick check-in link copied',
-        description: 'Students can open this link directly in their mobile browser to verify attendance.',
+        title: 'Student check-in link copied',
+        description: 'The link contains no check-in code; students must enter the current projector code.',
       });
     } catch {
-      toast({ title: 'Quick check-in link ready', description: quickAttendanceUrl });
+      toast({ title: 'Student check-in link ready', description: quickAttendanceUrl });
     }
   };
 
@@ -4117,7 +4247,7 @@ function SessionPage({ sessionId }: { sessionId: string }) {
                   </button>
                 </div>
 
-                <div className="my-4 flex flex-col items-center rounded-xl bg-[#263a43] px-4 py-5 text-center text-white shadow-inner">
+                <div className="my-4 flex flex-col items-center rounded-xl bg-[#111d32] px-4 py-5 text-center text-white shadow-inner">
                   <div className="relative mb-3 rounded-2xl bg-white p-3.5 shadow-md">
                     <QRCodeSVG
                       id="session-card-qr"
@@ -4136,7 +4266,7 @@ function SessionPage({ sessionId }: { sessionId: string }) {
                   </div>
                   <div className="mt-2 text-[11px] text-white/80">
                     {qrMode === 'url'
-                      ? 'Point phone camera to open fast student check-in'
+                      ? 'Scan to open check-in, then enter the current projector code'
                       : 'Scan inside the mobile student companion app'}
                   </div>
                 </div>
@@ -4620,7 +4750,7 @@ function SettingsPage() {
       <PageHeading
         eyebrow="Account"
         title="Lecturer settings"
-        subtitle="Manage your institutional profile, staff ID and teaching departments."
+        subtitle="Manage your lecturer profile, staff ID and teaching departments."
       />
       <SettingsPageContent />
     </Shell>
@@ -4657,28 +4787,41 @@ function ReportsPage() {
   );
 }
 
+function HistoryPage() {
+  return (
+    <Shell title="History">
+      <PageHeading
+        eyebrow="Past and current records"
+        title="Class history"
+        subtitle="Find classes by course, programme, department, semester, year, or level, then review their rosters, attendance, and reports."
+      />
+      <HistoryPageContent />
+    </Shell>
+  );
+}
+
 function Router() {
   const [location] = useLocation();
+  const { isAuthReady, isSignedIn, authRestoreError, retryAuthRestore } = useUser();
+  const authStatus = <AuthRestoreStatus error={authRestoreError} retry={retryAuthRestore} />;
   return (
     <ErrorBoundary resetKey={location}>
       <Switch>
         <Route path="/">
-          <Show when="signed-in"><Redirect to="/app" /></Show>
-          <Show when="signed-out"><Home /></Show>
+          {!isAuthReady || authRestoreError ? authStatus : isSignedIn ? <Redirect to="/app" /> : <Home />}
         </Route>
         <Route path="/sign-in/*?" component={SignInPage} />
         <Route path="/sign-up/*?" component={SignUpPage} />
         <Route path="/check-in" component={StudentCheckinPage} />
-        <Route path="/student" component={StudentMobileSimulator} />
-        <Route path="/student-app" component={StudentMobileSimulator} />
         <Route path="/app"><Guard><Dashboard /></Guard></Route>
         <Route path="/classes"><Guard><ClassesPage /></Guard></Route>
         <Route path="/classes/:classId">{(params: { classId?: string } | undefined) => <Guard><ClassPage classId={params ? (params.classId ?? '') : ''} /></Guard>}</Route>
+        <Route path="/history"><Guard><HistoryPage /></Guard></Route>
         <Route path="/sessions"><Guard><SessionsPage /></Guard></Route>
         <Route path="/sessions/:sessionId">{(params: { sessionId?: string } | undefined) => <Guard><SessionPage sessionId={params ? (params.sessionId ?? '') : ''} /></Guard>}</Route>
         <Route path="/reports"><Guard><ReportsPage /></Guard></Route>
         <Route path="/settings"><Guard><SettingsPage /></Guard></Route>
-        <Route path="/admin/login" component={AdminLoginPage} />
+        <Route path="/admin/login"><Redirect to="/sign-in" /></Route>
         <Route path="/admin/dashboard">
           <AdminGuard><AdminPortal /></AdminGuard>
         </Route>
@@ -4692,18 +4835,80 @@ function Router() {
 }
 
 function App() {
-  const [isSignedIn, setIsSignedIn] = useState(true);
-  const [user, setUser] = useState<MockUser>(defaultUser);
+  const [isSignedIn, setIsSignedIn] = useState(false);
+  const [user, setUser] = useState<AppUser | null>(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  const [authRestoreError, setAuthRestoreError] = useState<string | null>(null);
+  const [authRestoreAttempt, setAuthRestoreAttempt] = useState(0);
+  const authGeneration = useRef(0);
+
+  useEffect(() => {
+    let active = true;
+    const generation = authGeneration.current;
+    setIsAuthReady(false);
+    setAuthRestoreError(null);
+
+    void customFetch<{
+      user: { id: string; fullName: string; email: string; role?: string };
+    }>('/api/auth/me')
+      .then(({ user: sessionUser }) => {
+        if (!active || generation !== authGeneration.current) return;
+        if (sessionUser.role !== 'lecturer') {
+          setIsSignedIn(false);
+          setUser(null);
+          return;
+        }
+        setUser({
+          id: sessionUser.id,
+          fullName: sessionUser.fullName,
+          firstName: sessionUser.fullName.split(/\s+/)[0] || 'Lecturer',
+          primaryEmailAddress: { emailAddress: sessionUser.email },
+        });
+        setIsSignedIn(true);
+      })
+      .catch((error: unknown) => {
+        if (!active || generation !== authGeneration.current) return;
+        if (error instanceof ApiError && error.status === 401) {
+          setIsSignedIn(false);
+          setUser(null);
+          return;
+        }
+        setAuthRestoreError('We could not verify your saved sign-in session. Check your connection and try again.');
+      })
+      .finally(() => {
+        if (active && generation === authGeneration.current) {
+          setIsAuthReady(true);
+        }
+      });
+
+    return () => {
+      active = false;
+    };
+  }, [authRestoreAttempt]);
 
   return (
     <TooltipProvider>
-      <MockAuthContext.Provider
+      <AppAuthContext.Provider
         value={{
           isSignedIn,
+          isAuthReady,
+          authRestoreError,
           user,
           setUser,
-          signOut: () => setIsSignedIn(false),
-          signIn: () => setIsSignedIn(true),
+          signOut: () => {
+            authGeneration.current += 1;
+            setIsSignedIn(false);
+            setUser(null);
+            setAuthRestoreError(null);
+            setIsAuthReady(true);
+          },
+          signIn: () => {
+            authGeneration.current += 1;
+            setIsSignedIn(true);
+            setAuthRestoreError(null);
+            setIsAuthReady(true);
+          },
+          retryAuthRestore: () => setAuthRestoreAttempt((attempt) => attempt + 1),
         }}
       >
         <WouterRouter base={basePath}>
@@ -4714,7 +4919,7 @@ function App() {
           </QueryClientProvider>
         </WouterRouter>
         <Toaster />
-      </MockAuthContext.Provider>
+      </AppAuthContext.Provider>
     </TooltipProvider>
   );
 }

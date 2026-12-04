@@ -149,11 +149,11 @@ export function SessionProgressChart({ session, records }: SessionProgressChartP
               <ComposedChart data={buckets} margin={{ top: 10, right: 16, left: -16, bottom: 0 }}>
                 <defs>
                   <linearGradient id="sessionProgressFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor="#2c7a6b" stopOpacity={0.28} />
-                    <stop offset="95%" stopColor="#2c7a6b" stopOpacity={0.02} />
+                    <stop offset="5%" stopColor="#6558d9" stopOpacity={0.28} />
+                    <stop offset="95%" stopColor="#6558d9" stopOpacity={0.02} />
                   </linearGradient>
                 </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="#e2dfd7" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#e8ebf2" vertical={false} />
                 <XAxis
                   dataKey="label"
                   tick={{ fontSize: 11, fill: '#64748b' }}
@@ -179,7 +179,7 @@ export function SessionProgressChart({ session, records }: SessionProgressChartP
                   ]}
                   contentStyle={{
                     borderRadius: '10px',
-                    border: '1px solid #e2dfd7',
+                    border: '1px solid #e8ebf2',
                     fontSize: '12px',
                   }}
                 />
@@ -206,11 +206,11 @@ export function SessionProgressChart({ session, records }: SessionProgressChartP
                 <Area
                   type="monotone"
                   dataKey="cumulative"
-                  stroke="#2c7a6b"
+                  stroke="#6558d9"
                   strokeWidth={2.5}
                   fill="url(#sessionProgressFill)"
-                  dot={{ r: 3, fill: '#2c7a6b', strokeWidth: 0 }}
-                  activeDot={{ r: 5, fill: '#2c7a6b' }}
+                  dot={{ r: 3, fill: '#6558d9', strokeWidth: 0 }}
+                  activeDot={{ r: 5, fill: '#6558d9' }}
                 />
               </ComposedChart>
             </ResponsiveContainer>
@@ -218,7 +218,7 @@ export function SessionProgressChart({ session, records }: SessionProgressChartP
 
           <div className="mt-3 flex flex-wrap items-center gap-5 text-[11px] text-muted-foreground">
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-2.5 w-2.5 rounded-sm bg-[#2c7a6b]" />
+              <span className="h-2.5 w-2.5 rounded-sm bg-[#6558d9]" />
               Cumulative checked in
             </span>
             <span className="inline-flex items-center gap-1.5">

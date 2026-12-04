@@ -64,7 +64,7 @@ export interface AttendanceOverview {
   rosterCount: number;
   sessionsThisWeek: number;
   reviewCount: number;
-  attendanceRate: number;
+  attendanceRate: number | null;
   attendanceByWeek: AttendanceWeek[];
   activeSessions: SessionItem[];
 }
@@ -177,7 +177,7 @@ export interface ClassItem {
   registeredCount: number;
   faceEnrolledCount: number;
   toConfirmCount?: number;
-  averageAttendance: number;
+  averageAttendance: number | null;
   /** @nullable */
   lastSessionAt: string | null;
   createdAt: string;

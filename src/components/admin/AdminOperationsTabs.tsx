@@ -62,11 +62,24 @@ export function AdminLecturersTab({
   });
 
   const resetSignInMutation = useMutation({
-    mutationFn: (userId: string) =>
-      customFetch(`/api/admin/lecturers/${userId}/reset-signin`, { method: 'POST' }),
+    mutationFn: ({ userId, reauthToken }: { userId: string; reauthToken: string }) =>
+      customFetch(`/api/admin/lecturers/${userId}/reset-signin`, {
+        method: 'POST',
+        headers: { 'X-Admin-Reauth': reauthToken },
+      }),
     onSuccess: () => {
       invalidate();
-      toast({ title: 'Sign-in reset', description: 'Active sessions revoked and password hash cleared for re-setup.' });
+      toast({
+        title: 'Lecturer sign-in reset',
+        description: 'Active sessions were revoked. The lecturer must use Forgot Password to set a new password.',
+      });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Sign-in reset failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
     },
   });
 
@@ -81,6 +94,13 @@ export function AdminLecturersTab({
       invalidate();
       setEditingDeptsUserId(null);
       toast({ title: 'Lecturer departments updated' });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Department update failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
     },
   });
 
@@ -100,9 +120,11 @@ export function AdminLecturersTab({
           <button
             type="button"
             onClick={() => lecturersQuery.refetch()}
+            disabled={lecturersQuery.isFetching}
             className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
           >
-            <RefreshCw size={13} /> Refresh
+            <RefreshCw size={13} className={lecturersQuery.isFetching ? 'animate-spin' : undefined} />
+            {lecturersQuery.isFetching ? 'Refreshing…' : 'Refresh'}
           </button>
         </div>
 
@@ -118,7 +140,36 @@ export function AdminLecturersTab({
               </tr>
             </thead>
             <tbody className="divide-y">
-              {lecturers.map((l) => {
+              {lecturersQuery.isLoading ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-muted-foreground" role="status">
+                    Loading lecturer accounts…
+                  </td>
+                </tr>
+              ) : lecturersQuery.isError ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center" role="alert">
+                    <p className="text-rose-700">
+                      Could not load lecturer accounts: {lecturersQuery.error instanceof Error
+                        ? lecturersQuery.error.message
+                        : 'Please try again.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => lecturersQuery.refetch()}
+                      className="btn btn-outline mt-3 !px-3 !py-1.5 !text-xs"
+                    >
+                      Retry
+                    </button>
+                  </td>
+                </tr>
+              ) : lecturers.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-5 py-8 text-center text-muted-foreground" role="status">
+                    No lecturer accounts are available in your department scope.
+                  </td>
+                </tr>
+              ) : lecturers.map((l) => {
                 const statusLabel =
                   l.reviewStatus === 'not_yet_reviewed'
                     ? 'Not reviewed'
@@ -170,6 +221,7 @@ export function AdminLecturersTab({
                             <button
                               type="button"
                               className="btn btn-primary !px-2 !py-1 !text-[11px] whitespace-nowrap shrink-0"
+                              disabled={updateDeptsMutation.isPending || selectedDepts.length === 0}
                               onClick={() => updateDeptsMutation.mutate({ userId: l.userId, depts: selectedDepts })}
                             >
                               Save
@@ -224,6 +276,7 @@ export function AdminLecturersTab({
                         {l.reviewStatus !== 'kept' && (
                           <button
                             type="button"
+                            disabled={updateStatusMutation.isPending}
                             onClick={() => updateStatusMutation.mutate({ userId: l.userId, reviewStatus: 'kept' })}
                             className="btn btn-primary !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
                             data-testid={`button-keep-lecturer-${l.userId}`}
@@ -234,6 +287,7 @@ export function AdminLecturersTab({
                         {l.reviewStatus === 'kept' && (
                           <button
                             type="button"
+                            disabled={updateStatusMutation.isPending}
                             onClick={() => updateStatusMutation.mutate({ userId: l.userId, reviewStatus: 'suspended' })}
                             className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
                           >
@@ -242,7 +296,12 @@ export function AdminLecturersTab({
                         )}
                         <button
                           type="button"
-                          onClick={() => resetSignInMutation.mutate(l.userId)}
+                          disabled={resetSignInMutation.isPending}
+                          onClick={() =>
+                            requireReauth(`Reset sign-in for lecturer ${l.fullName}`, (reauthToken) => {
+                              resetSignInMutation.mutate({ userId: l.userId, reauthToken });
+                            })
+                          }
                           className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
                         >
                           <KeyRound size={12} /> Reset Sign-in
@@ -250,6 +309,7 @@ export function AdminLecturersTab({
                         {l.reviewStatus !== 'removed' && (
                           <button
                             type="button"
+                            disabled={updateStatusMutation.isPending}
                             onClick={() =>
                               requireReauth(`Remove lecturer ${l.fullName}`, (reauthToken) => {
                                 updateStatusMutation.mutate({
@@ -275,91 +335,6 @@ export function AdminLecturersTab({
         </div>
       </div>
 
-      {/* I5: Merge Duplicate Course Codes */}
-      <div className="surface overflow-hidden" data-testid="section-merge-courses">
-        <div className="border-b px-6 py-4">
-          <div className="flex items-center gap-2">
-            <GitMerge size={16} className="text-amber-700" />
-            <h2 className="font-serif text-lg font-bold">Merge Duplicate Course Codes (I5)</h2>
-          </div>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Use when the same course was entered with inconsistent codes (e.g. "CS305" vs "CS 305"). All sessions,
-            roster students, and attendance records are migrated to the target. The duplicate class is then archived.
-          </p>
-        </div>
-        <div className="p-6 space-y-4">
-          {mergeResult && (
-            <div className="flex items-start gap-3 rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-xs">
-              <Check size={15} className="mt-0.5 shrink-0 text-emerald-700" />
-              <div>
-                <p className="font-semibold text-emerald-800">{mergeResult.message}</p>
-                <p className="mt-1 text-emerald-700">
-                  {mergeResult.classesArchived} class(es) archived · {mergeResult.sessionsMigrated} sessions migrated ·{' '}
-                  {mergeResult.rosterRowsMoved} roster rows moved
-                </p>
-              </div>
-              <button type="button" onClick={() => setMergeResult(null)} className="ml-auto text-emerald-500 hover:text-emerald-700">
-                <X size={14} />
-              </button>
-            </div>
-          )}
-          <div className="grid gap-4 sm:grid-cols-[1fr_auto_1fr_auto]">
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Source (duplicate to remove)
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. CS305"
-                value={mergeSource}
-                onChange={(e) => setMergeSource(e.target.value.toUpperCase())}
-                className="input w-full font-mono uppercase"
-                data-testid="input-merge-source"
-              />
-            </div>
-            <div className="flex items-end pb-0.5">
-              <span className="text-muted-foreground">→</span>
-            </div>
-            <div className="space-y-1.5">
-              <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                Target (keep this code)
-              </label>
-              <input
-                type="text"
-                placeholder="e.g. CS 305"
-                value={mergeTarget}
-                onChange={(e) => setMergeTarget(e.target.value.toUpperCase())}
-                className="input w-full font-mono uppercase"
-                data-testid="input-merge-target"
-              />
-            </div>
-            <div className="flex items-end">
-              <button
-                type="button"
-                disabled={!mergeSource.trim() || !mergeTarget.trim() || mergeCourseMutation.isPending}
-                onClick={() =>
-                  mergeCourseMutation.mutate({
-                    sourceCourseCode: mergeSource.trim(),
-                    targetCourseCode: mergeTarget.trim(),
-                  })
-                }
-                className="btn btn-primary whitespace-nowrap !px-5"
-                data-testid="btn-merge-courses"
-              >
-                {mergeCourseMutation.isPending ? (
-                  <RefreshCw size={14} className="animate-spin" />
-                ) : (
-                  <GitMerge size={14} />
-                )}
-                Merge Courses
-              </button>
-            </div>
-          </div>
-          <p className="text-[11px] text-muted-foreground">
-            ⚠ This action is irreversible without a manual restore. Run an encrypted backup snapshot first (Security &amp; Audit tab).
-          </p>
-        </div>
-      </div>
     </div>
   );
 }
@@ -411,6 +386,13 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
         description: `Audit entry #${data.photoViewsCount} recorded.`,
       });
     },
+    onError: (err) => {
+      toast({
+        title: 'Could not open case photos',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    },
   });
 
   const resolveDisputeMutation = useMutation({
@@ -445,6 +427,11 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
           title: 'Two-person approval required',
           description: 'Index reassignment queued for second administrator approval in Security & Audit.',
         });
+      } else if (resolution === 'reset') {
+        toast({
+          title: 'Identity verification reset',
+          description: 'The student must submit a photo re-capture request before their identity can be confirmed again.',
+        });
       } else {
         toast({ title: 'Identity dispute resolved' });
       }
@@ -461,6 +448,13 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
       invalidate();
       toast({ title: 'Student account unlocked' });
     },
+    onError: (err) => {
+      toast({
+        title: 'Could not unlock student account',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    },
   });
 
   const recaptureMutation = useMutation({
@@ -473,6 +467,13 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
     onSuccess: () => {
       invalidate();
       toast({ title: 'Photo re-capture request updated' });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Photo re-capture decision failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
     },
   });
 
@@ -495,6 +496,13 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
       invalidate();
       toast({ title: 'Device request updated' });
     },
+    onError: (err) => {
+      toast({
+        title: 'Device request update failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    },
   });
 
   const disputes = disputesQuery.data?.disputes ?? [];
@@ -507,15 +515,51 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
       {/* Identity Disputes Queue */}
       <div className="surface overflow-hidden">
         <div className="border-b px-6 py-4">
-          <div className="eyebrow">Privacy-Scoped Resolution</div>
-          <h2 className="mt-1 font-serif text-lg font-bold">Identity Disputes &amp; Ownership Claims</h2>
-          <p className="text-xs text-muted-foreground">
-            Student photos remain hidden until you open a specific case, and every inspection is permanently audit-logged. Account unlocks operate directly from each case (no global student search).
-          </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <div className="eyebrow">Privacy-Scoped Resolution</div>
+              <h2 className="mt-1 font-serif text-lg font-bold">Identity Disputes &amp; Ownership Claims</h2>
+              <p className="text-xs text-muted-foreground">
+                Student photos remain hidden until you open a specific case, and every inspection is permanently audit-logged. Account unlocks operate directly from each case (no global student search).
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => disputesQuery.refetch()}
+              disabled={disputesQuery.isFetching}
+              className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
+            >
+              <RefreshCw size={13} className={disputesQuery.isFetching ? 'animate-spin' : undefined} />
+              {disputesQuery.isFetching ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
         </div>
 
         <div className="divide-y">
-          {disputes.map((d) => (
+          {disputesQuery.isLoading ? (
+            <div className="px-6 py-8 text-center text-xs text-muted-foreground" role="status">
+              Loading identity dispute cases…
+            </div>
+          ) : disputesQuery.isError ? (
+            <div className="px-6 py-8 text-center text-xs" role="alert">
+              <p className="text-rose-700">
+                Could not load identity dispute cases: {disputesQuery.error instanceof Error
+                  ? disputesQuery.error.message
+                  : 'Please try again.'}
+              </p>
+              <button
+                type="button"
+                onClick={() => disputesQuery.refetch()}
+                className="btn btn-outline mt-3 !px-3 !py-1.5 !text-xs"
+              >
+                Retry
+              </button>
+            </div>
+          ) : disputes.length === 0 ? (
+            <div className="px-6 py-8 text-center text-xs text-muted-foreground" role="status">
+              No identity disputes or ownership claims are currently in your queue.
+            </div>
+          ) : disputes.map((d) => (
             <div key={d.id} className="flex flex-wrap items-center justify-between gap-4 px-6 py-4 text-xs">
               <div className="space-y-1 max-w-2xl">
                 <div className="flex flex-wrap items-center gap-2 font-semibold">
@@ -542,17 +586,21 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
                 </div>
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => inspectPhotosMutation.mutate(d.id)}
-                  className="btn btn-primary !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
-                  data-testid={`button-inspect-dispute-${d.id}`}
-                >
-                  <Eye size={13} /> Inspect Photos &amp; Resolve
-                </button>
+                {d.status === 'open' && (
+                  <button
+                    type="button"
+                    disabled={inspectPhotosMutation.isPending}
+                    onClick={() => inspectPhotosMutation.mutate(d.id)}
+                    className="btn btn-primary !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
+                    data-testid={`button-inspect-dispute-${d.id}`}
+                  >
+                    <Eye size={13} /> Inspect Photos &amp; Resolve
+                  </button>
+                )}
                 {d.accountLocked && (
                   <button
                     type="button"
+                    disabled={unlockStudentMutation.isPending}
                     onClick={() => unlockStudentMutation.mutate(d.id)}
                     className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
                     data-testid={`button-unlock-dispute-${d.id}`}
@@ -571,11 +619,23 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
         <div className="surface overflow-hidden">
           <div className="border-b px-5 py-4">
             <h3 className="flex items-center gap-2 font-serif text-base font-bold">
-              <Camera size={16} className="text-primary" /> Pending Photo Re-capture Requests
+              <Camera size={16} className="text-primary" /> Photo Re-capture Requests
             </h3>
           </div>
           <div className="divide-y">
-            {recaptures.map((r) => (
+            {disputesQuery.isLoading ? (
+              <div className="px-5 py-6 text-center text-xs text-muted-foreground" role="status">
+                Loading photo re-capture requests…
+              </div>
+            ) : disputesQuery.isError ? (
+              <div className="px-5 py-6 text-center text-xs text-rose-700" role="alert">
+                Could not load requests. Use Refresh above to retry.
+              </div>
+            ) : recaptures.length === 0 ? (
+              <div className="px-5 py-6 text-center text-xs text-muted-foreground" role="status">
+                No photo re-capture requests are currently in your queue.
+              </div>
+            ) : recaptures.map((r) => (
               <div key={r.id} className="flex items-center justify-between gap-3 px-5 py-4 text-xs">
                 <div className="space-y-1">
                   <div className="font-semibold">
@@ -587,6 +647,7 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
                   <div className="flex gap-1.5">
                     <button
                       type="button"
+                      disabled={recaptureMutation.isPending}
                       onClick={() => recaptureMutation.mutate({ id: r.id, decision: 'approved' })}
                       className="btn btn-primary !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
                     >
@@ -594,6 +655,7 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
                     </button>
                     <button
                       type="button"
+                      disabled={recaptureMutation.isPending}
                       onClick={() => recaptureMutation.mutate({ id: r.id, decision: 'rejected' })}
                       className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
                     >
@@ -617,7 +679,19 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
             </h3>
           </div>
           <div className="divide-y">
-            {devices.map((dev) => (
+            {disputesQuery.isLoading ? (
+              <div className="px-5 py-6 text-center text-xs text-muted-foreground" role="status">
+                Loading device requests…
+              </div>
+            ) : disputesQuery.isError ? (
+              <div className="px-5 py-6 text-center text-xs text-rose-700" role="alert">
+                Could not load requests. Use Refresh above to retry.
+              </div>
+            ) : devices.length === 0 ? (
+              <div className="px-5 py-6 text-center text-xs text-muted-foreground" role="status">
+                No new-phone requests or active device actions are in your queue.
+              </div>
+            ) : devices.map((dev) => (
               <div key={dev.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4 text-xs">
                 <div className="space-y-1 max-w-sm">
                   <div className="font-semibold">
@@ -636,6 +710,7 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
                     <>
                       <button
                         type="button"
+                        disabled={deviceMutation.isPending}
                         onClick={() => deviceMutation.mutate({ id: dev.id, decision: 'approved', unlockAccount: true })}
                         className="btn btn-primary !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
                       >
@@ -643,6 +718,7 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
                       </button>
                       <button
                         type="button"
+                        disabled={deviceMutation.isPending}
                         onClick={() => deviceMutation.mutate({ id: dev.id, decision: 'denied' })}
                         className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
                       >
@@ -653,6 +729,7 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
                   {dev.status !== 'revoked' && (
                     <button
                       type="button"
+                      disabled={deviceMutation.isPending}
                       onClick={() => deviceMutation.mutate({ id: dev.id, decision: 'revoked' })}
                       className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 whitespace-nowrap shrink-0"
                     >
@@ -743,10 +820,16 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
                     data-testid="select-dispute-resolution"
                   >
                     <option value="keep">Keep existing identity (Confirm)</option>
-                    <option value="reset">Reset &amp; require fresh photo capture</option>
+                    <option value="reset">Reset verification to unconfirmed</option>
                     <option value="reassign">Reassign index number (Two-person approval)</option>
                   </select>
                 </label>
+
+                {resolution === 'reset' && (
+                  <p className="text-[11px] text-muted-foreground sm:col-span-2">
+                    The student will need to submit a separate photo re-capture request before identity can be confirmed again.
+                  </p>
+                )}
 
                 {resolution === 'reassign' && (
                   <label className="block text-xs font-semibold">
@@ -812,7 +895,50 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
   );
 }
 
-export function AdminIntegrityTab() {
+type IntegritySessionAnomaly = {
+  sessionId: string;
+  courseCode: string;
+  department: string;
+  lecturerName: string;
+  startsAt: string;
+  mockLocationCount: number;
+  faceMismatchCount: number;
+  sharedDeviceCount: number;
+  manualOverridesCount: number;
+};
+
+type IntegrityLecturerSummary = {
+  userId: string;
+  fullName: string;
+  staffId: string;
+  totalMarks: number;
+  manualOverrides: number;
+  reviewOverrides: number;
+  overrideRatePct: number;
+};
+
+type IntegrityReopenEvent = {
+  id: string;
+  courseCode: string;
+  lecturerName: string;
+  reason: string;
+  reopenedAt: string;
+};
+
+type IntegrityResponse = {
+  sessionAnomalies: IntegritySessionAnomaly[];
+  overrideByLecturer: IntegrityLecturerSummary[];
+  reopenLog: IntegrityReopenEvent[];
+};
+
+type MergeCoursesResponse = {
+  sessionsMigrated: number;
+  rosterRowsMoved: number;
+  classesArchived: number;
+  message: string;
+};
+
+export function AdminIntegrityTab({ requireReauth }: { requireReauth: RequireReauthFn }) {
   const { toast } = useToast();
   const qc = useQueryClient();
 
@@ -827,20 +953,21 @@ export function AdminIntegrityTab() {
 
   const integrityQuery = useQuery({
     queryKey: ['admin-integrity'],
-    queryFn: () =>
-      customFetch<{
-        sessionAnomalies: any[];
-        overrideByLecturer: any[];
-        reopenLog: any[];
-      }>('/api/admin/integrity'),
+    queryFn: () => customFetch<IntegrityResponse>('/api/admin/integrity'),
   });
 
   const mergeCourseMutation = useMutation({
-    mutationFn: (body: { sourceCourseCode: string; targetCourseCode: string }) =>
-      customFetch<any>('/api/admin/courses/merge', {
+    mutationFn: (body: { sourceCourseCode: string; targetCourseCode: string; reauthToken: string }) =>
+      customFetch<MergeCoursesResponse>('/api/admin/courses/merge', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Reauth': body.reauthToken,
+        },
+        body: JSON.stringify({
+          sourceCourseCode: body.sourceCourseCode,
+          targetCourseCode: body.targetCourseCode,
+        }),
       }),
     onSuccess: (data) => {
       setMergeResult(data);
@@ -863,9 +990,25 @@ export function AdminIntegrityTab() {
   const anomalies = integrityQuery.data?.sessionAnomalies ?? [];
   const overrides = integrityQuery.data?.overrideByLecturer ?? [];
   const reopenLog = integrityQuery.data?.reopenLog ?? [];
+  const hasIntegrityData = Boolean(integrityQuery.data);
+  const retryButton = (
+    <button
+      type="button"
+      onClick={() => void integrityQuery.refetch()}
+      className="btn btn-outline mt-3 !px-3 !py-1.5 !text-xs"
+    >
+      Retry
+    </button>
+  );
 
   return (
     <div className="space-y-6" data-testid="section-admin-integrity">
+      {integrityQuery.isError && hasIntegrityData && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs text-amber-900" role="status">
+          The latest integrity refresh failed. Showing the most recently loaded data.
+          {retryButton}
+        </div>
+      )}
       <div className="surface overflow-hidden">
         <div className="border-b px-6 py-4">
           <div className="eyebrow">Session-Level Integrity Signals</div>
@@ -888,7 +1031,26 @@ export function AdminIntegrityTab() {
               </tr>
             </thead>
             <tbody className="divide-y font-mono tabular-nums">
-              {anomalies.map((row) => (
+              {integrityQuery.isLoading && !hasIntegrityData ? (
+                <tr>
+                  <td colSpan={7} className="px-5 py-8 text-center text-muted-foreground" role="status">
+                    Loading integrity summaries…
+                  </td>
+                </tr>
+              ) : integrityQuery.isError && !hasIntegrityData ? (
+                <tr>
+                  <td colSpan={7} className="px-5 py-8 text-center text-destructive" role="alert">
+                    Could not load integrity summaries.
+                    <div>{retryButton}</div>
+                  </td>
+                </tr>
+              ) : anomalies.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="px-5 py-8 text-center text-muted-foreground">
+                    No attendance sessions are available for integrity review yet.
+                  </td>
+                </tr>
+              ) : anomalies.map((row) => (
                 <tr key={row.sessionId} className="hover:bg-muted/20">
                   <td className="px-5 py-3.5 font-sans">
                     <strong className="font-bold">{row.courseCode}</strong>
@@ -927,7 +1089,26 @@ export function AdminIntegrityTab() {
                 </tr>
               </thead>
               <tbody className="divide-y tabular-nums">
-                {overrides.map((o) => (
+                {integrityQuery.isLoading && !hasIntegrityData ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-muted-foreground" role="status">
+                      Loading lecturer statistics…
+                    </td>
+                  </tr>
+                ) : integrityQuery.isError && !hasIntegrityData ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-destructive" role="alert">
+                      Could not load lecturer statistics.
+                      <div>{retryButton}</div>
+                    </td>
+                  </tr>
+                ) : overrides.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="px-5 py-8 text-center text-muted-foreground">
+                      No lecturer attendance records are available yet.
+                    </td>
+                  </tr>
+                ) : overrides.map((o) => (
                   <tr key={o.userId}>
                     <td className="px-5 py-3">
                       <div className="font-semibold">{o.fullName}</div>
@@ -952,7 +1133,16 @@ export function AdminIntegrityTab() {
             </h3>
           </div>
           <div className="divide-y">
-            {reopenLog.length === 0 ? (
+            {integrityQuery.isLoading && !hasIntegrityData ? (
+              <div className="p-6 text-xs text-muted-foreground" role="status">
+                Loading reopened-session history…
+              </div>
+            ) : integrityQuery.isError && !hasIntegrityData ? (
+              <div className="p-6 text-xs text-destructive" role="alert">
+                Could not load reopened-session history.
+                <div>{retryButton}</div>
+              </div>
+            ) : reopenLog.length === 0 ? (
               <div className="p-6 text-xs text-muted-foreground">No finalised sessions have been reopened.</div>
             ) : (
               reopenLog.map((r) => (
@@ -973,7 +1163,6 @@ export function AdminIntegrityTab() {
         </div>
       </div>
 
-      {/* I5: Merge Duplicate Course Codes */}
       <div className="surface overflow-hidden" data-testid="section-merge-courses">
         <div className="border-b px-6 py-4">
           <div className="flex items-center gap-2">
@@ -981,8 +1170,9 @@ export function AdminIntegrityTab() {
             <h2 className="font-serif text-lg font-bold">Merge Duplicate Course Codes (I5)</h2>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            Use when the same course was entered with inconsistent codes (e.g. "CS305" vs "CS 305"). All sessions,
-            roster students, and attendance records are migrated to the target. The duplicate class is then archived.
+            Use for a duplicate code in the same lecturer, department, programme, level, semester, and academic year.
+            The target code must identify one active class. Sessions and unique roster entries move to the target;
+            the source class is archived.
           </p>
         </div>
         <div className="p-6 space-y-4">
@@ -1035,12 +1225,14 @@ export function AdminIntegrityTab() {
               <button
                 type="button"
                 disabled={!mergeSource.trim() || !mergeTarget.trim() || mergeCourseMutation.isPending}
-                onClick={() =>
-                  mergeCourseMutation.mutate({
+                onClick={() => requireReauth(
+                  `Merge ${mergeSource.trim()} into ${mergeTarget.trim()} and move its sessions and roster`,
+                  (reauthToken) => mergeCourseMutation.mutate({
                     sourceCourseCode: mergeSource.trim(),
                     targetCourseCode: mergeTarget.trim(),
-                  })
-                }
+                    reauthToken,
+                  }),
+                )}
                 className="btn btn-primary whitespace-nowrap !px-5"
                 data-testid="btn-merge-courses"
               >
@@ -1054,7 +1246,8 @@ export function AdminIntegrityTab() {
             </div>
           </div>
           <p className="text-[11px] text-muted-foreground">
-            ⚠ This action is irreversible without a manual restore. Run an encrypted backup snapshot first (Security &amp; Audit tab).
+            Create a backup in Security &amp; Audit before using this action. It also requires administrator
+            re-authentication; ambiguous matches and matches across departments or terms are rejected.
           </p>
         </div>
       </div>

@@ -5,7 +5,9 @@ import '../theme/app_design.dart';
 import '../widgets/error_result.dart';
 import '../widgets/floating_pill_nav.dart';
 import 's1_login_screen.dart';
+import 's3_face_capture_screen.dart';
 import 's12_dispute_claim_screen.dart';
+import 'settings_screen.dart';
 
 class S11ProfileScreen extends StatefulWidget {
   final ApiService api;
@@ -28,6 +30,9 @@ class S11ProfileScreen extends StatefulWidget {
 class _S11ProfileScreenState extends State<S11ProfileScreen> {
   bool _recapturePending = false;
   bool _deviceRebindPending = false;
+  bool? _biometricConsentActive;
+  bool? _faceTemplateActive;
+  bool _revokingBiometricConsent = false;
   int? _classCount;
   int? _attendanceRate;
   bool _isLoadingStats = true;
@@ -36,13 +41,33 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
   void initState() {
     super.initState();
     _loadStats();
+    _loadBiometricStatus();
+  }
+
+  void _loadBiometricStatus() async {
+    try {
+      final status = await widget.api.getBiometricStatus();
+      if (!mounted) return;
+      setState(() {
+        _biometricConsentActive = status['consentActive'] == true;
+        _faceTemplateActive = status['faceEnrolled'] == true;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      showAppErrorDialog(
+        context,
+        title: 'Biometric status could not load',
+        message: e.toString().replaceAll('Exception: ', ''),
+        actionLabel: 'Try Again',
+        onAction: _loadBiometricStatus,
+      );
+    }
   }
 
   void _loadStats() async {
     try {
-      final summary = await widget.api.getMyClassesSummary(widget.studentIndex);
-      final history =
-          await widget.api.getAttendanceHistory(widget.studentIndex);
+      final summary = await widget.api.getMyClassesSummary();
+      final history = await widget.api.getAttendanceHistory();
       final rawList = summary['classes'] as List? ?? [];
       final pct = (history['percentage'] ?? 0) as int;
 
@@ -68,8 +93,7 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
   void _requestRecapture() async {
     setState(() => _recapturePending = true);
     try {
-      final response =
-          await widget.api.requestPhotoRecapture(widget.studentIndex);
+      final response = await widget.api.requestPhotoRecapture();
       if (!mounted) return;
       final message = response['message'];
       ScaffoldMessenger.of(context).showSnackBar(
@@ -95,8 +119,7 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
   void _requestNewPhone() async {
     setState(() => _deviceRebindPending = true);
     try {
-      final response =
-          await widget.api.requestDeviceRebind(widget.studentIndex);
+      final response = await widget.api.requestDeviceRebind();
       if (!mounted) return;
       final message = response['message'];
       ScaffoldMessenger.of(context).showSnackBar(
@@ -119,6 +142,152 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
     }
   }
 
+  void _revokeBiometricConsent() async {
+    if (_revokingBiometricConsent || _biometricConsentActive != true) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Withdraw biometric consent?'),
+        content: const Text(
+          'This deletes your encrypted face template, registration portrait, and retained check-in images. Future biometric check-ins will require consent and a new face enrollment.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Keep consent'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Withdraw and delete'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _revokingBiometricConsent = true);
+    try {
+      final response = await widget.api.revokeBiometricConsent();
+      if (!mounted) return;
+      setState(() {
+        _revokingBiometricConsent = false;
+        _biometricConsentActive = false;
+        _faceTemplateActive = false;
+      });
+      final currentUser = widget.api.currentUser;
+      if (currentUser != null) {
+        widget.api.currentUser = StudentUser(
+          id: currentUser.id,
+          indexNumber: currentUser.indexNumber,
+          fullName: currentUser.fullName,
+          email: currentUser.email,
+          department: currentUser.department,
+          departmentActive: currentUser.departmentActive,
+          phone: currentUser.phone,
+          faceEnrolled: false,
+          biometricConsentActive: false,
+          boundDeviceId: currentUser.boundDeviceId,
+        );
+      }
+      final message = response['message'];
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(message is String
+              ? message
+              : 'Biometric consent withdrawn and stored data deleted.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _revokingBiometricConsent = false);
+      showAppErrorDialog(
+        context,
+        title: 'Consent could not be withdrawn',
+        message: e.toString().replaceAll('Exception: ', ''),
+        actionLabel: 'Try Again',
+        onAction: _revokeBiometricConsent,
+      );
+    }
+  }
+
+  void _restoreBiometricConsent() async {
+    if (_revokingBiometricConsent || _biometricConsentActive == true) return;
+    final user = widget.user ?? widget.api.currentUser;
+    if (user == null) {
+      showAppErrorDialog(
+        context,
+        title: 'Face enrollment unavailable',
+        message: 'Sign in again before restoring biometric consent.',
+        actionLabel: 'Log in',
+        onAction: _logout,
+      );
+      return;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Restore biometric consent?'),
+        content: const Text(
+          'Your face is processed by this self-hosted attendance service for matching and server-side analysis of a three-photo head-turn sequence. The registration image is discarded after an encrypted template is created. Flagged check-in photos are encrypted and deleted after 30 days. This analysis is not locally validated and does not prove liveness or approve attendance. You can withdraw consent later; biometric check-ins require lecturer review.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Agree and continue'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _revokingBiometricConsent = true);
+    try {
+      await widget.api.grantBiometricConsent();
+      if (!mounted) return;
+      final enrollmentUser = StudentUser(
+        id: user.id,
+        indexNumber: user.indexNumber,
+        fullName: user.fullName,
+        email: user.email,
+        department: user.department,
+        departmentActive: user.departmentActive,
+        phone: user.phone,
+        faceEnrolled: false,
+        biometricConsentActive: true,
+        boundDeviceId: user.boundDeviceId,
+      );
+      widget.api.currentUser = enrollmentUser;
+      setState(() {
+        _revokingBiometricConsent = false;
+        _biometricConsentActive = true;
+        _faceTemplateActive = false;
+      });
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(
+          builder: (_) => S3FaceCaptureScreen(
+            api: widget.api,
+            user: enrollmentUser,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _revokingBiometricConsent = false);
+      showAppErrorDialog(
+        context,
+        title: 'Consent could not be restored',
+        message: e.toString().replaceAll('Exception: ', ''),
+        actionLabel: 'Try Again',
+        onAction: _restoreBiometricConsent,
+      );
+    }
+  }
+
   void _logout() {
     showDialog(
       context: context,
@@ -135,15 +304,30 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
             child: const Text('Cancel', style: TextStyle(color: kAppTextMuted)),
           ),
           ElevatedButton(
-            onPressed: () {
+            onPressed: () async {
               Navigator.pop(ctx);
-              widget.api.setToken(null);
+              String? logoutError;
+              try {
+                await widget.api.logout();
+              } on Exception catch (error) {
+                logoutError = error.toString().replaceAll('Exception: ', '');
+              }
+              if (!mounted) return;
               Navigator.pushAndRemoveUntil(
                 context,
                 MaterialPageRoute(
                     builder: (_) => S1LoginScreen(api: widget.api)),
                 (route) => false,
               );
+              if (logoutError != null) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      'Signed out on this device, but server session revocation failed: $logoutError',
+                    ),
+                  ),
+                );
+              }
             },
             style: ElevatedButton.styleFrom(
               backgroundColor: const Color(0xFFDC2626),
@@ -167,6 +351,9 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
         ? u.fullName
         : 'Student ${widget.studentIndex}';
     final email = u?.email ?? '${widget.studentIndex}@st.school.edu.gh';
+    final department = u?.department ?? 'Not set';
+    final faceEnrolled = _biometricConsentActive != false &&
+        (_faceTemplateActive ?? u?.faceEnrolled == true);
     final parts =
         fullName.trim().split(' ').where((p) => p.isNotEmpty).toList();
     final initials = parts.length >= 2
@@ -305,6 +492,31 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                       ],
                     ),
                   ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF3F4F6),
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.account_balance_outlined,
+                            size: 15, color: kAppTextDark),
+                        const SizedBox(width: 6),
+                        Text(
+                          'Department: $department',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: kAppTextDark,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -330,7 +542,7 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                 const SizedBox(width: 10),
                 _ProfileStatCard(
                   label: 'Portrait',
-                  value: u?.faceEnrolled == true ? 'Submitted' : 'Not set',
+                  value: faceEnrolled ? 'Encrypted' : 'Not set',
                 ),
               ],
             ),
@@ -359,13 +571,13 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                     title: 'Registration Portrait',
                     subtitle: _recapturePending
                         ? 'Request submitted for administrator review'
-                        : u?.faceEnrolled == true
-                            ? 'Registration portrait submitted'
+                        : faceEnrolled
+                            ? 'Encrypted face template and portrait enrolled'
                             : 'No registration portrait submitted',
                     statusPill: _recapturePending
                         ? 'Pending'
-                        : u?.faceEnrolled == true
-                            ? 'Submitted'
+                        : faceEnrolled
+                            ? 'Encrypted'
                             : 'Missing',
                     isPending: _recapturePending,
                     actionLabel: 'Re-capture photo',
@@ -392,39 +604,67 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                   ),
                   const Divider(
                       height: 1, indent: 64, color: Color(0xFFF3F4F6)),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-                    child: Row(
-                      children: [
-                        Icon(Icons.shield_outlined,
-                            color: kAppTextDark, size: 22),
-                        SizedBox(width: 16),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                'Privacy & consent',
-                                style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13.5,
-                                    color: kAppTextDark),
-                              ),
-                              SizedBox(height: 2),
-                              Text(
-                                'Account requests are sent to the campus attendance service.',
-                                style: TextStyle(
-                                    fontSize: 12, color: kAppTextMuted),
-                              ),
-                            ],
-                          ),
-                        ),
-                        Icon(Icons.check_circle,
-                            color: Color(0xFF10B981), size: 18),
-                      ],
-                    ),
+                  _SecurityTile(
+                    icon: Icons.shield_outlined,
+                    title: 'Privacy & biometric consent',
+                    subtitle: _biometricConsentActive == null
+                        ? 'Loading the current consent status'
+                        : _biometricConsentActive == true
+                            ? 'Encrypted template; flagged check-in images expire after 30 days'
+                            : 'Consent withdrawn; stored face data was deleted',
+                    statusPill: _revokingBiometricConsent
+                        ? 'Working'
+                        : _biometricConsentActive == null
+                            ? 'Unknown'
+                            : _biometricConsentActive == true
+                                ? 'Active'
+                                : 'Revoked',
+                    isPending: _revokingBiometricConsent ||
+                        _biometricConsentActive == null,
+                    actionLabel: _revokingBiometricConsent
+                        ? 'Processing...'
+                        : _biometricConsentActive == null
+                            ? 'Refresh status'
+                            : _biometricConsentActive == true
+                                ? 'Withdraw consent and delete data'
+                                : 'Restore consent & re-enroll',
+                    onAction: _biometricConsentActive == null
+                        ? _loadBiometricStatus
+                        : _biometricConsentActive == true
+                            ? _revokeBiometricConsent
+                            : _restoreBiometricConsent,
                   ),
                 ],
+              ),
+            ),
+
+            const SizedBox(height: 22),
+
+            ListTile(
+              tileColor: kAppCardWhite,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(18),
+              ),
+              leading: const Icon(Icons.settings_accessibility_rounded),
+              title: const Text(
+                'Settings & accessibility',
+                style: TextStyle(
+                  color: kAppTextDark,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              subtitle: const Text(
+                'Text size and notification guidance',
+                style: TextStyle(color: kAppTextMuted, fontSize: 12),
+              ),
+              trailing:
+                  const Icon(Icons.chevron_right_rounded, color: kAppTextMuted),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const SettingsScreen(),
+                ),
               ),
             ),
 
@@ -470,14 +710,14 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                       size: 20, color: kAppTextDark),
                 ),
                 title: const Text(
-                  'Claim or Dispute Student ID',
+                  'Report an index number issue',
                   style: TextStyle(
                       fontWeight: FontWeight.w600,
                       fontSize: 14,
                       color: kAppTextDark),
                 ),
                 subtitle: const Text(
-                  'Resolve enrollment collision with campus admin',
+                  'For when your index is linked to another active profile',
                   style: TextStyle(fontSize: 12, color: kAppTextMuted),
                 ),
                 trailing: const Icon(Icons.chevron_right,
@@ -516,7 +756,7 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
         ),
       ),
       bottomNavigationBar: FloatingPillNav(
-        currentIndex: 4,
+        currentIndex: 3,
         onTap: widget.onTabChanged,
       ),
     );

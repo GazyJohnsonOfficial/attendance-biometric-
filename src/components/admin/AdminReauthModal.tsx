@@ -127,7 +127,7 @@ export function AdminReauthModal({
             </label>
           ) : (
             <p className="text-xs leading-relaxed text-muted-foreground">
-              Preview demo mode is active (no admin password configured). Confirm below to issue a short-lived security verification token and log this action.
+              Confirm below to issue a short-lived security verification token and log this action.
             </p>
           )}
 

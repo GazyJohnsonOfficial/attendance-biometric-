@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { randomInt, randomUUID } from "node:crypto";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import ExcelJS from "exceljs";
 import { Router, type IRouter } from "express";
@@ -18,11 +18,303 @@ import {
   db,
 } from "@workspace/db";
 import requireLecturer from "../../middlewares/requireLecturer";
-import { findOwnedClass, getClassItem, getSessionItem, writeAttendanceAudit } from "../../lib/attendance";
-import { hasDatabaseConnection, memoryStore } from "../../lib/attendanceStore";
-import { hashPassword } from "../../lib/authUtils";
+import {
+  findOwnedClass,
+  getClassItem,
+  getLecturerDepartmentScope,
+  getSessionItem,
+  lecturerCanAccessDepartment,
+  listOwnedClasses,
+  writeAttendanceAudit,
+} from "../../lib/attendance";
+import { hasDatabaseConnection, memoryStore, type StoredLecturerProfile } from "../../lib/attendanceStore";
+import {
+  hashEmailVerificationCode,
+  hashPassword,
+  issueSessionToken,
+  setAuthSessionCookie,
+  verifyEmailVerificationCode,
+} from "../../lib/authUtils";
+import { logger } from "../../lib/logger";
+import {
+  hasStudentEmailDeliverySettings,
+  isStudentEmailDeliveryConfigured,
+  sendLecturerVerificationEmail,
+} from "../../lib/studentEmail";
 
 const router: IRouter = Router();
+
+const RegisterLecturerBody = z.object({
+  staffId: z.string().trim().min(2).max(40),
+  fullName: z.string().trim().min(2).max(120),
+  email: z.string().trim().email().max(254),
+  phone: z.string().trim().min(4).max(32),
+  departments: z.array(z.string().trim().min(2).max(120)).min(1).max(10),
+  password: z.string().min(6).max(128),
+});
+
+const VerifyLecturerRegistrationBody = z.object({
+  challengeId: z.string().uuid(),
+  code: z.string().trim().regex(/^\d{6}$/),
+});
+
+interface PendingLecturerRegistration {
+  staffId: string;
+  fullName: string;
+  email: string;
+  phone: string;
+  departments: string[];
+  passwordHash: string;
+  codeHash: string;
+  attempts: number;
+  expiresAt: number;
+}
+
+const pendingLecturerRegistrations = new Map<string, PendingLecturerRegistration>();
+const lecturerRegistrationRequests = new Map<string, number[]>();
+const REGISTRATION_CODE_TTL_MS = 10 * 60_000;
+const REGISTRATION_REQUEST_WINDOW_MS = 60 * 60_000;
+const MAX_REGISTRATION_REQUESTS_PER_EMAIL = 3;
+const MAX_REGISTRATION_CODE_ATTEMPTS = 5;
+
+function pruneLecturerRegistrationState(now: number): void {
+  for (const [challengeId, pending] of pendingLecturerRegistrations) {
+    if (pending.expiresAt <= now) pendingLecturerRegistrations.delete(challengeId);
+  }
+  for (const [email, timestamps] of lecturerRegistrationRequests) {
+    const recent = timestamps.filter((timestamp) => now - timestamp < REGISTRATION_REQUEST_WINDOW_MS);
+    if (recent.length === 0) lecturerRegistrationRequests.delete(email);
+    else lecturerRegistrationRequests.set(email, recent);
+  }
+}
+
+function findLecturerDuplicate(email: string, staffId: string): boolean {
+  return memoryStore.lecturerProfiles.some(
+    (profile) =>
+      profile.email.trim().toLowerCase() === email ||
+      profile.staffId.trim().toLowerCase() === staffId.toLowerCase(),
+  );
+}
+
+router.get("/lecturer/register/departments", (_req, res): void => {
+  const items = memoryStore.departmentRecords
+    .filter((department) => department.active)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((department) => department.name);
+  const allowedDomains = [
+    ...new Set(
+      memoryStore.adminSettings.allowedStaffDomains
+        .map((domain) => domain.trim().toLowerCase())
+        .filter(Boolean),
+    ),
+  ];
+  res.json({
+    items,
+    allowedDomains,
+    allowPersonalEmails: memoryStore.adminSettings.allowPersonalStaffEmails,
+  });
+});
+
+router.post("/lecturer/register", async (req, res): Promise<void> => {
+  const parsed = RegisterLecturerBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid registration details." });
+    return;
+  }
+
+  const email = parsed.data.email.trim().toLowerCase();
+  const staffId = parsed.data.staffId.trim().toUpperCase();
+  const fullName = parsed.data.fullName.trim().replace(/\s+/g, " ");
+  const phone = parsed.data.phone.trim();
+  const activeDepartments = new Set(
+    memoryStore.departmentRecords
+      .filter((department) => department.active)
+      .map((department) => department.name.trim().toLowerCase()),
+  );
+  const departments = [...new Set(parsed.data.departments.map((department) => department.trim()))];
+  if (
+    departments.length === 0 ||
+    departments.some((department) => !activeDepartments.has(department.toLowerCase()))
+  ) {
+    res.status(400).json({ error: "Select one or more active institutional departments." });
+    return;
+  }
+
+  const allowedDomains = memoryStore.adminSettings.allowedStaffDomains;
+  const emailDomain = email.split("@")[1] ?? "";
+  if (
+    !memoryStore.adminSettings.allowPersonalStaffEmails &&
+    allowedDomains.length > 0 &&
+    !allowedDomains.some((domain) => domain.trim().toLowerCase() === emailDomain)
+  ) {
+    res.status(400).json({
+      error: `Staff email must belong to an approved institutional domain (${allowedDomains.join(", ")}).`,
+    });
+    return;
+  }
+
+  if (findLecturerDuplicate(email, staffId)) {
+    res.status(409).json({ error: "An account with that email or staff ID already exists." });
+    return;
+  }
+
+  const now = Date.now();
+  pruneLecturerRegistrationState(now);
+  const requests = lecturerRegistrationRequests.get(email) ?? [];
+  if (requests.length >= MAX_REGISTRATION_REQUESTS_PER_EMAIL) {
+    res.status(429).json({ error: "Too many verification requests. Try again later." });
+    return;
+  }
+
+  const emailConfigured = isStudentEmailDeliveryConfigured();
+  if (
+    (!emailConfigured && process.env.NODE_ENV === "production") ||
+    (hasStudentEmailDeliverySettings() && !emailConfigured)
+  ) {
+    res.status(503).json({ error: "Lecturer email verification is not configured." });
+    return;
+  }
+
+  const code = String(randomInt(100000, 1000000));
+  const challengeId = randomUUID();
+  const pending: PendingLecturerRegistration = {
+    staffId,
+    fullName,
+    email,
+    phone,
+    departments,
+    passwordHash: hashPassword(parsed.data.password),
+    codeHash: hashEmailVerificationCode(staffId, email, code),
+    attempts: 0,
+    expiresAt: now + REGISTRATION_CODE_TTL_MS,
+  };
+  for (const [id, existing] of pendingLecturerRegistrations) {
+    if (existing.email === email) pendingLecturerRegistrations.delete(id);
+  }
+  pendingLecturerRegistrations.set(challengeId, pending);
+  lecturerRegistrationRequests.set(email, [...requests, now]);
+
+  if (emailConfigured) {
+    try {
+      await sendLecturerVerificationEmail({ email, fullName, code });
+    } catch (error) {
+      pendingLecturerRegistrations.delete(challengeId);
+      logger.error({ err: error }, "Failed to send lecturer verification email");
+      res.status(502).json({ error: "Could not send the verification email. Please try again." });
+      return;
+    }
+
+    res.json({
+      challengeId,
+      message: "Verification code sent to your institutional email address.",
+    });
+    return;
+  }
+
+  memoryStore.addSystemLog({
+    level: "auth",
+    category: "security",
+    message: `Lecturer development verification preview created for ${staffId}`,
+    details: { email },
+  });
+  res.json({
+    challengeId,
+    message: "Development verification code created. Email delivery is not enabled.",
+    previewVerificationCode: code,
+  });
+});
+
+router.post("/lecturer/register/verify", async (req, res): Promise<void> => {
+  const parsed = VerifyLecturerRegistrationBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid verification request." });
+    return;
+  }
+
+  const now = Date.now();
+  pruneLecturerRegistrationState(now);
+  const pending = pendingLecturerRegistrations.get(parsed.data.challengeId);
+  if (!pending) {
+    res.status(400).json({ error: "Verification code expired. Request a new code." });
+    return;
+  }
+  if (
+    !verifyEmailVerificationCode(
+      pending.staffId,
+      pending.email,
+      parsed.data.code,
+      pending.codeHash,
+    )
+  ) {
+    pending.attempts += 1;
+    if (pending.attempts >= MAX_REGISTRATION_CODE_ATTEMPTS) {
+      pendingLecturerRegistrations.delete(parsed.data.challengeId);
+      res.status(400).json({ error: "Too many incorrect codes. Request a new verification code." });
+      return;
+    }
+    res.status(400).json({ error: "Invalid 6-digit verification code." });
+    return;
+  }
+
+  if (findLecturerDuplicate(pending.email, pending.staffId)) {
+    pendingLecturerRegistrations.delete(parsed.data.challengeId);
+    res.status(409).json({ error: "An account with that email or staff ID already exists." });
+    return;
+  }
+
+  const userId = randomUUID();
+  const profile: StoredLecturerProfile = {
+    userId,
+    staffId: pending.staffId,
+    fullName: pending.fullName,
+    email: pending.email,
+    phone: pending.phone,
+    departments: pending.departments,
+    reviewStatus: "not_yet_reviewed",
+    emailVerified: true,
+    lastActiveAt: new Date(),
+  };
+  memoryStore.lecturerProfiles.push(profile);
+  memoryStore.lecturerPasswordHashes.set(profile.email.toLowerCase(), pending.passwordHash);
+  memoryStore.persistSnapshot();
+  try {
+    await writeAttendanceAudit(userId, "lecturer", userId, "lecturer_registered", {
+      staffId: profile.staffId,
+      email: profile.email,
+      departments: profile.departments,
+    });
+  } catch (error) {
+    memoryStore.lecturerProfiles = memoryStore.lecturerProfiles.filter((item) => item.userId !== userId);
+    memoryStore.lecturerPasswordHashes.delete(profile.email.toLowerCase());
+    throw error;
+  }
+  pendingLecturerRegistrations.delete(parsed.data.challengeId);
+
+  const sessionTtlMs = 8 * 60 * 60 * 1000;
+  const token = issueSessionToken(
+    {
+      userId,
+      email: profile.email,
+      fullName: profile.fullName,
+      role: "lecturer",
+      departments: profile.departments,
+    },
+    sessionTtlMs,
+  );
+  setAuthSessionCookie(res, token, sessionTtlMs);
+  res.status(201).json({
+    token,
+    accountType: "lecturer",
+    user: {
+      id: userId,
+      fullName: profile.fullName,
+      email: profile.email,
+      role: "lecturer",
+      staffId: profile.staffId,
+      departments: profile.departments,
+    },
+  });
+});
 
 router.use(requireLecturer);
 
@@ -34,76 +326,9 @@ const UpdateProfileBody = z.object({
   departments: z.array(z.string().trim().min(2).max(120)).min(1).max(10).optional(),
 });
 
-const RegisterLecturerBody = z.object({
-  staffId: z.string().trim().min(2).max(40),
-  fullName: z.string().trim().min(2).max(120),
-  email: z.string().trim().email().max(254),
-  phone: z.string().trim().min(4).max(32),
-  departments: z.array(z.string().trim().min(2).max(120)).min(1).max(10),
-  password: z.string().min(6).max(128).optional(),
-});
-
 router.get("/lecturer/profile", async (req, res): Promise<void> => {
   const profile = memoryStore.getOrCreateProfile(req.userId!);
   res.json(profile);
-});
-
-router.post("/lecturer/register", async (req, res): Promise<void> => {
-  const parsed = RegisterLecturerBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.message });
-    return;
-  }
-  const { password, ...profileFields } = parsed.data;
-  const emailLower = profileFields.email.trim().toLowerCase();
-  const domain = emailLower.split("@")[1] ?? "";
-  const allowedDomains = memoryStore.adminSettings.allowedStaffDomains;
-  if (
-    allowedDomains.length > 0 &&
-    !allowedDomains.some((d) => domain === d.trim().toLowerCase())
-  ) {
-    res.status(400).json({
-      error: `Staff email must belong to an approved institutional domain (${allowedDomains.join(", ")}).`,
-    });
-    return;
-  }
-
-  const activeDepts = new Set(
-    memoryStore.departmentRecords.filter((d) => d.active).map((d) => d.name.toLowerCase()),
-  );
-  const selectedDepts = parsed.data.departments.filter((d) =>
-    activeDepts.has(d.trim().toLowerCase()),
-  );
-  if (selectedDepts.length === 0) {
-    res.status(400).json({
-      error: "Select at least one active institutional department.",
-    });
-    return;
-  }
-
-  const profile = memoryStore.getOrCreateProfile(req.userId!);
-  Object.assign(profile, {
-    ...profileFields,
-    departments: selectedDepts,
-    reviewStatus: "not_yet_reviewed" as const,
-    emailVerified: true,
-    lastActiveAt: new Date(),
-  });
-  if (password) {
-    memoryStore.lecturerPasswordHashes.set(emailLower, hashPassword(password));
-  }
-  await writeAttendanceAudit(
-    req.userId!,
-    "lecturer",
-    req.userId!,
-    "lecturer_registered",
-    {
-      staffId: profile.staffId,
-      email: profile.email,
-      departments: profile.departments,
-    },
-  );
-  res.status(201).json(profile);
 });
 
 router.patch("/lecturer/profile", async (req, res): Promise<void> => {
@@ -152,7 +377,11 @@ const ReferenceRequestBody = z.object({
 
 router.get("/lists/requests", async (req, res): Promise<void> => {
   const items = memoryStore.referenceRequests
-    .filter((r) => r.lecturerUserId === req.userId!)
+    .filter(
+      (r) =>
+        r.lecturerUserId === req.userId! &&
+        (r.type !== "course" || lecturerCanAccessDepartment(req.userId!, r.departmentName ?? "")),
+    )
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     .map((r) => ({
       ...r,
@@ -174,6 +403,13 @@ router.post("/lists/requests", async (req, res): Promise<void> => {
   }
   if (parsed.data.type === "location" && !parsed.data.locationName) {
     res.status(400).json({ error: "Enter the missing lecture hall or location name." });
+    return;
+  }
+  if (
+    parsed.data.type === "course" &&
+    !lecturerCanAccessDepartment(req.userId!, parsed.data.departmentName ?? "")
+  ) {
+    res.status(403).json({ error: "Course requests must belong to one of your selected departments." });
     return;
   }
 
@@ -229,11 +465,19 @@ router.get("/lists/:type", async (req, res): Promise<void> => {
     return;
   }
   if (type === "programmes") {
+    const departmentScope = new Set(
+      getLecturerDepartmentScope(req.userId!).map((department) => department.trim().toLowerCase()),
+    );
     const activeDeptIds = new Set(
       memoryStore.departmentRecords.filter((d) => d.active).map((d) => d.id),
     );
     const active = memoryStore.programmeRecords
-      .filter((p) => p.active && activeDeptIds.has(p.departmentId))
+      .filter(
+        (p) =>
+          p.active &&
+          activeDeptIds.has(p.departmentId) &&
+          departmentScope.has(p.departmentName.trim().toLowerCase()),
+      )
       .sort((a, b) => a.name.localeCompare(b.name));
     res.json({
       items: active.map((p) => p.name),
@@ -248,11 +492,19 @@ router.get("/lists/:type", async (req, res): Promise<void> => {
     return;
   }
   if (type === "courses") {
+    const departmentScope = new Set(
+      getLecturerDepartmentScope(req.userId!).map((department) => department.trim().toLowerCase()),
+    );
     const activeDeptIds = new Set(
       memoryStore.departmentRecords.filter((d) => d.active).map((d) => d.id),
     );
     const active = memoryStore.courseRecords
-      .filter((c) => c.active && activeDeptIds.has(c.departmentId))
+      .filter(
+        (c) =>
+          c.active &&
+          activeDeptIds.has(c.departmentId) &&
+          departmentScope.has(c.departmentName.trim().toLowerCase()),
+      )
       .sort((a, b) => a.code.localeCompare(b.code));
     res.json({
       items: active.map((c) => ({
@@ -310,19 +562,7 @@ router.get("/lists/:type", async (req, res): Promise<void> => {
 });
 
 router.get("/overview", async (req, res): Promise<void> => {
-  const classrooms = !hasDatabaseConnection()
-    ? memoryStore.classes.filter(
-        (c) => c.ownerUserId === req.userId! && !c.archived,
-      )
-    : await db
-        .select()
-        .from(attendanceClassesTable)
-        .where(
-          and(
-            eq(attendanceClassesTable.ownerUserId, req.userId!),
-            eq(attendanceClassesTable.archived, false),
-          ),
-        );
+  const classrooms = await listOwnedClasses(req.userId!);
 
   const classIds = classrooms.map((classroom) => classroom.id);
   const classItems = await Promise.all(classrooms.map(getClassItem));
@@ -415,7 +655,7 @@ router.get("/overview", async (req, res): Promise<void> => {
     attendanceRate:
       expectedFinal > 0
         ? Math.round((checkedInFinalRecords.length / expectedFinal) * 100)
-        : 0,
+        : null,
     attendanceByWeek,
     activeSessions: await Promise.all(
       activeSessions.map((session) => getSessionItem(session)),
@@ -429,23 +669,56 @@ router.get("/activity", async (req, res): Promise<void> => {
   const rawLimit = Number(req.query.limit ?? 12);
   const limit = Number.isFinite(rawLimit) ? Math.min(Math.max(1, rawLimit), 50) : 12;
 
-  const events = !hasDatabaseConnection()
+  const ownedClasses = await listOwnedClasses(req.userId!, true);
+  const ownedClassIds = new Set(ownedClasses.map((classroom) => classroom.id));
+  const ownedSessionIds = new Set(
+    !hasDatabaseConnection()
+      ? memoryStore.sessions
+          .filter((session) => ownedClassIds.has(session.classId))
+          .map((session) => session.id)
+      : (ownedClasses.length > 0
+          ? await db
+              .select({ id: attendanceSessionsTable.id })
+              .from(attendanceSessionsTable)
+              .where(inArray(attendanceSessionsTable.classId, [...ownedClassIds]))
+          : []
+        ).map((session) => session.id),
+  );
+  const classTitleByCourseCode = new Map(
+    ownedClasses.map((item) => [item.courseCode.toUpperCase(), item.courseTitle]),
+  );
+
+  const recentEvents = !hasDatabaseConnection()
     ? memoryStore.audits
         .filter((e) => e.actorUserId === req.userId!)
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .slice(0, limit)
+        .slice(0, Math.max(limit * 10, 100))
     : await db
         .select()
         .from(attendanceAuditTable)
         .where(eq(attendanceAuditTable.actorUserId, req.userId!))
         .orderBy(desc(attendanceAuditTable.createdAt))
-        .limit(limit);
+        .limit(Math.max(limit * 10, 100));
+  const events = recentEvents
+    .filter((event) => {
+      const details = event.details ?? {};
+      const classId = typeof details.classId === "string" ? details.classId : "";
+      const sessionId = typeof details.sessionId === "string" ? details.sessionId : "";
+      return (
+        (event.entityType === "lecturer" && event.entityId === req.userId) ||
+        ownedClassIds.has(event.entityId) ||
+        ownedSessionIds.has(event.entityId) ||
+        ownedClassIds.has(classId) ||
+        ownedSessionIds.has(sessionId)
+      );
+    })
+    .slice(0, limit);
 
   res.json(
     GetAttendanceActivityResponse.parse(
       events.map((event) => {
         const details = event.details ?? {};
-        const detail = describeActivity(event.action, details);
+        const detail = describeActivity(event.action, details, classTitleByCourseCode);
         return {
           id: event.id,
           action: labelActivity(event.action),
@@ -470,19 +743,16 @@ router.get("/activity", async (req, res): Promise<void> => {
 
 router.get("/lecturer/notifications", async (req, res): Promise<void> => {
   const now = new Date();
-  const ownedClasses: Array<{ id: string; courseCode: string }> = !hasDatabaseConnection()
-    ? memoryStore.classes.filter((c) => c.ownerUserId === req.userId!)
-    : await db
-        .select({
-          id: attendanceClassesTable.id,
-          courseCode: attendanceClassesTable.courseCode,
-        })
-        .from(attendanceClassesTable)
-        .where(eq(attendanceClassesTable.ownerUserId, req.userId!));
+  const ownedClasses = await listOwnedClasses(req.userId!, true);
 
   const ownedClassIds = new Set(ownedClasses.map((c) => c.id));
   const ownedClassById = new Map(ownedClasses.map((c) => [c.id, c]));
   const ownedCourseCodes = new Set(ownedClasses.map((c) => c.courseCode.toUpperCase()));
+  const classTitleByCourseCode = new Map(
+    ownedClasses.map((c) => [c.courseCode.toUpperCase(), c.courseTitle]),
+  );
+  const classNameForCode = (courseCode: string) =>
+    classTitleByCourseCode.get(courseCode.toUpperCase()) ?? courseCode;
 
   const ownedSessions: Array<{
     id: string;
@@ -507,7 +777,7 @@ router.get("/lecturer/notifications", async (req, res): Promise<void> => {
 
   type LecturerNotification = {
     id: string;
-    type: "unfinalised_session" | "dispute" | "photo_request" | "reference_request";
+    type: "unfinalised_session" | "dispute" | "photo_request" | "reference_request" | "announcement";
     title: string;
     detail: string;
     tone: "warning" | "success" | "neutral";
@@ -524,7 +794,7 @@ router.get("/lecturer/notifications", async (req, res): Promise<void> => {
       notifications.push({
         id: `unfinalised-${s.id}`,
         type: "unfinalised_session",
-        title: `Session left unfinalised · ${cls?.courseCode ?? "Class"}`,
+        title: `Session left unfinalised · ${cls?.courseTitle ?? "Class"}`,
         detail: `${s.topic} (${s.status === "closed" ? "Closed, awaiting finalization" : "Ended, still open"})`,
         tone: "warning",
         href: `/sessions/${s.id}`,
@@ -534,16 +804,14 @@ router.get("/lecturer/notifications", async (req, res): Promise<void> => {
   }
 
   for (const d of memoryStore.disputes) {
-    if (!ownedClassIds.has(d.classId) && !ownedCourseCodes.has(d.courseCode.toUpperCase())) {
-      continue;
-    }
+    if (!ownedClassIds.has(d.classId)) continue;
     notifications.push({
       id: `dispute-${d.id}`,
       type: "dispute",
       title:
         d.status === "open"
-          ? `Identity dispute open · ${d.courseCode}`
-          : `Identity dispute resolved · ${d.courseCode}`,
+          ? `Identity dispute open · ${classNameForCode(d.courseCode)}`
+          : `Identity dispute resolved · ${classNameForCode(d.courseCode)}`,
       detail: `${d.studentName} (${d.studentIndex}) — ${
         d.status === "open"
           ? "Check-in locked pending admin resolution."
@@ -556,11 +824,16 @@ router.get("/lecturer/notifications", async (req, res): Promise<void> => {
   }
 
   for (const pr of memoryStore.photoRecaptureRequests) {
-    if (!ownedCourseCodes.has(pr.courseCode.toUpperCase())) continue;
+    if (
+      !lecturerCanAccessDepartment(req.userId!, pr.department) ||
+      !ownedCourseCodes.has(pr.courseCode.toUpperCase())
+    ) {
+      continue;
+    }
     notifications.push({
       id: `photo-recapture-${pr.id}`,
       type: "photo_request",
-      title: `Photo recapture ${pr.status} · ${pr.courseCode}`,
+      title: `Photo recapture ${pr.status} · ${classNameForCode(pr.courseCode)}`,
       detail: `Student ${pr.studentIndex}: ${pr.reason}`,
       tone: pr.status === "rejected" ? "warning" : pr.status === "approved" ? "success" : "neutral",
       href: "/classes",
@@ -570,8 +843,9 @@ router.get("/lecturer/notifications", async (req, res): Promise<void> => {
 
   for (const rr of memoryStore.referenceRequests) {
     if (rr.lecturerUserId !== req.userId!) continue;
+    if (rr.type === "course" && !lecturerCanAccessDepartment(req.userId!, rr.departmentName ?? "")) continue;
     if (rr.status === "pending") continue;
-    const label = rr.type === "course" ? `${rr.courseCode ?? ""} ${rr.courseTitle ?? ""}`.trim() : rr.locationName ?? "Venue";
+    const label = rr.type === "course" ? rr.courseTitle?.trim() || "Course" : rr.locationName ?? "Venue";
     notifications.push({
       id: `ref-req-${rr.id}`,
       type: "reference_request",
@@ -580,6 +854,19 @@ router.get("/lecturer/notifications", async (req, res): Promise<void> => {
       tone: rr.status === "approved" ? "success" : "warning",
       href: "/classes",
       createdAt: (rr.resolvedAt ?? rr.createdAt).toISOString(),
+    });
+  }
+
+  for (const announcement of memoryStore.announcements) {
+    if (announcement.audience !== "all_lecturers") continue;
+    notifications.push({
+      id: `announcement-${announcement.id}`,
+      type: "announcement",
+      title: announcement.title,
+      detail: announcement.message,
+      tone: "neutral",
+      href: "/app",
+      createdAt: announcement.sentAt.toISOString(),
     });
   }
 
@@ -738,7 +1025,7 @@ router.get(
     const format = req.query.format === "csv" ? "csv" : "xlsx";
 
     const reportData = await buildClassReportData(classroom.id, threshold);
-    const safeName = `${classroom.courseCode.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}-attendance-report`;
+    const safeName = `${classroom.courseTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}-attendance-report`;
 
     if (format === "csv") {
       const escapeCsv = (val: string | number) =>
@@ -777,7 +1064,7 @@ router.get(
     const workbook = new ExcelJS.Workbook();
     const summarySheet = workbook.addWorksheet("Student Summary");
     summarySheet.addRow([
-      `${classroom.courseCode} — ${classroom.courseTitle} (${classroom.semester} ${classroom.academicYear})`,
+      `${classroom.courseTitle} (${classroom.semester} ${classroom.academicYear})`,
     ]);
     summarySheet.addRow([
       `Threshold: ${threshold}%`,
@@ -895,7 +1182,8 @@ function labelActivity(action: string): string {
     class_updated: "Class details updated",
     class_archived: "Class archive status changed",
     roster_committed: "Roster saved",
-    student_invite_email_sent: "Roster invitation emails sent",
+    student_invite_email_delivery: "Roster invitation email delivery",
+    student_invite_email_sent: "Legacy invite email log (delivery unverified)",
     roster_high_unmatched_alert: "High unmatched roster alert",
     student_added: "Student added to roster",
     student_updated: "Roster student updated",
@@ -904,9 +1192,11 @@ function labelActivity(action: string): string {
     photo_confirmed: "Registration photo confirmed",
     photo_disputed: "Identity photo disputed",
     session_created: "Attendance session created",
-    session_scheduled_email_sent: "Scheduled session email sent",
+    session_scheduled_email_delivery: "Scheduled session email delivery",
+    session_scheduled_email_sent: "Legacy schedule email log (delivery unverified)",
     session_opened: "Scheduled session opened",
-    session_opened_push_sent: "Session open push sent",
+    session_opened_push_delivery: "Session open push delivery",
+    session_opened_push_sent: "Legacy push log (delivery unverified)",
     session_extended: "Session window extended",
     session_closed: "Session closed",
     session_reopened: "Session reopened",
@@ -923,8 +1213,10 @@ function labelActivity(action: string): string {
 function describeActivity(
   action: string,
   details: Record<string, unknown>,
+  classTitleByCourseCode: ReadonlyMap<string, string>,
 ): string {
-  const course = typeof details.courseCode === "string" ? details.courseCode : "";
+  const courseCode = typeof details.courseCode === "string" ? details.courseCode : "";
+  const course = classTitleByCourseCode.get(courseCode.toUpperCase()) ?? courseCode;
   const index = typeof details.indexNumber === "string" ? details.indexNumber : "";
   const rowCount =
     typeof details.rowCount === "number" ? details.rowCount : undefined;
@@ -945,17 +1237,22 @@ function describeActivity(
     const copiedRoster = typeof details.copiedRosterCount === "number" ? details.copiedRosterCount : 0;
     return `${course ? `${course} · ` : ""}${sem} ${yr} (${copiedRoster} students copied)`.trim();
   }
-  if (action === "student_invite_email_sent") {
-    const count = typeof details.recipientCount === "number" ? details.recipientCount : 1;
-    return `${course ? `${course} · ` : ""}${count} student invite email${count === 1 ? "" : "s"} queued`;
+  if (
+    action === "student_invite_email_delivery" ||
+    action === "session_scheduled_email_delivery" ||
+    action === "session_opened_push_delivery"
+  ) {
+    const status = typeof details.status === "string" ? details.status : "unknown";
+    const sent = typeof details.sent === "number" ? details.sent : 0;
+    const failed = typeof details.failed === "number" ? details.failed : 0;
+    return `${course ? `${course} · ` : ""}${status}: ${sent} sent, ${failed} failed`;
   }
-  if (action === "session_scheduled_email_sent") {
-    const count = typeof details.recipientCount === "number" ? details.recipientCount : 0;
-    return `${course ? `${course} · ` : ""}Scheduled notice emailed to ${count} rostered student${count === 1 ? "" : "s"}`;
-  }
-  if (action === "session_opened_push_sent") {
-    const count = typeof details.recipientCount === "number" ? details.recipientCount : 0;
-    return `${course ? `${course} · ` : ""}Push alert dispatched to ${count} rostered student${count === 1 ? "" : "s"}`;
+  if (
+    action === "student_invite_email_sent" ||
+    action === "session_scheduled_email_sent" ||
+    action === "session_opened_push_sent"
+  ) {
+    return "Legacy notification log; delivery was not verified";
   }
   if (action === "roster_high_unmatched_alert") {
     const unmatched = typeof details.unmatchedCount === "number" ? details.unmatchedCount : 0;

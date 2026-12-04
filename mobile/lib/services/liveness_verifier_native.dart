@@ -31,6 +31,7 @@ Future<LivenessVerification> verifyLivenessPhoto(
     final passed = switch (prompt) {
       'blink_twice' => (face.leftEyeOpenProbability ?? 1) < 0.25 &&
           (face.rightEyeOpenProbability ?? 1) < 0.25,
+      'turn_head' ||
       'turn_head_left' ||
       'turn_head_right' =>
         (face.headEulerAngleY?.abs() ?? 0) >= 15,

@@ -5,7 +5,11 @@ class StudentUser {
   final String indexNumber;
   final String fullName;
   final String email;
+  final String? department;
+  final bool departmentActive;
+  final String? phone;
   final bool faceEnrolled;
+  final bool biometricConsentActive;
   final String? boundDeviceId;
 
   StudentUser({
@@ -13,7 +17,11 @@ class StudentUser {
     required this.indexNumber,
     required this.fullName,
     required this.email,
+    this.department,
+    this.departmentActive = false,
+    this.phone,
     this.faceEnrolled = true,
+    this.biometricConsentActive = false,
     this.boundDeviceId,
   });
 
@@ -23,7 +31,14 @@ class StudentUser {
       indexNumber: json['indexNumber'] ?? '',
       fullName: json['fullName'] ?? '',
       email: json['email'] ?? '',
+      department: json['department'],
+      departmentActive: json['departmentActive'] == true ||
+          (json['department'] is String &&
+              (json['department'] as String).trim().isNotEmpty &&
+              json['departmentActive'] == null),
+      phone: json['phone'],
       faceEnrolled: json['faceEnrolled'] ?? false,
+      biometricConsentActive: json['consentActive'] ?? false,
       boundDeviceId: json['boundDeviceId'],
     );
   }
@@ -33,7 +48,11 @@ class StudentUser {
         'indexNumber': indexNumber,
         'fullName': fullName,
         'email': email,
+        'department': department,
+        'departmentActive': departmentActive,
+        'phone': phone,
         'faceEnrolled': faceEnrolled,
+        'consentActive': biometricConsentActive,
         'boundDeviceId': boundDeviceId,
       };
 }
@@ -130,6 +149,8 @@ class EnrolledClass {
   final String programme;
   final int level;
   final String semester;
+  final String academicYear;
+  final String lecturerName;
   final ActiveSessionInfo? activeSession;
   final ScheduledSessionInfo? scheduledSession;
 
@@ -141,6 +162,8 @@ class EnrolledClass {
     required this.programme,
     required this.level,
     required this.semester,
+    this.academicYear = '',
+    this.lecturerName = '',
     this.activeSession,
     this.scheduledSession,
   });
@@ -154,6 +177,8 @@ class EnrolledClass {
       programme: json['programme'] ?? '',
       level: json['level'] ?? 300,
       semester: json['semester'] ?? 'Semester 1',
+      academicYear: json['academicYear'] ?? '',
+      lecturerName: json['lecturerName'] ?? '',
       activeSession: json['activeSession'] != null
           ? ActiveSessionInfo.fromJson(json['activeSession'])
           : null,
@@ -167,7 +192,7 @@ class EnrolledClass {
 class CheckinChallenge {
   final String challengeId;
   final String nonce;
-  final String livenessPrompt; // e.g. "blink_twice", "turn_head_left"
+  final String livenessPrompt; // e.g. "turn_head"
   final int expiresInSeconds;
   final String courseCode;
   final String courseTitle;
@@ -192,7 +217,7 @@ class CheckinChallenge {
     return CheckinChallenge(
       challengeId: json['challenge_id'] ?? '',
       nonce: json['nonce'] ?? '',
-      livenessPrompt: json['liveness_prompt'] ?? 'blink_twice',
+      livenessPrompt: json['liveness_prompt'] ?? 'turn_head',
       expiresInSeconds: json['expires_in'] ?? 90,
       courseCode: classMap['course'] ?? '',
       courseTitle: classMap['title'] ?? '',

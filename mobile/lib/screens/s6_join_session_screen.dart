@@ -31,6 +31,7 @@ class S6JoinSessionScreen extends StatefulWidget {
 class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
   final _codeController = TextEditingController();
   bool _isLoading = false;
+  String? _qrPayload;
   String? _errorMessage;
   String? _historyError;
   Timer? _clockTimer;
@@ -67,7 +68,7 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
 
   void _loadLogs() async {
     try {
-      final data = await widget.api.getAttendanceHistory(widget.studentIndex);
+      final data = await widget.api.getAttendanceHistory();
       final rawList = data['records'] as List? ?? [];
       if (!mounted) return;
       setState(() {
@@ -137,7 +138,7 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
 
   void _showIdentityConfirmation() {
     final code = _codeController.text.trim();
-    if (code.isEmpty) {
+    if (code.isEmpty && _qrPayload == null) {
       setState(() => _errorMessage =
           'Enter the 6-character session code shown on the projector.');
       return;
@@ -271,7 +272,8 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
 
   void _proceedToLiveness() async {
     final code = _codeController.text.trim();
-    if (code.isEmpty) {
+    final qrPayload = _qrPayload;
+    if (code.isEmpty && qrPayload == null) {
       setState(() => _errorMessage =
           'Enter the 6-character session code shown on the projector.');
       return;
@@ -284,8 +286,9 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
 
     try {
       final challenge = await widget.api.startCheckin(
-        code: code,
-        indexNumber: widget.studentIndex,
+        code: code.isEmpty ? null : code,
+        qrPayload: qrPayload,
+        deviceId: widget.api.currentUser?.boundDeviceId,
       );
       if (!mounted) return;
       Navigator.push(
@@ -296,7 +299,7 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
             challenge: challenge,
             studentIndex: widget.studentIndex,
             enrolledClass: widget.enrolledClass,
-            enteredCode: code,
+            enteredCode: code.isEmpty ? 'QR scan' : code,
           ),
         ),
       );
@@ -317,8 +320,22 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
         onScanned: (scannedValue) {
           Navigator.pop(ctx);
           final raw = scannedValue.trim();
+          final scannedUri = Uri.tryParse(raw);
+          if (scannedUri != null && scannedUri.hasScheme) {
+            setState(() {
+              _errorMessage =
+                  'This is a web quick-scan link. Scan the “Student App Token” QR or enter the session code.';
+            });
+            return;
+          }
           setState(() {
-            _codeController.text = raw;
+            if (raw.length > 10) {
+              _qrPayload = raw;
+              _codeController.clear();
+            } else {
+              _qrPayload = null;
+              _codeController.text = raw;
+            }
           });
           _showIdentityConfirmation();
         },
@@ -569,6 +586,13 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                     controller: _codeController,
                     textAlign: TextAlign.center,
                     textCapitalization: TextCapitalization.characters,
+                    textInputAction: TextInputAction.done,
+                    onSubmitted: (_) => _showIdentityConfirmation(),
+                    onChanged: (value) {
+                      if (value.isNotEmpty && _qrPayload != null) {
+                        setState(() => _qrPayload = null);
+                      }
+                    },
                     style: const TextStyle(
                       fontSize: 20,
                       letterSpacing: 6,
@@ -757,12 +781,12 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                               ),
                             ),
                           ),
-                          Expanded(
+                          const Expanded(
                             flex: 2,
                             child: Text(
                               '--',
                               textAlign: TextAlign.right,
-                              style: const TextStyle(
+                              style: TextStyle(
                                   fontSize: 12.5, color: Color(0xFF374151)),
                             ),
                           ),

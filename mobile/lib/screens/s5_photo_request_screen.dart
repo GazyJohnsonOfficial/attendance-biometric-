@@ -36,7 +36,6 @@ class _S5PhotoRequestScreenState extends State<S5PhotoRequestScreen> {
     try {
       final res = await widget.api.decidePhotoRelease(
         approved: approved,
-        studentIndex: widget.studentIndex,
         rosterStudentId: widget.rosterStudentId,
       );
       if (!mounted) return;

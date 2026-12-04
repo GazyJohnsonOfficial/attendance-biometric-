@@ -121,6 +121,7 @@ router.post("/admin/reference/departments", (req, res): void => {
   const created: StoredDepartment = { id: randomUUID(), name, code, active: true, createdAt: now, updatedAt: now };
   memoryStore.departmentRecords.push(created);
   memoryStore.syncActiveDepartmentNames();
+  memoryStore.persistSnapshot();
   auditRefAction(req, "reference_department", created.id, "department_created", null, {
     name: created.name,
     code: created.code,
@@ -187,6 +188,7 @@ router.patch("/admin/reference/departments/:departmentId", (req, res): void => {
     code: dept.code,
     active: dept.active,
   });
+  memoryStore.persistSnapshot();
   res.json(buildDepartmentResponse(dept));
 });
 
@@ -268,6 +270,7 @@ router.post("/admin/reference/programmes", (req, res): void => {
   };
   memoryStore.programmeRecords.push(created);
   memoryStore.syncActiveProgrammeNames();
+  memoryStore.persistSnapshot();
   auditRefAction(req, "reference_programme", created.id, "programme_created", null, {
     name: created.name,
     code: created.code,
@@ -322,6 +325,7 @@ router.patch("/admin/reference/programmes/:programmeId", (req, res): void => {
   prog.updatedAt = new Date();
   memoryStore.syncActiveProgrammeNames();
   memoryStore.syncActiveCourseNames();
+  memoryStore.persistSnapshot();
   auditRefAction(req, "reference_programme", prog.id, "programme_updated", before, {
     name: prog.name,
     code: prog.code,
@@ -414,6 +418,7 @@ router.post("/admin/reference/courses", (req, res): void => {
   };
   memoryStore.courseRecords.push(created);
   memoryStore.syncActiveCourseNames();
+  memoryStore.persistSnapshot();
   auditRefAction(req, "reference_course", created.id, "course_created", null, {
     code: created.code,
     title: created.title,
@@ -476,6 +481,7 @@ router.patch("/admin/reference/courses/:courseId", (req, res): void => {
   if (parsed.data.active !== undefined) course.active = parsed.data.active;
   course.updatedAt = new Date();
   memoryStore.syncActiveCourseNames();
+  memoryStore.persistSnapshot();
   auditRefAction(req, "reference_course", course.id, "course_updated", before, {
     code: course.code,
     title: course.title,
@@ -525,6 +531,7 @@ router.post("/admin/reference/academic", (req, res): void => {
     before,
     { ...memoryStore.academicConfig },
   );
+  memoryStore.persistSnapshot();
   res.json(memoryStore.academicConfig);
 });
 
@@ -585,6 +592,7 @@ router.post("/admin/reference/locations", (req, res): void => {
   };
   memoryStore.locationRecords.push(created);
   memoryStore.syncActiveLocationNames();
+  memoryStore.persistSnapshot();
   auditRefAction(req, "reference_location", created.id, "location_created", null, {
     name: created.name,
     building: created.building,
@@ -620,6 +628,7 @@ router.patch("/admin/reference/locations/:locationId", (req, res): void => {
   if (parsed.data.active !== undefined) loc.active = parsed.data.active;
   loc.updatedAt = new Date();
   memoryStore.syncActiveLocationNames();
+  memoryStore.persistSnapshot();
   auditRefAction(req, "reference_location", loc.id, "location_updated", before, {
     name: loc.name,
     building: loc.building,
@@ -630,17 +639,127 @@ router.patch("/admin/reference/locations/:locationId", (req, res): void => {
 
 // ---------- BULK IMPORT FROM EXCEL / CSV ----------
 const BulkImportBody = z.object({
-  target: z.enum(["departments", "programmes", "courses", "locations"]),
+  target: z.enum(["departments", "programmes", "courses", "academic", "locations"]),
   fileBase64: z.string().optional(),
   csvText: z.string().optional(),
 });
 
-function parseCsvLines(csvText: string): string[][] {
-  return csvText
-    .split(/\r?\n/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => line.split(",").map((cell) => cell.trim().replace(/^"|"$/g, "")));
+type BulkImportTarget = z.infer<typeof BulkImportBody>["target"];
+interface BulkImportRow {
+  rowNumber: number;
+  cells: string[];
+}
+
+function parseCsvLines(csvText: string): BulkImportRow[] {
+  const text = csvText.replace(/^\uFEFF/, "");
+  const rows: BulkImportRow[] = [];
+  let cells: string[] = [];
+  let cell = "";
+  let inQuotes = false;
+  let rowNumber = 1;
+  let recordStartRow = 1;
+
+  for (let index = 0; index < text.length; index += 1) {
+    const character = text[index];
+
+    if (inQuotes) {
+      if (character === '"') {
+        if (text[index + 1] === '"') {
+          cell += '"';
+          index += 1;
+        } else {
+          inQuotes = false;
+        }
+      } else {
+        cell += character;
+        if (character === "\n" || (character === "\r" && text[index + 1] !== "\n")) {
+          rowNumber += 1;
+        }
+      }
+      continue;
+    }
+
+    if (character === '"' && cell.trim() === "") {
+      cell = "";
+      inQuotes = true;
+    } else if (character === ",") {
+      cells.push(cell.trim());
+      cell = "";
+    } else if (character === "\n" || character === "\r") {
+      cells.push(cell.trim());
+      if (cells.some(Boolean)) rows.push({ rowNumber: recordStartRow, cells });
+      cells = [];
+      cell = "";
+      if (character === "\r" && text[index + 1] === "\n") index += 1;
+      rowNumber += 1;
+      recordStartRow = rowNumber;
+    } else {
+      cell += character;
+    }
+  }
+
+  if (inQuotes) {
+    throw new Error("CSV contains an unclosed quoted field.");
+  }
+  if (cell.length > 0 || cells.length > 0) {
+    cells.push(cell.trim());
+    if (cells.some(Boolean)) rows.push({ rowNumber: recordStartRow, cells });
+  }
+  return rows;
+}
+
+function normalizeImportHeader(value: string): string {
+  return value.trim().toLowerCase().replace(/[\s_-]+/g, " ");
+}
+
+function isImportHeader(target: BulkImportTarget, row: BulkImportRow): boolean {
+  const headers = row.cells.map(normalizeImportHeader);
+  const first = headers[0];
+  if (target === "departments") {
+    return (first === "name" || first === "department name") && headers.includes("code");
+  }
+  if (target === "programmes") {
+    return (
+      (first === "name" || first === "programme" || first === "programme name") &&
+      headers.some((header) => header === "department" || header === "department name")
+    );
+  }
+  if (target === "courses") {
+    return (
+      (first === "code" || first === "course code") &&
+      (headers.includes("title") || headers.includes("course title"))
+    );
+  }
+  if (target === "academic") {
+    return first === "levels" && headers.includes("semesters") && headers.includes("current academic year");
+  }
+  return (
+    (first === "name" || first === "location" || first === "location name") &&
+    (headers.includes("building") || headers.includes("building block"))
+  );
+}
+
+function splitSemicolonList(value: string): string[] {
+  return value.split(";").map((item) => item.trim()).filter(Boolean);
+}
+
+function generatedDepartmentCode(name: string, existingCodes: Set<string>): string {
+  const initials = name
+    .split(/\s+/)
+    .filter((word) => !["and", "of", "&", "the"].includes(word.toLowerCase()))
+    .map((word) => word[0] ?? "")
+    .join("")
+    .toUpperCase()
+    .slice(0, 6);
+  const base = initials.length >= 2 ? initials : name.replace(/[^A-Z0-9]/gi, "").slice(0, 4).toUpperCase() || "DEPT";
+  let candidate = base;
+  let suffix = 2;
+  while (existingCodes.has(candidate.toLowerCase())) {
+    const suffixText = String(suffix);
+    candidate = `${base.slice(0, 16 - suffixText.length)}${suffixText}`;
+    suffix += 1;
+  }
+  return candidate;
 }
 
 router.post("/admin/reference/import", async (req, res): Promise<void> => {
@@ -654,18 +773,21 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
     return;
   }
 
-  let rows: string[][] = [];
+  let rows: BulkImportRow[] = [];
   if (parsed.data.fileBase64) {
     try {
       const buf = Buffer.from(parsed.data.fileBase64, "base64");
       const workbook = new ExcelJS.Workbook();
       await workbook.xlsx.load(buf as unknown as ArrayBuffer);
-      const sheet = workbook.worksheets[0];
+      const sheet = workbook.worksheets.find((worksheet) => worksheet.rowCount > 0);
       if (sheet) {
-        sheet.eachRow((row) => {
+        sheet.eachRow((row, rowNumber) => {
           const vals = row.values;
           if (Array.isArray(vals)) {
-            rows.push(vals.slice(1).map((v) => String(v ?? "").trim()));
+            rows.push({
+              rowNumber,
+              cells: vals.slice(1).map((value) => String(value ?? "").trim()),
+            });
           }
         });
       }
@@ -673,8 +795,15 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
       res.status(400).json({ error: "Could not parse uploaded Excel workbook. Try CSV or a valid .xlsx file." });
       return;
     }
-  } else if (parsed.data.csvText) {
-    rows = parseCsvLines(parsed.data.csvText);
+  } else if (parsed.data.csvText?.trim()) {
+    try {
+      rows = parseCsvLines(parsed.data.csvText);
+    } catch (error) {
+      res.status(400).json({
+        error: error instanceof Error ? error.message : "Could not parse CSV input.",
+      });
+      return;
+    }
   } else {
     res.status(400).json({ error: "Provide either CSV text or an Excel (.xlsx) file." });
     return;
@@ -685,55 +814,78 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
     return;
   }
 
-  // Skip header row if detected
-  const firstRowLower = rows[0].map((c) => c.toLowerCase()).join(" ");
-  const dataRows =
-    firstRowLower.includes("name") || firstRowLower.includes("code") || firstRowLower.includes("title")
-      ? rows.slice(1)
-      : rows;
+  const dataRows = isImportHeader(parsed.data.target, rows[0]) ? rows.slice(1) : rows;
+  if (dataRows.length === 0) {
+    res.status(400).json({ error: "The file contains a header but no data rows." });
+    return;
+  }
+  if (parsed.data.target === "academic" && dataRows.length !== 1) {
+    res.status(400).json({ error: "Academic settings import requires exactly one data row." });
+    return;
+  }
 
   let added = 0;
   let skipped = 0;
   const errors: string[] = [];
   const now = new Date();
 
-  for (let i = 0; i < dataRows.length; i++) {
-    const cols = dataRows[i];
+  for (const row of dataRows) {
+    const cols = row.cells;
     if (!cols.some(Boolean)) continue;
 
     if (parsed.data.target === "departments") {
-      const [name, codeRaw] = cols;
-      if (!name || name.length < 2) {
-        errors.push(`Row ${i + 1}: missing department name.`);
+      const [nameRaw, codeValue] = cols;
+      const name = nameRaw?.trim() ?? "";
+      const codeRaw = codeValue?.trim() ?? "";
+      if (name.length < 2 || name.length > 120) {
+        errors.push(`Row ${row.rowNumber}: department name must be 2–120 characters.`);
         continue;
       }
       if (memoryStore.departmentRecords.some((d) => d.name.toLowerCase() === name.toLowerCase())) {
         skipped += 1;
         continue;
       }
-      const code =
-        (codeRaw || name.slice(0, 4)).toUpperCase().replace(/[^A-Z0-9]/g, "") || `D${memoryStore.departmentRecords.length + 1}`;
+      const existingCodes = new Set(memoryStore.departmentRecords.map((department) => department.code.toLowerCase()));
+      const code = codeRaw
+        ? codeRaw.toUpperCase()
+        : generatedDepartmentCode(name, existingCodes);
+      if (code.length < 2 || code.length > 16) {
+        errors.push(`Row ${row.rowNumber}: department code must be 2–16 characters.`);
+        continue;
+      }
+      if (existingCodes.has(code.toLowerCase())) {
+        errors.push(`Row ${row.rowNumber}: department code "${code}" is already in use.`);
+        continue;
+      }
       memoryStore.departmentRecords.push({ id: randomUUID(), name, code, active: true, createdAt: now, updatedAt: now });
       added += 1;
     } else if (parsed.data.target === "programmes") {
-      const [name, codeRaw, deptName] = cols;
-      if (!name || !deptName) {
-        errors.push(`Row ${i + 1}: requires Name, Code, Department.`);
+      const [nameRaw, codeValue, deptNameValue] = cols;
+      const name = nameRaw?.trim() ?? "";
+      const codeRaw = codeValue?.trim() ?? "";
+      const deptName = deptNameValue?.trim() ?? "";
+      if (name.length < 2 || name.length > 140 || !deptName) {
+        errors.push(`Row ${row.rowNumber}: requires a 2–140 character programme name and an existing department.`);
         continue;
       }
       const dept = memoryStore.departmentRecords.find((d) => d.name.toLowerCase() === deptName.toLowerCase());
       if (!dept) {
-        errors.push(`Row ${i + 1}: unknown department "${deptName}".`);
+        errors.push(`Row ${row.rowNumber}: unknown department "${deptName}".`);
         continue;
       }
       if (memoryStore.programmeRecords.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
         skipped += 1;
         continue;
       }
+      const code = (codeRaw || name.slice(0, 6)).toUpperCase();
+      if (code.length < 2 || code.length > 20) {
+        errors.push(`Row ${row.rowNumber}: programme code must be 2–20 characters.`);
+        continue;
+      }
       memoryStore.programmeRecords.push({
         id: randomUUID(),
         name,
-        code: (codeRaw || name.slice(0, 6)).toUpperCase(),
+        code,
         departmentId: dept.id,
         departmentName: dept.name,
         active: true,
@@ -742,9 +894,20 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
       });
       added += 1;
     } else if (parsed.data.target === "courses") {
-      const [codeRaw, title, deptName, progName, levelRaw] = cols;
-      if (!codeRaw || !title || !deptName || !progName) {
-        errors.push(`Row ${i + 1}: requires Code, Title, Department, Programme, Level.`);
+      const [codeValue, titleValue, deptNameValue, progNamesValue, levelRaw] = cols;
+      const codeRaw = codeValue?.trim() ?? "";
+      const title = titleValue?.trim() ?? "";
+      const deptName = deptNameValue?.trim() ?? "";
+      const programmeNames = splitSemicolonList(progNamesValue ?? "");
+      if (
+        codeRaw.length < 2 ||
+        codeRaw.length > 24 ||
+        title.length < 2 ||
+        title.length > 160 ||
+        !deptName ||
+        programmeNames.length === 0
+      ) {
+        errors.push(`Row ${row.rowNumber}: requires Code, Title, Department, Programme(s), and Level.`);
         continue;
       }
       const code = codeRaw.toUpperCase();
@@ -753,30 +916,92 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
         continue;
       }
       const dept = memoryStore.departmentRecords.find((d) => d.name.toLowerCase() === deptName.toLowerCase());
-      const prog = memoryStore.programmeRecords.find((p) => p.name.toLowerCase() === progName.toLowerCase());
-      if (!dept || !prog) {
-        errors.push(`Row ${i + 1}: unknown department or programme ("${deptName}" / "${progName}").`);
+      if (!dept) {
+        errors.push(`Row ${row.rowNumber}: unknown department "${deptName}".`);
         continue;
       }
-      const levelNum = Number(levelRaw) || 100;
+      const programmesForCourse = programmeNames.map((programmeName) =>
+        memoryStore.programmeRecords.find(
+          (programme) => programme.name.toLowerCase() === programmeName.toLowerCase(),
+        ),
+      );
+      if (programmesForCourse.some((programme) => !programme)) {
+        const unknownProgramme = programmeNames.find((programmeName) =>
+          !memoryStore.programmeRecords.some(
+            (programme) => programme.name.toLowerCase() === programmeName.toLowerCase(),
+          ),
+        );
+        errors.push(`Row ${row.rowNumber}: unknown programme "${unknownProgramme}".`);
+        continue;
+      }
+      const validProgrammes = programmesForCourse.filter(
+        (programme): programme is StoredProgramme => Boolean(programme),
+      );
+      if (validProgrammes.some((programme) => programme.departmentId !== dept.id)) {
+        errors.push(`Row ${row.rowNumber}: every programme must belong to department "${dept.name}".`);
+        continue;
+      }
+      const levelNum = Number(levelRaw);
+      if (
+        !Number.isInteger(levelNum) ||
+        levelNum < 100 ||
+        levelNum > 900 ||
+        !memoryStore.academicConfig.levels.includes(levelNum)
+      ) {
+        errors.push(
+          `Row ${row.rowNumber}: level must match one of the configured levels (${memoryStore.academicConfig.levels.join(", ")}).`,
+        );
+        continue;
+      }
       memoryStore.courseRecords.push({
         id: randomUUID(),
         code,
         title,
         departmentId: dept.id,
         departmentName: dept.name,
-        programmeIds: [prog.id],
-        programmeNames: [prog.name],
+        programmeIds: validProgrammes.map((programme) => programme.id),
+        programmeNames: validProgrammes.map((programme) => programme.name),
         level: levelNum,
         active: true,
         createdAt: now,
         updatedAt: now,
       });
       added += 1;
+    } else if (parsed.data.target === "academic") {
+      const [levelsValue, semestersValue, currentYearValue, yearsValue] = cols;
+      const levels = splitSemicolonList(levelsValue ?? "").map(Number);
+      const semesters = splitSemicolonList(semestersValue ?? "");
+      const currentAcademicYear = currentYearValue?.trim() ?? "";
+      const academicYears = splitSemicolonList(yearsValue ?? "");
+      const config = UpdateAcademicBody.safeParse({
+        levels,
+        semesters,
+        currentAcademicYear,
+        academicYears,
+      });
+      if (!config.success) {
+        errors.push(`Row ${row.rowNumber}: ${config.error.issues[0]?.message ?? "invalid academic settings."}`);
+        continue;
+      }
+      const years = Array.from(new Set([...config.data.academicYears, config.data.currentAcademicYear]));
+      memoryStore.academicConfig = {
+        levels: Array.from(new Set(config.data.levels)).sort((a, b) => a - b),
+        semesters: Array.from(new Set(config.data.semesters)),
+        currentAcademicYear: config.data.currentAcademicYear,
+        academicYears: years,
+        updatedAt: new Date().toISOString(),
+      };
+      added += 1;
     } else if (parsed.data.target === "locations") {
-      const [name, building = ""] = cols;
-      if (!name || name.length < 2) {
-        errors.push(`Row ${i + 1}: missing location name.`);
+      const [nameValue, buildingValue = ""] = cols;
+      const name = nameValue?.trim() ?? "";
+      const building = buildingValue.trim();
+      if (name.length < 2 || name.length > 120) {
+        errors.push(`Row ${row.rowNumber}: location name must be 2–120 characters.`);
+        continue;
+      }
+      if (building.length > 120) {
+        errors.push(`Row ${row.rowNumber}: building name must be 120 characters or fewer.`);
         continue;
       }
       if (memoryStore.locationRecords.some((l) => l.name.toLowerCase() === name.toLowerCase())) {
@@ -799,6 +1024,7 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
   memoryStore.syncActiveProgrammeNames();
   memoryStore.syncActiveCourseNames();
   memoryStore.syncActiveLocationNames();
+  memoryStore.persistSnapshot();
 
   auditRefAction(req, `reference_${parsed.data.target}`, "bulk-import", "reference_bulk_imported", null, {
     target: parsed.data.target,

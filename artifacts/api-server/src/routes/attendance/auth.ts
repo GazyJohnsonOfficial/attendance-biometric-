@@ -3,7 +3,13 @@ import { Router, type IRouter } from "express";
 import { z } from "zod";
 import { memoryStore } from "../../lib/attendanceStore";
 import {
+  hasStudentEmailDeliverySettings,
+  isStudentEmailDeliveryConfigured,
+  sendLecturerPasswordResetEmail,
+} from "../../lib/studentEmail";
+import {
   extractBearerToken,
+  clearAuthSessionCookie,
   hashPassword,
   issueReauthToken,
   issueSessionToken,
@@ -11,31 +17,18 @@ import {
   resolveRequestSession,
   revokeAllUserSessions,
   revokeSessionToken,
+  setAuthSessionCookie,
   verifyPasscodeConstantTime,
   verifyPassword,
 } from "../../lib/authUtils";
 
 const router: IRouter = Router();
 
-const KNOWN_ADMINS: Record<
-  string,
-  { id: string; fullName: string; role: "super_admin" | "department_admin"; departments?: string[] }
-> = {
+const KNOWN_ADMINS: Record<string, { id: string; fullName: string; role: "super_admin" }> = {
   "admin@school.edu.gh": {
     id: "admin_super_1",
     fullName: "Super Administrator",
     role: "super_admin",
-  },
-  "co.admin@school.edu.gh": {
-    id: "admin_super_2",
-    fullName: "Co-Administrator (Provost)",
-    role: "super_admin",
-  },
-  "dept.admin@school.edu.gh": {
-    id: "admin_dept_cs_1",
-    fullName: "CS Department Admin",
-    role: "department_admin",
-    departments: ["Computer Science"],
   },
 };
 
@@ -52,26 +45,17 @@ function isPreviewDemoAvailable(): boolean {
 }
 
 function isRecognizedAdminEmail(emailLower: string): boolean {
-  return (
-    Boolean(KNOWN_ADMINS[emailLower]) ||
-    (Boolean(memoryStore.claimedAdminEmail) &&
-      memoryStore.claimedAdminEmail?.toLowerCase() === emailLower)
-  );
+  return Boolean(KNOWN_ADMINS[emailLower]);
 }
 
 function resolveAdminProfile(emailLower: string) {
   const known = KNOWN_ADMINS[emailLower];
-  if (known) {
-    return {
-      ...known,
-      email: emailLower,
-    };
+  if (!known) {
+    throw new Error("Cannot resolve an unrecognized administrator account.");
   }
   return {
-    id: "admin_super_1",
-    fullName: "Institutional Administrator",
+    ...known,
     email: emailLower,
-    role: "super_admin" as const,
   };
 }
 
@@ -139,12 +123,6 @@ function recordSuccessfulLoginTelemetry(emailLower: string, ip: string): void {
   memoryStore.loginAttempts.set(emailLower, rec);
 }
 
-const ClaimAdminBody = z.object({
-  email: z.string().trim().email("Enter a valid institutional admin email.").max(254),
-  fullName: z.string().trim().min(2).max(120).optional(),
-  password: z.string().min(6, "Admin password must be at least 6 characters.").max(128),
-});
-
 const LoginBody = z.object({
   email: z.string().trim().email("Enter a valid institutional email.").max(254),
   password: z.string().max(128).optional(),
@@ -195,7 +173,6 @@ router.get("/auth/status", (_req, res): void => {
     hasEnvAdminPasscode: Boolean(getEnvAdminPasscode()),
     adminPasswordConfigured: isAdminPasswordConfigured(),
     previewDemoAvailable: isPreviewDemoAvailable(),
-    claimedAdminEmail: memoryStore.claimedAdminEmail,
     twoFactorRequiredForAdmins: memoryStore.adminSettings.twoFactorRequiredForAdmins,
     sessionTimeoutMinutes: memoryStore.adminSettings.sessionTimeoutMinutes,
   });
@@ -204,6 +181,7 @@ router.get("/auth/status", (_req, res): void => {
 router.get("/auth/me", (req, res): void => {
   const session = resolveRequestSession(req);
   if (!session) {
+    clearAuthSessionCookie(res);
     res.status(401).json({ error: "Not authenticated." });
     return;
   }
@@ -218,66 +196,9 @@ router.get("/auth/me", (req, res): void => {
   });
 });
 
-router.post("/auth/admin/claim", (req, res): void => {
-  if (isAdminPasswordConfigured()) {
-    res.status(409).json({
-      error: "Admin password is already configured. Please sign in with your password.",
-    });
-    return;
-  }
-
-  const parsed = ClaimAdminBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
-    return;
-  }
-
-  const emailLower = parsed.data.email.trim().toLowerCase();
-  const adminProfile = resolveAdminProfile(emailLower);
-  if (parsed.data.fullName) {
-    adminProfile.fullName = parsed.data.fullName;
-  }
-
-  memoryStore.adminCredentialHash = hashPassword(parsed.data.password);
-  memoryStore.claimedAdminEmail = emailLower;
-
-  const ttlMs = (memoryStore.adminSettings.sessionTimeoutMinutes || 30) * 60_000;
-  const token = issueSessionToken(
-    {
-      userId: adminProfile.id,
-      email: adminProfile.email,
-      fullName: adminProfile.fullName,
-      role: adminProfile.role,
-      departments: adminProfile.departments,
-    },
-    ttlMs,
-  );
-
-  recordSuccessfulLoginTelemetry(emailLower, req.ip ?? "127.0.0.1");
-
-  memoryStore.addSystemLog({
-    level: "auth",
-    category: "security",
-    message: `Initial administrator password claimed by ${adminProfile.email}`,
-    details: { email: adminProfile.email, role: adminProfile.role, ip: req.ip },
-  });
-
-  memoryStore.recordAdminAudit({
-    actorUserId: adminProfile.id,
-    actorEmail: adminProfile.email,
-    actorRole: adminProfile.role,
-    ip: req.ip,
-    entityType: "admin_auth",
-    entityId: adminProfile.id,
-    action: "admin_password_claimed",
-    details: { email: adminProfile.email, role: adminProfile.role },
-  });
-
-  res.status(201).json({
-    token,
-    accountType: "admin",
-    user: adminProfile,
-    sessionTimeoutMinutes: memoryStore.adminSettings.sessionTimeoutMinutes,
+router.post("/auth/admin/claim", (_req, res): void => {
+  res.status(410).json({
+    error: "Creating a new administrator account is disabled. Contact the system owner.",
   });
 });
 
@@ -338,8 +259,7 @@ router.post("/auth/login", (req, res): void => {
         details: { email: emailLower, ip },
       });
       res.status(401).json({
-        error:
-          "Unrecognized administrator email. Use admin@school.edu.gh or dept.admin@school.edu.gh.",
+        error: "Unrecognized administrator email. Only admin@school.edu.gh is authorized.",
       });
       return;
     }
@@ -353,10 +273,8 @@ router.post("/auth/login", (req, res): void => {
       }
     } else {
       if (!isAdminPasswordConfigured()) {
-        res.status(409).json({
-          code: "ADMIN_SETUP_REQUIRED",
-          error:
-            "No admin password has been set yet. Create an initial admin password or use Preview Demo.",
+        res.status(503).json({
+          error: "Administrator credentials are not configured.",
         });
         return;
       }
@@ -384,7 +302,7 @@ router.post("/auth/login", (req, res): void => {
         res.status(locked ? 423 : 401).json({
           error: locked
             ? "Too many failed login attempts. Account temporarily locked for 10 minutes."
-            : "Invalid administrator email or password.",
+            : "Invalid email or password.",
         });
         return;
       }
@@ -402,7 +320,6 @@ router.post("/auth/login", (req, res): void => {
         userId: adminProfile.id,
         fullName: adminProfile.fullName,
         role: adminProfile.role,
-        departments: adminProfile.departments,
         expiresAt: Date.now() + 5 * 60 * 1000,
       });
       memoryStore.addSystemLog({
@@ -427,10 +344,10 @@ router.post("/auth/login", (req, res): void => {
         email: adminProfile.email,
         fullName: adminProfile.fullName,
         role: adminProfile.role,
-        departments: adminProfile.departments,
       },
       ttlMs,
     );
+    setAuthSessionCookie(res, token, ttlMs);
 
     recordSuccessfulLoginTelemetry(emailLower, ip);
 
@@ -462,11 +379,9 @@ router.post("/auth/login", (req, res): void => {
   }
 
   // Lecturer sign-in
-  const lecturer =
-    memoryStore.lecturerProfiles.find((p) => p.email.toLowerCase() === emailLower) ??
-    (parsed.data.demo || emailLower === "mensah@school.edu.gh"
-      ? memoryStore.getOrCreateProfile("user_mock_lecturer")
-      : undefined);
+  const lecturer = memoryStore.lecturerProfiles.find(
+    (p) => p.email.toLowerCase() === emailLower,
+  );
 
   if (!lecturer) {
     recordFailedAttempt(emailLower, ip);
@@ -477,7 +392,7 @@ router.post("/auth/login", (req, res): void => {
       details: { email: emailLower, ip },
     });
     res.status(401).json({
-      error: "No lecturer account found for that email. Try mensah@school.edu.gh or create an account.",
+      error: "Invalid email or password.",
     });
     return;
   }
@@ -499,27 +414,42 @@ router.post("/auth/login", (req, res): void => {
   }
 
   const storedHash = memoryStore.lecturerPasswordHashes.get(lecturer.email.toLowerCase());
-  if (!parsed.data.demo && storedHash) {
-    if (!password || !verifyPassword(password, storedHash)) {
-      const locked = recordFailedAttempt(emailLower, ip);
-      memoryStore.addSystemLog({
-        level: "auth",
-        category: "security",
-        message: "Failed lecturer login attempt: invalid password",
-        details: { email: lecturer.email, ip, locked },
-      });
-      res.status(locked ? 423 : 401).json({
-        error: locked
-          ? "Too many failed login attempts. Account temporarily locked."
-          : "Invalid email or password.",
-      });
-      return;
-    }
+  if (parsed.data.demo) {
+    res.status(401).json({ error: "Demo sign-in is only available for administrator preview accounts." });
+    return;
+  }
+  if (!storedHash) {
+    memoryStore.addSystemLog({
+      level: "auth",
+      category: "security",
+      message: "Lecturer sign-in blocked because no password is configured",
+      details: { email: lecturer.email, userId: lecturer.userId, ip },
+    });
+    res.status(401).json({
+      error: "No password is set for this account. Use Forgot Password to set a new password.",
+    });
+    return;
+  }
+  if (!password || !verifyPassword(password, storedHash)) {
+    const locked = recordFailedAttempt(emailLower, ip);
+    memoryStore.addSystemLog({
+      level: "auth",
+      category: "security",
+      message: "Failed lecturer login attempt: invalid password",
+      details: { email: lecturer.email, ip, locked },
+    });
+    res.status(locked ? 423 : 401).json({
+      error: locked
+        ? "Too many failed login attempts. Account temporarily locked."
+        : "Invalid email or password.",
+    });
+    return;
   }
 
   lecturer.lastActiveAt = new Date();
   recordSuccessfulLoginTelemetry(emailLower, ip);
 
+  const sessionTtlMs = 8 * 60 * 60 * 1000;
   const token = issueSessionToken(
     {
       userId: lecturer.userId,
@@ -528,8 +458,9 @@ router.post("/auth/login", (req, res): void => {
       role: "lecturer",
       departments: lecturer.departments,
     },
-    8 * 60 * 60 * 1000,
+    sessionTtlMs,
   );
+  setAuthSessionCookie(res, token, sessionTtlMs);
 
   memoryStore.addSystemLog({
     level: "auth",
@@ -589,6 +520,7 @@ router.post("/auth/2fa/verify", (req, res): void => {
     },
     ttlMs,
   );
+  setAuthSessionCookie(res, token, ttlMs);
 
   recordSuccessfulLoginTelemetry(challenge.email, req.ip ?? "127.0.0.1");
 
@@ -644,7 +576,7 @@ router.post("/auth/reauth", requireAdmin, (req, res): void => {
   res.json({ reauthToken, expiresInSeconds: 300 });
 });
 
-router.post("/auth/lecturer/password-reset/request", (req, res): void => {
+router.post("/auth/lecturer/password-reset/request", async (req, res): Promise<void> => {
   const ip = req.ip ?? "127.0.0.1";
   const rate = checkAuthRateLimit(ip);
   if (!rate.allowed) {
@@ -661,11 +593,20 @@ router.post("/auth/lecturer/password-reset/request", (req, res): void => {
   }
 
   const emailLower = parsed.data.email.trim().toLowerCase();
-  const lecturer =
-    memoryStore.lecturerProfiles.find((p) => p.email.toLowerCase() === emailLower) ??
-    (emailLower === "mensah@school.edu.gh"
-      ? memoryStore.getOrCreateProfile("user_mock_lecturer")
-      : undefined);
+  const emailConfigured = isStudentEmailDeliveryConfigured();
+  if (
+    (!emailConfigured && process.env.NODE_ENV === "production") ||
+    (hasStudentEmailDeliverySettings() && !emailConfigured)
+  ) {
+    res.status(503).json({
+      error: "Lecturer password reset email delivery is not configured. Contact the system administrator.",
+    });
+    return;
+  }
+
+  const lecturer = memoryStore.lecturerProfiles.find(
+    (p) => p.email.toLowerCase() === emailLower,
+  );
 
   if (!lecturer || lecturer.reviewStatus === "removed" || lecturer.reviewStatus === "suspended") {
     res.json({
@@ -676,10 +617,32 @@ router.post("/auth/lecturer/password-reset/request", (req, res): void => {
   }
 
   const code = String(randomInt(100000, 999999));
+  if (emailConfigured) {
+    try {
+      await sendLecturerPasswordResetEmail({
+        email: lecturer.email,
+        fullName: lecturer.fullName,
+        code,
+      });
+    } catch (error) {
+      memoryStore.addSystemLog({
+        level: "error",
+        category: "email",
+        message: "Failed to send lecturer password reset email",
+        details: {
+          email: lecturer.email,
+          errorType: error instanceof Error ? error.name : "Unknown",
+        },
+      });
+      res.status(502).json({ error: "Could not send the password reset email. Please try again." });
+      return;
+    }
+  }
+
   lecturerResetCodes.set(emailLower, {
     email: emailLower,
     code,
-    expiresAt: Date.now() + 15 * 60_000,
+    expiresAt: Date.now() + 10 * 60_000,
   });
 
   memoryStore.addSystemLog({
@@ -691,8 +654,10 @@ router.post("/auth/lecturer/password-reset/request", (req, res): void => {
 
   res.json({
     ok: true,
-    message: "A 6-digit password reset code has been sent to your institutional email.",
-    ...(process.env.NODE_ENV !== "production" ? { previewResetCode: code } : {}),
+    message: emailConfigured
+      ? "A 6-digit password reset code has been sent to your institutional email."
+      : "Use the preview password reset code to continue.",
+    ...(!emailConfigured && process.env.NODE_ENV !== "production" ? { previewResetCode: code } : {}),
   });
 });
 
@@ -724,14 +689,17 @@ router.post("/auth/lecturer/password-reset/confirm", (req, res): void => {
     return;
   }
 
-  const lecturer =
-    memoryStore.lecturerProfiles.find((p) => p.email.toLowerCase() === emailLower) ??
-    (emailLower === "mensah@school.edu.gh"
-      ? memoryStore.getOrCreateProfile("user_mock_lecturer")
-      : undefined);
+  const lecturer = memoryStore.lecturerProfiles.find(
+    (p) => p.email.toLowerCase() === emailLower,
+  );
 
   if (!lecturer) {
     res.status(404).json({ error: "Lecturer account not found." });
+    return;
+  }
+  if (lecturer.reviewStatus === "removed" || lecturer.reviewStatus === "suspended") {
+    lecturerResetCodes.delete(emailLower);
+    res.status(403).json({ error: "This lecturer account cannot reset its password while suspended or removed." });
     return;
   }
 
@@ -739,6 +707,8 @@ router.post("/auth/lecturer/password-reset/confirm", (req, res): void => {
   memoryStore.lecturerPasswordHashes.set(emailLower, hashPassword(parsed.data.newPassword));
   memoryStore.loginAttempts.delete(emailLower);
   const revokedCount = revokeAllUserSessions(lecturer.userId);
+  clearAuthSessionCookie(res);
+  memoryStore.persistSnapshot();
 
   memoryStore.addSystemLog({
     level: "auth",
@@ -755,6 +725,7 @@ router.post("/auth/logout", (req, res): void => {
   if (token) {
     revokeSessionToken(token);
   }
+  clearAuthSessionCookie(res);
   res.json({ success: true });
 });
 
@@ -767,6 +738,7 @@ router.post("/auth/logout-all", (req, res): void => {
   }
 
   const revokedCount = revokeAllUserSessions(targetUserId);
+  clearAuthSessionCookie(res);
   memoryStore.addSystemLog({
     level: "auth",
     category: "security",

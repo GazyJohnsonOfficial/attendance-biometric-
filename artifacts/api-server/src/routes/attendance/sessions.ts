@@ -19,6 +19,7 @@ import {
   FinalizeSessionResponse,
   GetReviewQueueParams,
   GetReviewQueueResponse,
+  getAttendanceReviewPriority,
   GetSessionCodeParams,
   GetSessionCodeResponse,
   GetSessionParams,
@@ -34,6 +35,11 @@ import {
   attendanceSessionsTable,
   db,
 } from "@workspace/db";
+import {
+  getClassNotificationRecipients,
+  sendClassPushNotification,
+} from "../../lib/attendanceNotifications";
+import { publishSessionLiveUpdate, subscribeToSessionLiveEvents } from "../../lib/sessionLiveEvents";
 import requireLecturer from "../../middlewares/requireLecturer";
 import {
   findOwnedClass,
@@ -42,10 +48,16 @@ import {
   getSessionDetail,
   getSessionItem,
   getSessionRecords,
+  lecturerCanAccessDepartment,
+  listOwnedClasses,
   writeAttendanceAudit,
 } from "../../lib/attendance";
 import { hasDatabaseConnection, memoryStore } from "../../lib/attendanceStore";
 import { encodeBase32, getSessionCodeSecret } from "../../lib/authUtils";
+import {
+  renderEmailTemplate,
+  sendNotificationEmails,
+} from "../../lib/studentEmail";
 
 const router: IRouter = Router();
 
@@ -59,39 +71,134 @@ const ReopenSessionBody = z.object({
   reason: z.string().trim().min(3).max(500),
 });
 
-router.get("/sessions", async (req, res): Promise<void> => {
-  if (!hasDatabaseConnection()) {
-    const ownedClasses = new Map(
-      memoryStore.classes
-        .filter((c) => c.ownerUserId === req.userId! && !c.archived)
-        .map((c) => [c.id, c]),
-    );
-    const sessions = memoryStore.sessions
-      .filter((s) => ownedClasses.has(s.classId))
-      .sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime());
-    const items = await Promise.all(
-      sessions.map(async (s) => {
-        const cls = ownedClasses.get(s.classId)!;
-        return {
-          ...(await getSessionItem(s)),
-          courseCode: cls.courseCode,
-          courseTitle: cls.courseTitle,
-        };
-      }),
-    );
-    res.json(items);
-    return;
-  }
+type OwnedSession = NonNullable<Awaited<ReturnType<typeof findOwnedSession>>>;
+type OwnedClass = NonNullable<Awaited<ReturnType<typeof findOwnedClass>>>;
 
-  const classrooms = await db
-    .select()
-    .from(attendanceClassesTable)
-    .where(
-      and(
-        eq(attendanceClassesTable.ownerUserId, req.userId!),
-        eq(attendanceClassesTable.archived, false),
-      ),
+function notificationWarning(
+  channel: "Email" | "Push",
+  delivery: { status: string; sent: number; failed: number },
+): string | null {
+  if (delivery.status === "sent" || delivery.status === "no_recipients") {
+    return null;
+  }
+  if (delivery.status === "not_configured") {
+    return `${channel} notifications were not sent because delivery is not configured.`;
+  }
+  return `${channel} notifications were ${delivery.status}: ${delivery.sent} sent, ${delivery.failed} failed.`;
+}
+
+async function deliverSessionScheduleEmail(
+  session: OwnedSession,
+  classroom: OwnedClass,
+  actorUserId: string,
+) {
+  const recipients = await getClassNotificationRecipients(classroom.id);
+  const delivery = await sendNotificationEmails(
+    recipients,
+    `Session scheduled: ${classroom.courseCode}`,
+    () =>
+      [
+        `A Rollcallgo attendance session has been scheduled for ${classroom.courseCode} - ${session.topic}.`,
+        `Venue: ${session.venue}.`,
+        `Starts: ${session.startsAt.toISOString()}.`,
+        `Ends: ${session.endsAt.toISOString()}.`,
+        "Open the Rollcallgo student app when the session begins and enter the current projector code to check in.",
+      ].join("\n"),
+  );
+  if (delivery.status !== "no_recipients") {
+    await writeAttendanceAudit(
+      actorUserId,
+      "session",
+      session.id,
+      "session_scheduled_email_delivery",
+      {
+        courseCode: classroom.courseCode,
+        status: delivery.status,
+        sent: delivery.sent,
+        failed: delivery.failed,
+        ...(delivery.error ? { error: delivery.error } : {}),
+      },
     );
+    memoryStore.addSystemLog({
+      level: delivery.status === "sent" ? "info" : "warn",
+      category: "notifications",
+      message:
+        delivery.status === "sent"
+          ? `Session schedule email sent to ${delivery.sent} student(s) for ${classroom.courseCode}`
+          : `Session schedule email delivery ${delivery.status} for ${classroom.courseCode}: ${delivery.sent} sent, ${delivery.failed} failed`,
+      details: {
+        sessionId: session.id,
+        courseCode: classroom.courseCode,
+        status: delivery.status,
+        sent: delivery.sent,
+        failed: delivery.failed,
+        ...(delivery.error ? { error: delivery.error } : {}),
+      },
+    });
+  }
+  return delivery;
+}
+
+async function deliverSessionOpenPush(
+  session: OwnedSession,
+  courseCode: string,
+  actorUserId: string,
+) {
+  const body = renderEmailTemplate(
+    memoryStore.adminSettings.pushTemplateSessionOpen,
+    {
+      courseCode,
+      venue: session.venue,
+      endsAt: session.endsAt.toISOString(),
+    },
+  );
+  const delivery = await sendClassPushNotification(session.classId, {
+    title: `${courseCode} attendance is open`,
+    body,
+    data: {
+      type: "session_open",
+      sessionId: session.id,
+      courseCode,
+      deepLink: `/check-in?session=${session.id}`,
+    },
+  });
+  if (delivery.status !== "no_recipients") {
+    await writeAttendanceAudit(
+      actorUserId,
+      "session",
+      session.id,
+      "session_opened_push_delivery",
+      {
+        courseCode,
+        status: delivery.status,
+        sent: delivery.sent,
+        failed: delivery.failed,
+        ...(delivery.error ? { error: delivery.error } : {}),
+      },
+    );
+    memoryStore.addSystemLog({
+      level: delivery.status === "sent" ? "info" : "warn",
+      category: "notifications",
+      message:
+        delivery.status === "sent"
+          ? `Session-open push sent to ${delivery.sent} student device(s) for ${courseCode}`
+          : `Session-open push delivery ${delivery.status} for ${courseCode}: ${delivery.sent} sent, ${delivery.failed} failed`,
+      details: {
+        sessionId: session.id,
+        courseCode,
+        status: delivery.status,
+        sent: delivery.sent,
+        failed: delivery.failed,
+        ...(delivery.error ? { error: delivery.error } : {}),
+      },
+    });
+  }
+  return delivery;
+}
+
+router.get("/sessions", async (req, res): Promise<void> => {
+  const includeArchived = req.query.includeArchived === "true";
+  const classrooms = await listOwnedClasses(req.userId!, includeArchived);
   if (classrooms.length === 0) {
     res.json([]);
     return;
@@ -101,11 +208,15 @@ router.get("/sessions", async (req, res): Promise<void> => {
   for (const c of classrooms) {
     ownedMap.set(c.id, c);
   }
-  const sessions = await db
-    .select()
-    .from(attendanceSessionsTable)
-    .where(inArray(attendanceSessionsTable.classId, classIds))
-    .orderBy(desc(attendanceSessionsTable.startsAt));
+  const sessions = !hasDatabaseConnection()
+    ? memoryStore.sessions
+        .filter((session) => classIds.includes(session.classId))
+        .sort((a, b) => b.startsAt.getTime() - a.startsAt.getTime())
+    : await db
+        .select()
+        .from(attendanceSessionsTable)
+        .where(inArray(attendanceSessionsTable.classId, classIds))
+        .orderBy(desc(attendanceSessionsTable.startsAt));
 
   const items = await Promise.all(
     sessions.map(async (s) => {
@@ -257,53 +368,22 @@ router.post(
       },
     );
 
-    const rosterCountForSession = !hasDatabaseConnection()
-      ? memoryStore.roster.filter((r) => r.classId === classroom.id).length
-      : (
-          await db
-            .select({ id: attendanceRosterTable.id })
-            .from(attendanceRosterTable)
-            .where(eq(attendanceRosterTable.classId, classroom.id))
-        ).length;
-
-    await writeAttendanceAudit(
+    const emailDelivery = await deliverSessionScheduleEmail(
+      session,
+      classroom,
       req.userId!,
-      "session",
-      session.id,
-      "session_scheduled_email_sent",
-      {
-        courseCode: classroom.courseCode,
-        topic: session.topic,
-        venue: session.venue,
-        recipientCount: rosterCountForSession,
-      },
     );
-    memoryStore.addSystemLog({
-      level: "info",
-      category: "notifications",
-      message: `Scheduled session email sent to ${rosterCountForSession} rostered student(s) for ${classroom.courseCode}`,
-      details: { sessionId: session.id, courseCode: classroom.courseCode, recipientCount: rosterCountForSession },
-    });
+    const emailWarning = notificationWarning("Email", emailDelivery);
+    if (emailWarning) warnings.push(emailWarning);
 
     if (session.status === "open") {
-      await writeAttendanceAudit(
+      const pushDelivery = await deliverSessionOpenPush(
+        session,
+        classroom.courseCode,
         req.userId!,
-        "session",
-        session.id,
-        "session_opened_push_sent",
-        {
-          courseCode: classroom.courseCode,
-          topic: session.topic,
-          recipientCount: rosterCountForSession,
-          template: memoryStore.adminSettings.pushTemplateSessionOpen,
-        },
       );
-      memoryStore.addSystemLog({
-        level: "info",
-        category: "notifications",
-        message: `Session open push alert sent to ${rosterCountForSession} student(s) for ${classroom.courseCode}`,
-        details: { sessionId: session.id, courseCode: classroom.courseCode, recipientCount: rosterCountForSession },
-      });
+      const pushWarning = notificationWarning("Push", pushDelivery);
+      if (pushWarning) warnings.push(pushWarning);
     }
 
     res.status(201).json(
@@ -327,6 +407,28 @@ router.get("/sessions/:sessionId", async (req, res): Promise<void> => {
     return;
   }
   res.json(GetSessionResponse.parse(await getSessionDetail(session)));
+});
+
+router.get("/sessions/:sessionId/live", async (req, res): Promise<void> => {
+  const params = GetSessionParams.safeParse(req.params);
+  if (!params.success) {
+    res.status(400).json({ error: params.error.message });
+    return;
+  }
+  const session = await findOwnedSession(params.data.sessionId, req.userId!);
+  if (!session) {
+    res.status(404).json({ error: "Session not found." });
+    return;
+  }
+
+  res.status(200).set({
+    "Cache-Control": "no-cache, no-transform",
+    Connection: "keep-alive",
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "X-Accel-Buffering": "no",
+  });
+  res.flushHeaders();
+  subscribeToSessionLiveEvents(session.id, res);
 });
 
 router.get(
@@ -733,6 +835,11 @@ router.post(
       res.status(404).json({ error: "Session not found." });
       return;
     }
+    const classroom = await findOwnedClass(session.classId, req.userId!, true);
+    if (!classroom) {
+      res.status(404).json({ error: "Class not found." });
+      return;
+    }
     if (session.status !== "scheduled") {
       res.status(409).json({ error: "Only a scheduled session can be opened." });
       return;
@@ -759,32 +866,8 @@ router.post(
       { topic: session.topic },
     );
 
-    const openRecipientCount = !hasDatabaseConnection()
-      ? memoryStore.roster.filter((r) => r.classId === session.classId).length
-      : (
-          await db
-            .select({ id: attendanceRosterTable.id })
-            .from(attendanceRosterTable)
-            .where(eq(attendanceRosterTable.classId, session.classId))
-        ).length;
-
-    await writeAttendanceAudit(
-      req.userId!,
-      "session",
-      session.id,
-      "session_opened_push_sent",
-      {
-        topic: session.topic,
-        recipientCount: openRecipientCount,
-        template: memoryStore.adminSettings.pushTemplateSessionOpen,
-      },
-    );
-    memoryStore.addSystemLog({
-      level: "info",
-      category: "notifications",
-      message: `Session open push alert sent to ${openRecipientCount} student(s) (${session.topic})`,
-      details: { sessionId: session.id, recipientCount: openRecipientCount },
-    });
+    await deliverSessionOpenPush(session, classroom.courseCode, req.userId!);
+    publishSessionLiveUpdate(session.id);
 
     res.json(CloseSessionResponse.parse(await getSessionItem(opened)));
   },
@@ -842,6 +925,7 @@ router.post(
       "session_extended",
       { minutesAdded: parsed.data.minutes },
     );
+    publishSessionLiveUpdate(session.id);
     res.json(CloseSessionResponse.parse(await getSessionItem(extended)));
   },
 );
@@ -883,6 +967,7 @@ router.post(
       session.id,
       "session_closed",
     );
+    publishSessionLiveUpdate(session.id);
     res.json(CloseSessionResponse.parse(await getSessionItem(closed)));
   },
 );
@@ -937,6 +1022,7 @@ router.post(
       "session_reopened",
       { reason: parsed.data.reason, previousStatus: session.status },
     );
+    publishSessionLiveUpdate(session.id);
     res.json(CloseSessionResponse.parse(await getSessionItem(reopened)));
   },
 );
@@ -1049,6 +1135,7 @@ router.post(
       res.status(404).json({ error: "Session not found." });
       return;
     }
+    publishSessionLiveUpdate(session.id);
     res.json(
       FinalizeSessionResponse.parse(await getSessionDetail(finalized)),
     );
@@ -1069,19 +1156,10 @@ router.get(
       return;
     }
     const records = await getSessionRecords(session.id);
-    const priorityRank = (flags: string[]) => {
-      if (
-        flags.some((f) =>
-          ["FACE_LOW", "LIVENESS_FAIL", "MOCK_LOCATION", "INTEGRITY_FAIL", "DUPLICATE_DEVICE"].includes(f),
-        )
-      ) {
-        return 0;
-      }
-      if (flags.some((f) => ["FACE_MID", "NO_REFERENCE"].includes(f))) {
-        return 1;
-      }
-      return 2;
-    };
+    const priorityRank = (flags: string[]) =>
+      ({ high: 0, medium: 1, low: 2 })[
+        getAttendanceReviewPriority(flags)
+      ];
     const sorted = records
       .filter((record) => record.status === "needs_review")
       .sort((a, b) => priorityRank(a.flags) - priorityRank(b.flags));
@@ -1205,6 +1283,7 @@ router.post(
         reason: parsed.data.reason.trim(),
       },
     );
+    publishSessionLiveUpdate(session.id);
     res.status(201).json(
       CreateManualMarkResponse.parse({
         id: record.id,
@@ -1256,9 +1335,7 @@ router.post(
       }
       const session = memoryStore.sessions.find((s) => s.id === record.sessionId);
       const classroom = session
-        ? memoryStore.classes.find(
-            (c) => c.id === session.classId && c.ownerUserId === req.userId!,
-          )
+        ? await findOwnedClass(session.classId, req.userId!, true)
         : null;
       const student = memoryStore.roster.find(
         (st) => st.id === record.rosterStudentId,
@@ -1292,6 +1369,7 @@ router.post(
         },
       );
 
+      publishSessionLiveUpdate(record.sessionId);
       res.json(
         DecideAttendanceRecordResponse.parse({
           id: record.id,
@@ -1328,7 +1406,7 @@ router.post(
         studentPhone: attendanceRosterTable.phone,
         photoReleaseBasis: attendanceRosterTable.photoReleaseBasis,
         portraitKey: attendanceRosterTable.portraitKey,
-        sessionOwnerId: attendanceClassesTable.ownerUserId,
+        sessionDepartment: attendanceClassesTable.department,
         sessionStatus: attendanceSessionsTable.status,
       })
       .from(attendanceRecordsTable)
@@ -1352,6 +1430,10 @@ router.post(
       )
       .limit(1);
     if (!result) {
+      res.status(404).json({ error: "Attendance record not found." });
+      return;
+    }
+    if (!lecturerCanAccessDepartment(req.userId!, result.sessionDepartment)) {
       res.status(404).json({ error: "Attendance record not found." });
       return;
     }
@@ -1383,6 +1465,7 @@ router.post(
         note: updated.note,
       },
     );
+    publishSessionLiveUpdate(updated.sessionId);
     res.json(
       DecideAttendanceRecordResponse.parse({
         id: updated.id,
@@ -1504,6 +1587,7 @@ router.post(
       },
     );
 
+    publishSessionLiveUpdate(session.id);
     res.json({
       updatedCount,
       records: await getSessionRecords(session.id),
@@ -1956,7 +2040,7 @@ router.get(
     const format = req.query.format === "csv" ? "csv" : "xlsx";
     const detail = await getSessionDetail(session);
     const classroom = await findOwnedClass(session.classId, req.userId!, true);
-    const safeName = `${(classroom?.courseCode ?? "session").replace(/[^a-zA-Z0-9._-]/g, "-")}-session-${session.id.slice(0, 8)}`;
+    const safeName = `${(classroom?.courseTitle ?? "session").replace(/[^a-zA-Z0-9._-]/g, "-")}-session-${session.id.slice(0, 8)}`;
 
     const isLateRecord = (r: { status: string; markedAt: Date | string | null }) => {
       if (r.status !== "present" || !session.lateAfterMinutes || !r.markedAt) return false;
@@ -1993,7 +2077,7 @@ router.get(
 
     const workbook = new ExcelJS.Workbook();
     const sheet = workbook.addWorksheet("Session Attendance");
-    sheet.addRow([`${classroom?.courseCode ?? ""} — ${classroom?.courseTitle ?? ""}`]);
+    sheet.addRow([classroom?.courseTitle ?? ""]);
     sheet.addRow([
       `Topic: ${session.topic}`,
       `Venue: ${session.venue}`,

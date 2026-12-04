@@ -6,22 +6,63 @@ import {
   scryptSync,
   timingSafeEqual,
 } from "node:crypto";
-import type { Request, RequestHandler } from "express";
+import { and, eq, isNull } from "drizzle-orm";
+import type { Request, RequestHandler, Response } from "express";
+import { db, studentAccountsTable, studentSessionsTable } from "@workspace/db";
 import { memoryStore, type StoredAuthSession } from "./attendanceStore";
+
+export interface AuthenticatedStudent {
+  id: string;
+  indexNumber: string;
+  fullName: string;
+  email: string;
+  department: string | null;
+}
 
 declare global {
   namespace Express {
     interface Request {
       userId?: string;
       authSession?: StoredAuthSession;
+      student?: AuthenticatedStudent;
     }
   }
 }
 
 const EPHEMERAL_SESSION_SECRET = randomBytes(32).toString("hex");
+const CONFIGURED_SESSION_SECRET = process.env.AUTH_SESSION_SECRET?.trim();
+export const AUTH_SESSION_COOKIE_NAME = "rollcallgo_session";
+const AUTH_SESSION_COOKIE_OPTIONS = {
+  httpOnly: true,
+  secure: process.env.NODE_ENV === "production",
+  sameSite: "lax" as const,
+  path: "/api",
+};
+
+if (
+  process.env.NODE_ENV === "production" &&
+  (!CONFIGURED_SESSION_SECRET || Buffer.byteLength(CONFIGURED_SESSION_SECRET) < 32)
+) {
+  throw new Error("AUTH_SESSION_SECRET must be configured with at least 32 bytes in production.");
+}
 
 function getSessionSecret(): string {
-  return process.env.AUTH_SESSION_SECRET?.trim() || EPHEMERAL_SESSION_SECRET;
+  return CONFIGURED_SESSION_SECRET || EPHEMERAL_SESSION_SECRET;
+}
+
+export function setAuthSessionCookie(
+  res: Response,
+  token: string,
+  maxAge: number,
+): void {
+  res.cookie(AUTH_SESSION_COOKIE_NAME, token, {
+    ...AUTH_SESSION_COOKIE_OPTIONS,
+    maxAge,
+  });
+}
+
+export function clearAuthSessionCookie(res: Response): void {
+  res.clearCookie(AUTH_SESSION_COOKIE_NAME, AUTH_SESSION_COOKIE_OPTIONS);
 }
 
 export function hashPassword(password: string): string {
@@ -53,6 +94,71 @@ function signTokenId(tokenId: string): string {
   return createHmac("sha256", getSessionSecret()).update(tokenId).digest("hex");
 }
 
+function getVerifiedTokenId(token: string): string | null {
+  const parts = token.split(".");
+  if (parts.length !== 2) return null;
+  const [tokenId, providedSig] = parts;
+  if (
+    !tokenId ||
+    !providedSig ||
+    !/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(tokenId)
+  ) {
+    return null;
+  }
+
+  const expectedSig = signTokenId(tokenId);
+  try {
+    const providedBuf = Buffer.from(providedSig, "hex");
+    const expectedBuf = Buffer.from(expectedSig, "hex");
+    if (providedBuf.length !== expectedBuf.length) return null;
+    if (!timingSafeEqual(providedBuf, expectedBuf)) return null;
+  } catch {
+    return null;
+  }
+  return tokenId;
+}
+
+export function hashEmailVerificationCode(
+  identity: string,
+  email: string,
+  code: string,
+): string {
+  return createHmac("sha256", getSessionSecret())
+    .update(`${identity.toUpperCase()}\0${email.toLowerCase()}\0${code}`)
+    .digest("hex");
+}
+
+export function verifyEmailVerificationCode(
+  identity: string,
+  email: string,
+  code: string,
+  storedHash: string,
+): boolean {
+  const expected = Buffer.from(storedHash, "hex");
+  const actual = Buffer.from(
+    hashEmailVerificationCode(identity, email, code),
+    "hex",
+  );
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
+}
+
+export function hashStudentVerificationCode(
+  indexNumber: string,
+  email: string,
+  code: string,
+): string {
+  return hashEmailVerificationCode(indexNumber, email, code);
+}
+
+export function verifyStudentVerificationCode(
+  indexNumber: string,
+  email: string,
+  code: string,
+  storedHash: string,
+): boolean {
+  return verifyEmailVerificationCode(indexNumber, email, code, storedHash);
+}
+
 export function issueSessionToken(
   sessionData: Omit<StoredAuthSession, "tokenId" | "expiresAt">,
   ttlMs = 8 * 60 * 60 * 1000,
@@ -64,25 +170,27 @@ export function issueSessionToken(
     expiresAt: Date.now() + ttlMs,
   };
   memoryStore.authSessions.set(tokenId, session);
+  memoryStore.persistSnapshot();
   const sig = signTokenId(tokenId);
   return `${tokenId}.${sig}`;
 }
 
-export function verifySessionToken(token: string): StoredAuthSession | null {
-  const parts = token.split(".");
-  if (parts.length !== 2) return null;
-  const [tokenId, providedSig] = parts;
-  if (!tokenId || !providedSig) return null;
+export async function issueStudentSessionToken(
+  studentId: string,
+  ttlMs = 8 * 60 * 60 * 1000,
+): Promise<string> {
+  const tokenId = randomUUID();
+  await db.insert(studentSessionsTable).values({
+    tokenId,
+    studentId,
+    expiresAt: new Date(Date.now() + ttlMs),
+  });
+  return `${tokenId}.${signTokenId(tokenId)}`;
+}
 
-  const expectedSig = signTokenId(tokenId);
-  try {
-    const providedBuf = Buffer.from(providedSig, "hex");
-    const expectedBuf = Buffer.from(expectedSig, "hex");
-    if (providedBuf.length !== expectedBuf.length) return null;
-    if (!timingSafeEqual(providedBuf, expectedBuf)) return null;
-  } catch {
-    return null;
-  }
+export function verifySessionToken(token: string): StoredAuthSession | null {
+  const tokenId = getVerifiedTokenId(token);
+  if (!tokenId) return null;
 
   const session = memoryStore.authSessions.get(tokenId);
   if (!session) return null;
@@ -91,6 +199,76 @@ export function verifySessionToken(token: string): StoredAuthSession | null {
     return null;
   }
   return session;
+}
+
+export async function verifyStudentSessionToken(
+  token: string,
+): Promise<{ session: StoredAuthSession; student: AuthenticatedStudent } | null> {
+  const tokenId = getVerifiedTokenId(token);
+  if (!tokenId) return null;
+
+  const [row] = await db
+    .select({
+      tokenId: studentSessionsTable.tokenId,
+      expiresAt: studentSessionsTable.expiresAt,
+      revokedAt: studentSessionsTable.revokedAt,
+      studentId: studentAccountsTable.id,
+      indexNumber: studentAccountsTable.indexNumber,
+      fullName: studentAccountsTable.fullName,
+      email: studentAccountsTable.email,
+      department: studentAccountsTable.department,
+      status: studentAccountsTable.status,
+    })
+    .from(studentSessionsTable)
+    .innerJoin(
+      studentAccountsTable,
+      eq(studentSessionsTable.studentId, studentAccountsTable.id),
+    )
+    .where(eq(studentSessionsTable.tokenId, tokenId))
+    .limit(1);
+
+  if (
+    !row ||
+    row.revokedAt ||
+    row.expiresAt.getTime() <= Date.now() ||
+    row.status !== "active"
+  ) {
+    return null;
+  }
+
+  return {
+    session: {
+      tokenId: row.tokenId,
+      userId: row.studentId,
+      email: row.email,
+      fullName: row.fullName,
+      role: "student",
+      expiresAt: row.expiresAt.getTime(),
+    },
+    student: {
+      id: row.studentId,
+      indexNumber: row.indexNumber,
+      fullName: row.fullName,
+      email: row.email,
+      department: row.department,
+    },
+  };
+}
+
+export async function revokeStudentSessionToken(token: string): Promise<boolean> {
+  const tokenId = getVerifiedTokenId(token);
+  if (!tokenId) return false;
+  const revoked = await db
+    .update(studentSessionsTable)
+    .set({ revokedAt: new Date() })
+    .where(
+      and(
+        eq(studentSessionsTable.tokenId, tokenId),
+        isNull(studentSessionsTable.revokedAt),
+      ),
+    )
+    .returning({ tokenId: studentSessionsTable.tokenId });
+  return revoked.length > 0;
 }
 
 export function revokeSessionToken(token: string): boolean {
@@ -112,9 +290,20 @@ export function revokeAllUserSessions(userId: string): number {
 
 export function extractBearerToken(req: Request): string | null {
   const authHeader = req.headers.authorization;
-  if (!authHeader) return null;
-  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
-  return match?.[1]?.trim() || null;
+  const match = authHeader ? /^Bearer\s+(.+)$/i.exec(authHeader.trim()) : null;
+  const bearerToken = match?.[1]?.trim();
+  if (bearerToken) return bearerToken;
+
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return null;
+  const cookiePrefix = `${AUTH_SESSION_COOKIE_NAME}=`;
+  for (const item of cookieHeader.split(";")) {
+    const cookie = item.trim();
+    if (cookie.startsWith(cookiePrefix)) {
+      return cookie.slice(cookiePrefix.length).trim() || null;
+    }
+  }
+  return null;
 }
 
 export function resolveRequestSession(req: Request): StoredAuthSession | null {
@@ -131,14 +320,37 @@ export function resolveRequestSession(req: Request): StoredAuthSession | null {
   return session;
 }
 
+export const requireStudent: RequestHandler = async (req, res, next) => {
+  const token = extractBearerToken(req);
+  if (!token) {
+    res.status(401).json({ error: "Student sign-in required." });
+    return;
+  }
+
+  const authenticated = await verifyStudentSessionToken(token);
+  if (!authenticated) {
+    res.status(401).json({ error: "Student session is invalid or expired." });
+    return;
+  }
+
+  req.authSession = authenticated.session;
+  req.userId = authenticated.student.id;
+  req.student = authenticated.student;
+  next();
+};
+
 export const requireAdmin: RequestHandler = (req, res, next) => {
   const session = resolveRequestSession(req);
   if (!session) {
     res.status(401).json({ error: "Administrator sign-in required." });
     return;
   }
-  if (session.role !== "super_admin" && session.role !== "department_admin") {
-    res.status(403).json({ error: "Administrator privileges required for this route." });
+  if (
+    session.role !== "super_admin" ||
+    session.userId !== "admin_super_1" ||
+    session.email.trim().toLowerCase() !== "admin@school.edu.gh"
+  ) {
+    res.status(403).json({ error: "Only the Super Admin account can access administrator routes." });
     return;
   }
   req.userId = session.userId;
@@ -176,9 +388,17 @@ export function getAdminDepartmentScope(req: Request): string[] | null {
 }
 
 const EPHEMERAL_CODE_SECRET = randomBytes(32).toString("hex");
+const CONFIGURED_CODE_SECRET = process.env.SESSION_SECRET?.trim();
+
+if (
+  process.env.NODE_ENV === "production" &&
+  (!CONFIGURED_CODE_SECRET || Buffer.byteLength(CONFIGURED_CODE_SECRET) < 32)
+) {
+  throw new Error("SESSION_SECRET must be configured with at least 32 bytes in production.");
+}
 
 export function getSessionCodeSecret(): string {
-  return process.env.SESSION_SECRET?.trim() || EPHEMERAL_CODE_SECRET;
+  return CONFIGURED_CODE_SECRET || EPHEMERAL_CODE_SECRET;
 }
 
 export function encodeBase32(bytes: Buffer): string {
@@ -233,5 +453,50 @@ export function verifySessionCode(
   if (cleanInput.length < 4) return false;
   const validCodes = getValidSessionCodes(sessionId, codeMode, rotateSec);
   return validCodes.some((code) => code === cleanInput);
+}
+
+export function verifySessionQrPayload(
+  payload: string,
+  expectedSessionId: string,
+  codeMode: "rotating" | "static",
+  rotateSec = 45,
+): boolean {
+  let decoded: string;
+  try {
+    decoded = Buffer.from(payload, "base64url").toString("utf8");
+  } catch {
+    return false;
+  }
+
+  const [sessionId, intervalText, providedSignature, ...extra] = decoded.split("|");
+  if (
+    extra.length > 0 ||
+    sessionId !== expectedSessionId ||
+    !/^\d+$/.test(intervalText ?? "") ||
+    !/^[0-9a-f]{32}$/i.test(providedSignature ?? "")
+  ) {
+    return false;
+  }
+
+  const interval = Number(intervalText);
+  const rotateMs = (rotateSec || 45) * 1_000;
+  const currentInterval = Math.floor(Date.now() / rotateMs);
+  if (
+    codeMode === "static"
+      ? interval !== 0
+      : interval !== currentInterval && interval !== currentInterval - 1
+  ) {
+    return false;
+  }
+
+  const signatureInput =
+    codeMode === "static" ? `${sessionId}|static` : `${sessionId}|${interval}`;
+  const expectedSignature = createHmac("sha256", getSessionCodeSecret())
+    .update(signatureInput)
+    .digest("hex")
+    .slice(0, 32);
+  const provided = Buffer.from(providedSignature, "hex");
+  const expected = Buffer.from(expectedSignature, "hex");
+  return provided.length === expected.length && timingSafeEqual(provided, expected);
 }
 

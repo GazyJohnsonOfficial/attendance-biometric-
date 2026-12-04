@@ -28,7 +28,6 @@ class _S12DisputeClaimScreenState extends State<S12DisputeClaimScreen> {
   );
   bool _isSubmitting = false;
   bool _claimSubmitted = false;
-  String? _errorMessage;
 
   @override
   void dispose() {
@@ -36,16 +35,19 @@ class _S12DisputeClaimScreenState extends State<S12DisputeClaimScreen> {
     super.dispose();
   }
 
-  void _submitClaim() async {
+  Future<void> _submitClaim() async {
     final reason = _reasonController.text.trim();
     if (reason.isEmpty) {
-      setState(() => _errorMessage = 'Please explain your identity claim.');
+      await showAppErrorDialog(
+        context,
+        title: 'Claim details required',
+        message: 'Please explain your identity claim.',
+      );
       return;
     }
 
     setState(() {
       _isSubmitting = true;
-      _errorMessage = null;
     });
 
     try {
@@ -57,8 +59,13 @@ class _S12DisputeClaimScreenState extends State<S12DisputeClaimScreen> {
       );
       setState(() => _claimSubmitted = true);
     } catch (e) {
-      setState(
-          () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      await showAppErrorDialog(
+        context,
+        title: 'Claim could not be submitted',
+        message: e.toString().replaceAll('Exception: ', ''),
+      );
     } finally {
       if (mounted) setState(() => _isSubmitting = false);
     }
@@ -194,15 +201,6 @@ class _S12DisputeClaimScreenState extends State<S12DisputeClaimScreen> {
 
                     const SizedBox(height: 16),
 
-                    if (_errorMessage != null) ...[
-                      AppErrorState(
-                        title: 'Claim could not be submitted',
-                        message: _errorMessage!,
-                        onAction: () => setState(() => _errorMessage = null),
-                      ),
-                      const SizedBox(height: 16),
-                    ],
-
                     if (!_claimSubmitted) ...[
                       // Claim Input Card
                       Container(
@@ -314,6 +312,15 @@ class _S12DisputeClaimScreenState extends State<S12DisputeClaimScreen> {
                             fontWeight: FontWeight.w600,
                           ),
                         ),
+                      ),
+                      const SizedBox(height: 4),
+                      TextButton(
+                        onPressed: () =>
+                            Navigator.of(context).pushNamedAndRemoveUntil(
+                          '/login',
+                          (route) => false,
+                        ),
+                        child: const Text('Already registered? Go to Sign In'),
                       ),
                     ] else ...[
                       // Submitted Confirmation Card

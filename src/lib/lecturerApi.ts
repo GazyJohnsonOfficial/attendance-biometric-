@@ -1,9 +1,16 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { customFetch } from '@/api-client-react/custom-fetch';
+import { useEffect, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  getGetReviewQueueQueryKey,
+  getGetSessionCodeQueryKey,
+  getGetSessionQueryKey,
+} from '@workspace/api-client-react';
+import { ApiError, customFetch, customFetchResponse } from '@/api-client-react/custom-fetch';
 import type {
   ClassItem,
   ClassReport,
   RosterResponse,
+  RosterRowInput,
   SessionItem,
 } from '@workspace/api-client-react';
 
@@ -24,14 +31,38 @@ export interface RegisterLecturerInput {
   email: string;
   phone: string;
   departments: string[];
-  password?: string;
+  password: string;
 }
+
+export interface EmailDeliverySummary {
+  status: 'sent' | 'partial' | 'failed' | 'not_configured' | 'no_recipients';
+  sent: number;
+  failed: number;
+  error?: string;
+}
+
+export type RosterResponseWithEmail = RosterResponse & {
+  emailDelivery?: EmailDeliverySummary;
+};
+
+export interface LecturerRegistrationOptions {
+  items: string[];
+  allowedDomains: string[];
+  allowPersonalEmails: boolean;
+}
+
+export interface LecturerRegistrationStartResponse {
+  challengeId: string;
+  message: string;
+  previewVerificationCode?: string;
+}
+
+export const lecturerRegistrationDepartmentsKey = ['lecturer-registration-departments'] as const;
 
 export interface AuthStatusResponse {
   hasEnvAdminPasscode: boolean;
   adminPasswordConfigured: boolean;
   previewDemoAvailable: boolean;
-  claimedAdminEmail: string | null;
 }
 
 export interface AuthUserPayload {
@@ -208,7 +239,7 @@ export interface SessionActivityEvent {
 
 export interface LecturerNotificationItem {
   id: string;
-  type: 'unfinalised_session' | 'dispute' | 'photo_request' | 'reference_request';
+  type: 'unfinalised_session' | 'dispute' | 'photo_request' | 'reference_request' | 'announcement';
   title: string;
   detail: string;
   tone: 'warning' | 'success' | 'neutral';
@@ -228,15 +259,17 @@ export const lecturerKeys = {
     ['/api/classes', classId, 'reports', 'summary', threshold] as const,
 };
 
-export function useLecturerNotifications() {
+export function useLecturerNotifications(refetchInterval?: number | false) {
   return useQuery({
     queryKey: lecturerKeys.notifications,
     queryFn: () => customFetch<LecturerNotificationItem[]>('/api/lecturer/notifications'),
+    refetchInterval,
   });
 }
 
 export function useCopyClass() {
   return useMutation({
+    meta: { suppressActionErrorToast: true },
     mutationFn: ({
       classId,
       semester,
@@ -265,6 +298,7 @@ export function useLecturerProfile() {
 
 export function useUpdateLecturerProfile() {
   return useMutation({
+    meta: { suppressActionErrorToast: true },
     mutationFn: (data: Partial<Omit<LecturerProfile, 'userId' | 'reviewStatus' | 'emailVerified'>>) =>
       customFetch<LecturerProfile>('/api/lecturer/profile', {
         method: 'PATCH',
@@ -275,11 +309,33 @@ export function useUpdateLecturerProfile() {
 
 export function useRegisterLecturer() {
   return useMutation({
+    meta: { suppressActionErrorToast: true },
     mutationFn: (data: RegisterLecturerInput) =>
-      customFetch<LecturerProfile>('/api/lecturer/register', {
+      customFetch<LecturerRegistrationStartResponse>('/api/lecturer/register', {
         method: 'POST',
         body: JSON.stringify(data),
       }),
+  });
+}
+
+export function useVerifyLecturerRegistration() {
+  return useMutation({
+    meta: { suppressActionErrorToast: true },
+    mutationFn: (data: { challengeId: string; code: string }) =>
+      customFetch<AuthLoginSuccessResponse>('/api/lecturer/register/verify', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+  });
+}
+
+export function useRegistrationDepartments() {
+  return useQuery({
+    queryKey: lecturerRegistrationDepartmentsKey,
+    queryFn: () =>
+      customFetch<LecturerRegistrationOptions>('/api/lecturer/register/departments'),
+    retry: (failureCount, error) =>
+      !(error instanceof ApiError && error.status < 500) && failureCount < 2,
   });
 }
 
@@ -329,6 +385,7 @@ export function useLearnedAcademic() {
 
 export function useSubmitReferenceRequest() {
   return useMutation({
+    meta: { suppressActionErrorToast: true },
     mutationFn: (payload: {
       type: 'course' | 'location';
       departmentName?: string;
@@ -358,10 +415,15 @@ export function useAllClasses(includeArchived: boolean) {
   });
 }
 
-export function useAllSessions() {
+export function useAllSessions(includeArchived = false) {
   return useQuery({
-    queryKey: lecturerKeys.allSessions,
-    queryFn: () => customFetch<GlobalSessionItem[]>('/api/sessions'),
+    queryKey: includeArchived
+      ? [...lecturerKeys.allSessions, { includeArchived }]
+      : lecturerKeys.allSessions,
+    queryFn: () =>
+      customFetch<GlobalSessionItem[]>(
+        includeArchived ? '/api/sessions?includeArchived=true' : '/api/sessions',
+      ),
   });
 }
 
@@ -373,8 +435,32 @@ export function useClassIdentity(classId: string, enabled: boolean) {
   });
 }
 
+export function useStudentPortrait(
+  classId: string,
+  indexNumber: string,
+  enabled: boolean,
+) {
+  return useQuery({
+    queryKey: [...lecturerKeys.identity(classId), 'portrait', indexNumber],
+    queryFn: async () => {
+      try {
+        return await customFetch<Blob>(
+          `/api/classes/${classId}/students/${encodeURIComponent(indexNumber)}/portrait`,
+          { responseType: 'blob' },
+        );
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+    enabled,
+    gcTime: 0,
+  });
+}
+
 export function useAddStudent() {
   return useMutation({
+    meta: { suppressActionErrorToast: true },
     mutationFn: ({
       classId,
       data,
@@ -382,15 +468,32 @@ export function useAddStudent() {
       classId: string;
       data: { fullName: string; indexNumber: string; email: string; phone?: string | null };
     }) =>
-      customFetch<RosterResponse>(`/api/classes/${classId}/students`, {
+      customFetch<RosterResponseWithEmail>(`/api/classes/${classId}/students`, {
         method: 'POST',
         body: JSON.stringify(data),
       }),
   });
 }
 
+export function useCommitRoster() {
+  return useMutation({
+    mutationFn: ({
+      classId,
+      rows,
+    }: {
+      classId: string;
+      rows: RosterRowInput[];
+    }) =>
+      customFetch<RosterResponseWithEmail>(`/api/classes/${classId}/roster/commit`, {
+        method: 'POST',
+        body: JSON.stringify({ rows }),
+      }),
+  });
+}
+
 export function useUpdateStudent() {
   return useMutation({
+    meta: { suppressActionErrorToast: true },
     mutationFn: ({
       classId,
       indexNumber,
@@ -416,37 +519,6 @@ export function useRemoveStudent() {
       customFetch<RosterResponse>(
         `/api/classes/${classId}/students/${encodeURIComponent(indexNumber)}`,
         { method: 'DELETE' },
-      ),
-  });
-}
-
-export function useConfirmStudentPhoto() {
-  return useMutation({
-    mutationFn: ({ classId, indexNumber }: { classId: string; indexNumber: string }) =>
-      customFetch<RosterResponse>(
-        `/api/classes/${classId}/students/${encodeURIComponent(indexNumber)}/confirm`,
-        { method: 'POST' },
-      ),
-  });
-}
-
-export function useDisputeStudentPhoto() {
-  return useMutation({
-    mutationFn: ({
-      classId,
-      indexNumber,
-      reason,
-    }: {
-      classId: string;
-      indexNumber: string;
-      reason: string;
-    }) =>
-      customFetch<RosterResponse>(
-        `/api/classes/${classId}/students/${encodeURIComponent(indexNumber)}/dispute`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ reason }),
-        },
       ),
   });
 }
@@ -488,13 +560,107 @@ export function useClassReportThreshold(classId: string, threshold: number) {
   });
 }
 
-export function useSessionActivity(sessionId: string, refetchInterval?: number) {
+export function useSessionActivity(
+  sessionId: string,
+  refetchInterval?: number | false,
+) {
   return useQuery({
     queryKey: lecturerKeys.sessionActivity(sessionId),
     queryFn: () => customFetch<SessionActivityEvent[]>(`/api/sessions/${sessionId}/activity`),
     enabled: Boolean(sessionId),
     refetchInterval,
   });
+}
+
+export function useSessionLiveEvents(sessionId: string, enabled = true): boolean {
+  const queryClient = useQueryClient();
+  const [connected, setConnected] = useState(false);
+
+  useEffect(() => {
+    if (!enabled || !sessionId) {
+      setConnected(false);
+      return undefined;
+    }
+
+    let active = true;
+    let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+    let controller: AbortController | undefined;
+    let hasLoggedError = false;
+
+    const invalidateSessionQueries = () => {
+      void queryClient.invalidateQueries({ queryKey: getGetSessionQueryKey(sessionId) });
+      void queryClient.invalidateQueries({ queryKey: getGetSessionCodeQueryKey(sessionId) });
+      void queryClient.invalidateQueries({ queryKey: getGetReviewQueueQueryKey(sessionId) });
+      void queryClient.invalidateQueries({ queryKey: lecturerKeys.sessionActivity(sessionId) });
+    };
+
+    const connect = async () => {
+      while (active) {
+        controller = new AbortController();
+        try {
+          const response = await customFetchResponse(
+            `/api/sessions/${sessionId}/live`,
+            {
+              headers: { Accept: 'text/event-stream' },
+              signal: controller.signal,
+            },
+          );
+          if (!response.ok) {
+            throw new Error(`Session live updates returned HTTP ${response.status}.`);
+          }
+          if (!response.body) {
+            throw new Error('Session live updates are unavailable in this browser.');
+          }
+
+          setConnected(true);
+          hasLoggedError = false;
+          invalidateSessionQueries();
+
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+          while (active) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+
+            let boundary = buffer.search(/\r?\n\r?\n/);
+            while (boundary !== -1) {
+              const event = buffer.slice(0, boundary);
+              const separator = buffer.slice(boundary).match(/^\r?\n\r?\n/)?.[0] ?? '\n\n';
+              buffer = buffer.slice(boundary + separator.length);
+              if (/^event:\s*refresh\s*$/m.test(event)) {
+                invalidateSessionQueries();
+              }
+              boundary = buffer.search(/\r?\n\r?\n/);
+            }
+          }
+        } catch (error) {
+          if (active && !controller?.signal.aborted && !hasLoggedError) {
+            console.error('Session live updates disconnected; polling fallback remains active.', error);
+            hasLoggedError = true;
+          }
+        } finally {
+          if (active) setConnected(false);
+        }
+
+        if (active) {
+          await new Promise<void>((resolve) => {
+            reconnectTimer = setTimeout(resolve, 3000);
+          });
+        }
+      }
+    };
+
+    void connect();
+    return () => {
+      active = false;
+      controller?.abort();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+    };
+  }, [enabled, queryClient, sessionId]);
+
+  return connected;
 }
 
 export interface BulkDecideRecordsInput {
@@ -518,6 +684,7 @@ export function bulkDecideRecords({
 
 export function useBulkDecideRecords() {
   return useMutation({
+    meta: { suppressActionErrorToast: true },
     mutationFn: bulkDecideRecords,
   });
 }

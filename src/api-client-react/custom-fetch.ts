@@ -326,41 +326,25 @@ export async function customFetch<T = unknown>(
   input: RequestInfo | URL,
   options: CustomFetchOptions = {},
 ): Promise<T> {
-  input = applyBaseUrl(input);
   const { responseType = "auto", headers: headersInit, ...init } = options;
-
   const method = resolveMethod(input, init.method);
-
-  if (init.body != null && (method === "GET" || method === "HEAD")) {
-    throw new TypeError(`customFetch: ${method} requests cannot have a body.`);
-  }
-
-  const headers = mergeHeaders(isRequest(input) ? input.headers : undefined, headersInit);
-
-  if (
-    typeof init.body === "string" &&
-    !headers.has("content-type") &&
-    looksLikeJson(init.body)
-  ) {
-    headers.set("content-type", "application/json");
-  }
+  const headers = mergeHeaders(
+    isRequest(input) ? input.headers : undefined,
+    headersInit,
+  );
 
   if (responseType === "json" && !headers.has("accept")) {
     headers.set("accept", DEFAULT_JSON_ACCEPT);
   }
 
-  // Attach bearer token when an auth getter is configured and no
-  // Authorization header has been explicitly provided.
-  if (_authTokenGetter && !headers.has("authorization")) {
-    const token = await _authTokenGetter();
-    if (token) {
-      headers.set("authorization", `Bearer ${token}`);
-    }
-  }
-
-  const requestInfo = { method, url: resolveUrl(input) };
-
-  const response = await fetch(input, { ...init, method, headers });
+  const requestInput = applyBaseUrl(input);
+  const resolvedUrl = resolveUrl(requestInput);
+  const response = await customFetchResponse(requestInput, {
+    ...init,
+    method,
+    headers,
+  });
+  const requestInfo = { method, url: resolvedUrl };
 
   if (!response.ok) {
     const errorData = await parseErrorBody(response, method);
@@ -368,4 +352,42 @@ export async function customFetch<T = unknown>(
   }
 
   return (await parseSuccessBody(response, responseType, requestInfo)) as T;
+}
+
+export async function customFetchResponse(
+  input: RequestInfo | URL,
+  options: RequestInit = {},
+): Promise<Response> {
+  input = applyBaseUrl(input);
+  const method = resolveMethod(input, options.method);
+
+  if (options.body != null && (method === "GET" || method === "HEAD")) {
+    throw new TypeError(`customFetchResponse: ${method} requests cannot have a body.`);
+  }
+
+  const headers = mergeHeaders(
+    isRequest(input) ? input.headers : undefined,
+    options.headers,
+  );
+  if (
+    typeof options.body === "string" &&
+    !headers.has("content-type") &&
+    looksLikeJson(options.body)
+  ) {
+    headers.set("content-type", "application/json");
+  }
+
+  if (_authTokenGetter && !headers.has("authorization")) {
+    const token = await _authTokenGetter();
+    if (token) {
+      headers.set("authorization", `Bearer ${token}`);
+    }
+  }
+
+  return fetch(input, {
+    ...options,
+    credentials: options.credentials ?? (isRequest(input) ? input.credentials : "same-origin"),
+    method,
+    headers,
+  });
 }

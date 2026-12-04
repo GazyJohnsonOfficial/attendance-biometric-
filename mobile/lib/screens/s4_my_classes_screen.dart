@@ -7,9 +7,10 @@ import '../widgets/error_result.dart';
 import '../widgets/floating_pill_nav.dart';
 import 's5_photo_request_screen.dart';
 import 's6_join_session_screen.dart';
+import 'class_details_screen.dart';
+import 'notifications_screen.dart';
 import 's9_history_screen.dart';
 import 's11_profile_screen.dart';
-import 's12_dispute_claim_screen.dart';
 
 class S4MyClassesScreen extends StatefulWidget {
   final ApiService api;
@@ -27,44 +28,82 @@ class S4MyClassesScreen extends StatefulWidget {
   State<S4MyClassesScreen> createState() => _S4MyClassesScreenState();
 }
 
-class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
+class _S4MyClassesScreenState extends State<S4MyClassesScreen>
+    with WidgetsBindingObserver {
   int _selectedTabIndex = 0;
   int _viewMode =
       0; // 0 = Summary (Image 1), 1 = My Space / Schedule (Image 4/5)
   List<EnrolledClass> _classes = [];
   List<AttendanceHistoryRecord> _records = [];
   List<PendingPhotoRequest> _pendingPhotoRequests = [];
+  List<Map<String, dynamic>> _announcements = [];
+  String? _announcementsError;
   int _attendedCount = 0;
   int _absentCount = 0;
   bool _isLoading = true;
   String? _loadError;
   Timer? _clockTimer;
+  StreamSubscription<dynamic>? _pushSubscription;
   DateTime _now = DateTime.now();
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadData();
+    _pushSubscription = widget.api.foregroundPushMessages.listen((message) {
+      _loadData(showLoading: false);
+      if (!mounted) return;
+      final title = message.notification?.title;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            title?.trim().isNotEmpty == true
+                ? title!
+                : 'Rollcallgo has a classroom update.',
+          ),
+        ),
+      );
+    });
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      if (mounted) setState(() => _now = DateTime.now());
+      if (!mounted) return;
+      setState(() => _now = DateTime.now());
+      _loadData(showLoading: false);
     });
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
+    _pushSubscription?.cancel();
     super.dispose();
   }
 
-  void _loadData() async {
-    setState(() {
-      _isLoading = true;
-      _loadError = null;
-    });
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadData(showLoading: false);
+    }
+  }
+
+  Future<void> _loadData({bool showLoading = true}) async {
+    if (showLoading) {
+      setState(() {
+        _isLoading = true;
+        _loadError = null;
+      });
+    }
     try {
-      final summary = await widget.api.getMyClassesSummary(widget.studentIndex);
-      final history =
-          await widget.api.getAttendanceHistory(widget.studentIndex);
+      final summary = await widget.api.getMyClassesSummary();
+      final history = await widget.api.getAttendanceHistory();
+      var announcements = <Map<String, dynamic>>[];
+      String? announcementsError;
+      try {
+        announcements = await widget.api.getInstitutionalAnnouncements();
+      } catch (error) {
+        announcementsError = error.toString().replaceAll('Exception: ', '');
+      }
       final records = (history['records'] as List? ?? [])
           .map((r) => AttendanceHistoryRecord.fromJson(r))
           .toList();
@@ -74,16 +113,22 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
         _classes = summary['classes'] as List<EnrolledClass>;
         _pendingPhotoRequests =
             summary['pendingPhotoRequests'] as List<PendingPhotoRequest>;
+        _announcements = announcements;
+        _announcementsError = announcementsError;
         _records = records;
         _attendedCount = records
             .where((r) => r.status == 'present' || r.status == 'late')
             .length;
         _absentCount = records.where((r) => r.status == 'absent').length;
-        _isLoading = false;
+        if (showLoading) _isLoading = false;
       });
     } catch (e) {
       if (!mounted) return;
       final message = e.toString().replaceAll('Exception: ', '');
+      if (!showLoading) {
+        debugPrint('Background student dashboard refresh failed: $message');
+        return;
+      }
       setState(() {
         _isLoading = false;
         _loadError = message;
@@ -207,9 +252,12 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
     final name = _effectiveUser?.fullName.trim() ?? '';
     if (name.isNotEmpty) {
       final parts = name.split(' ').where((p) => p.isNotEmpty).toList();
-      if (parts.length >= 2)
+      if (parts.length >= 2) {
         return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
-      if (parts.isNotEmpty) return parts[0][0].toUpperCase();
+      }
+      if (parts.isNotEmpty) {
+        return parts[0][0].toUpperCase();
+      }
     }
     return widget.studentIndex.length >= 2
         ? widget.studentIndex
@@ -220,8 +268,9 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
 
   EnrolledClass? get _openClass {
     for (final c in _classes) {
-      if (c.activeSession != null && c.activeSession!.status == 'open')
+      if (c.activeSession != null && c.activeSession!.status == 'open') {
         return c;
+      }
     }
     return null;
   }
@@ -253,24 +302,10 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
       return;
     }
     if (index == 2) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (_) => S12DisputeClaimScreen(
-            api: widget.api,
-            indexNumber: widget.studentIndex,
-            email: _effectiveUser?.email ?? '',
-            fullName: _fullName,
-          ),
-        ),
-      );
-      return;
-    }
-    if (index == 3) {
       setState(() => _selectedTabIndex = 1);
       return;
     }
-    if (index == 4) {
+    if (index == 3) {
       setState(() => _selectedTabIndex = 2);
       return;
     }
@@ -365,10 +400,18 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
                             // Right actions: Bell with red dot + Avatar
                             GestureDetector(
                               onTap: () {
-                                if (_pendingPhotoRequests.isNotEmpty) {
-                                  _openPhotoRequest(
-                                      _pendingPhotoRequests.first);
-                                }
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => NotificationsScreen(
+                                      announcements: _announcements,
+                                      announcementError: _announcementsError,
+                                      pendingPhotoRequests:
+                                          _pendingPhotoRequests,
+                                      onPhotoRequestTap: _openPhotoRequest,
+                                    ),
+                                  ),
+                                );
                               },
                               child: Container(
                                 width: 44,
@@ -383,7 +426,8 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
                                   children: [
                                     const Icon(Icons.notifications_none_rounded,
                                         color: kAppTextDark, size: 22),
-                                    if (_pendingPhotoRequests.isNotEmpty)
+                                    if (_pendingPhotoRequests.isNotEmpty ||
+                                        _announcements.isNotEmpty)
                                       Positioned(
                                         right: 11,
                                         top: 11,
@@ -662,6 +706,69 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
                             ),
                           ],
 
+                          if (_announcementsError != null) ...[
+                            const SizedBox(height: 14),
+                            Text(
+                              'Announcements could not load: $_announcementsError',
+                              style: const TextStyle(
+                                color: Color(0xFFB91C1C),
+                                fontSize: 12,
+                              ),
+                            ),
+                          ],
+                          if (_announcements.isNotEmpty) ...[
+                            const SizedBox(height: 18),
+                            const Row(
+                              children: [
+                                Icon(Icons.campaign_outlined,
+                                    color: kAppGreen, size: 20),
+                                SizedBox(width: 8),
+                                Text(
+                                  'Institutional announcements',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: kAppTextDark,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            ..._announcements.take(3).map((announcement) {
+                              return Container(
+                                margin: const EdgeInsets.only(bottom: 10),
+                                padding: const EdgeInsets.all(14),
+                                decoration: BoxDecoration(
+                                  color: kAppCardWhite,
+                                  borderRadius: BorderRadius.circular(16),
+                                  boxShadow: kCardShadow,
+                                ),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      announcement['title']?.toString() ?? '',
+                                      style: const TextStyle(
+                                        color: kAppTextDark,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      announcement['message']?.toString() ?? '',
+                                      style: const TextStyle(
+                                        color: kAppTextMuted,
+                                        fontSize: 12,
+                                        height: 1.4,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              );
+                            }),
+                          ],
+
                           const SizedBox(height: 24),
 
                           // ── Request Status Section (Exact Match Image 1) ────────
@@ -679,7 +786,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
                                 ),
                               ),
                               GestureDetector(
-                                onTap: () => _onNavTap(3),
+                                onTap: () => _onNavTap(2),
                                 child: const Text('See All',
                                     style: TextStyle(
                                         fontSize: 13,
@@ -736,37 +843,26 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
                           if (_classes.isEmpty)
                             _EmptyClassesCard()
                           else
-                            GridView.builder(
+                            ListView.separated(
                               shrinkWrap: true,
                               physics: const NeverScrollableScrollPhysics(),
                               itemCount: _classes.length,
-                              gridDelegate:
-                                  const SliverGridDelegateWithFixedCrossAxisCount(
-                                crossAxisCount: 2,
-                                mainAxisSpacing: 12,
-                                crossAxisSpacing: 12,
-                                childAspectRatio: 0.90,
-                              ),
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 12),
                               itemBuilder: (context, index) {
                                 final cls = _classes[index];
                                 return _TaskCard(
                                   cls: cls,
-                                  onTap: cls.activeSession != null &&
-                                          cls.activeSession!.status == 'open'
-                                      ? () => Navigator.push(
-                                            context,
-                                            MaterialPageRoute(
-                                              builder: (_) =>
-                                                  S6JoinSessionScreen(
-                                                api: widget.api,
-                                                enrolledClass: cls,
-                                                studentIndex:
-                                                    widget.studentIndex,
-                                                onTabChanged: _onNavTap,
-                                              ),
-                                            ),
-                                          )
-                                      : null,
+                                  onTap: () => Navigator.push(
+                                    context,
+                                    MaterialPageRoute(
+                                      builder: (_) => ClassDetailsScreen(
+                                        api: widget.api,
+                                        enrolledClass: cls,
+                                        studentIndex: widget.studentIndex,
+                                      ),
+                                    ),
+                                  ),
                                 );
                               },
                             ),
@@ -803,7 +899,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen> {
                           _FirstStepCard(
                             icon: Icons.check_rounded,
                             title: 'My attendance records',
-                            onTap: () => _onNavTap(3),
+                            onTap: () => _onNavTap(2),
                           ),
                           const SizedBox(height: 24),
                           const Text(
@@ -977,91 +1073,164 @@ class _TaskCard extends StatelessWidget {
           borderRadius: BorderRadius.circular(20),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
+            padding: const EdgeInsets.all(16),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                // Top row: icon + pill badge
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    Icon(
-                      isOpen
-                          ? Icons.laptop_chromebook_rounded
-                          : Icons.menu_book_rounded,
-                      size: 20,
-                      color: kAppTextDark,
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: isOpen
-                            ? const Color(0xFFFEF3C7)
-                            : const Color(0xFFF3F4F6),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Text(
-                        isOpen ? 'Open now' : 'Scheduled',
-                        style: TextStyle(
-                          fontSize: 10.5,
-                          fontWeight: FontWeight.w600,
-                          color:
-                              isOpen ? const Color(0xFFD97706) : kAppTextMuted,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '${cls.courseCode} · ${cls.courseTitle}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 13.5,
-                    fontWeight: FontWeight.w700,
-                    color: kAppTextDark,
-                    height: 1.25,
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: isOpen
+                        ? const Color(0xFFFEF3C7)
+                        : const Color(0xFFF3F4F6),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: Icon(
+                    isOpen
+                        ? Icons.laptop_chromebook_rounded
+                        : Icons.menu_book_rounded,
+                    color: isOpen ? const Color(0xFFD97706) : kAppTextDark,
+                    size: 21,
                   ),
                 ),
-                const SizedBox(height: 6),
-                Text(
-                  isOpen
-                      ? cls.activeSession!.venue
-                      : '${cls.department}\n${cls.semester}',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                      fontSize: 11, color: kAppTextMuted, height: 1.3),
-                ),
-                const Spacer(),
-                // Bottom row: icons/avatars
-                Row(
-                  children: [
-                    const Icon(Icons.article_outlined,
-                        size: 14, color: kAppTextMuted),
-                    const SizedBox(width: 3),
-                    Text('${cls.level}',
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              cls.courseCode,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: kAppGreen,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            decoration: BoxDecoration(
+                              color: isOpen
+                                  ? const Color(0xFFFEF3C7)
+                                  : const Color(0xFFF3F4F6),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Text(
+                              isOpen
+                                  ? 'Open now'
+                                  : cls.scheduledSession != null
+                                      ? 'Upcoming'
+                                      : 'No session',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: isOpen
+                                    ? const Color(0xFFD97706)
+                                    : kAppTextMuted,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 5),
+                      Text(
+                        cls.courseTitle,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontSize: 11, color: kAppTextMuted)),
-                    const SizedBox(width: 10),
-                    const Icon(Icons.chat_bubble_outline_rounded,
-                        size: 13, color: kAppTextMuted),
-                    const SizedBox(width: 3),
-                    const Text('2',
-                        style: TextStyle(fontSize: 11, color: kAppTextMuted)),
-                    const Spacer(),
-                    if (isOpen)
-                      const Icon(Icons.touch_app_outlined,
-                          size: 16, color: kAppGreen),
-                  ],
+                          color: kAppTextDark,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          height: 1.25,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      _ClassCardDetail(
+                        icon: Icons.person_outline_rounded,
+                        label: cls.lecturerName.isEmpty
+                            ? 'Lecturer not listed'
+                            : cls.lecturerName,
+                      ),
+                      const SizedBox(height: 6),
+                      _ClassCardDetail(
+                        icon: Icons.account_balance_outlined,
+                        label: cls.department.isEmpty
+                            ? 'Department not provided'
+                            : cls.department,
+                      ),
+                      const SizedBox(height: 8),
+                      _ClassCardDetail(
+                        icon: Icons.calendar_month_outlined,
+                        label: cls.academicYear.isEmpty
+                            ? 'Academic year not provided'
+                            : 'Academic year: ${cls.academicYear}',
+                      ),
+                      const SizedBox(height: 6),
+                      _ClassCardDetail(
+                        icon: Icons.school_outlined,
+                        label: '${cls.semester} · Level ${cls.level}',
+                      ),
+                      if (isOpen) ...[
+                        const SizedBox(height: 6),
+                        _ClassCardDetail(
+                          icon: Icons.location_on_outlined,
+                          label: cls.activeSession!.venue,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                const Padding(
+                  padding: EdgeInsets.only(top: 12),
+                  child: Icon(
+                    Icons.chevron_right_rounded,
+                    size: 20,
+                    color: kAppTextMuted,
+                  ),
                 ),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+class _ClassCardDetail extends StatelessWidget {
+  final IconData icon;
+  final String label;
+
+  const _ClassCardDetail({required this.icon, required this.label});
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Icon(icon, size: 14, color: kAppTextMuted),
+        const SizedBox(width: 5),
+        Expanded(
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: kAppTextMuted,
+              fontSize: 11.5,
+              height: 1.2,
+            ),
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1140,7 +1309,7 @@ class _EmptyClassesCard extends StatelessWidget {
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
           SizedBox(height: 6),
           Text(
-            'You are not in any class yet. Contact your lecturer.',
+            'Classes appear here when a lecturer adds your matching name and index number to a roster. Check that your index number is typed correctly, including O and 0.',
             textAlign: TextAlign.center,
             style: TextStyle(color: kAppTextMuted, fontSize: 13, height: 1.4),
           ),

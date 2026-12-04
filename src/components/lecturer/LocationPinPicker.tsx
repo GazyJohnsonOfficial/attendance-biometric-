@@ -23,7 +23,7 @@ const DEFAULT_LNG = -1.7831;
 function createPinIcon() {
   return L.divIcon({
     className: 'custom-leaflet-pin',
-    html: `<div style="width:28px;height:28px;border-radius:9999px;background:#2c7a6b;border:3px solid #ffffff;box-shadow:0 4px 12px rgba(24,38,48,0.35);display:grid;place-items:center;"><div style="width:8px;height:8px;border-radius:9999px;background:#f5c556;"></div></div>`,
+    html: `<div style="width:28px;height:28px;border-radius:9999px;background:#6558d9;border:3px solid #ffffff;box-shadow:0 4px 12px rgba(24,38,48,0.35);display:grid;place-items:center;"><div style="width:8px;height:8px;border-radius:9999px;background:#ffffff;"></div></div>`,
     iconSize: [28, 28],
     iconAnchor: [14, 14],
   });
@@ -63,8 +63,8 @@ export function LocationPinPicker({ value, radiusM, onChange }: Props) {
 
     const circle = L.circle([lat, lng], {
       radius: radiusM,
-      color: '#2c7a6b',
-      fillColor: '#2c7a6b',
+      color: '#6558d9',
+      fillColor: '#6558d9',
       fillOpacity: 0.14,
       weight: 1.5,
     }).addTo(map);

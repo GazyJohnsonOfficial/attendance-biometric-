@@ -16,6 +16,17 @@ out-tsc
 
 # dependencies
 node_modules
+.env.local
+/secrets/
+/New folder/rocallgo-dd5704da4abb.json
+mobile/.firebase-config.json
+New folder/google-services.json
+artifacts/api-server/models/
+artifacts/api-server/data/
+artifacts/api-server/artifacts/
+artifacts/api-server/data/system-logs.json
+**/__pycache__/
+*.py[cod]
 
 # IDEs and editors
 /.idea

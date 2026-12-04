@@ -22,6 +22,9 @@ export default defineConfig({
     strictPort: true,
     host: '0.0.0.0',
     allowedHosts: true,
+    watch: {
+      ignored: ['**/mobile/build/**'],
+    },
   },
   preview: {
     port: 3000,

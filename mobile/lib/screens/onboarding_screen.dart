@@ -52,9 +52,9 @@ class _OnboardingScreenState extends State<OnboardingScreen>
       ),
       _OnboardPage(
         tag: 'STEP 02 · BIOMETRIC CHECK-IN',
-        title: 'Scan QR & Live Face Match',
+        title: 'QR Check-In & Face Match',
         body:
-            'Scan the rotating 45-second classroom QR code, confirm your identity, and complete a quick liveness prompt.',
+            'Scan the active classroom QR and submit a selfie for face matching. Your check-in still needs lecturer review until liveness is verified by the server.',
         illustration: _IllustrationLecturer(animation: _floatController),
       ),
       _OnboardPage(
@@ -115,7 +115,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   const Text(
-                    'AttendIQ',
+                    'Rollcallgo',
                     style: TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.w800,
@@ -188,7 +188,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                       ),
                       child: Text(
                         isLast ? 'Sign In to Account' : 'Continue',
-                        style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                        style: const TextStyle(
+                            fontSize: 15.5, fontWeight: FontWeight.w700),
                       ),
                     ),
                   ),
@@ -208,7 +209,8 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                         ),
                         child: const Text(
                           'Create Student Account',
-                          style: TextStyle(fontSize: 14.5, fontWeight: FontWeight.w700),
+                          style: TextStyle(
+                              fontSize: 14.5, fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
@@ -333,7 +335,9 @@ class _CollabPainter extends CustomPainter {
     final h = size.height;
 
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.46, h * 0.16, w * 0.44, h * 0.32), const Radius.circular(8)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.46, h * 0.16, w * 0.44, h * 0.32),
+          const Radius.circular(8)),
       stroke,
     );
     canvas.drawArc(
@@ -355,11 +359,14 @@ class _CollabPainter extends CustomPainter {
     canvas.drawCircle(Offset(w * 0.22, h * 0.25), w * 0.03, fill);
 
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.20, h * 0.60, w * 0.60, 6), const Radius.circular(3)),
+      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.20, h * 0.60, w * 0.60, 6),
+          const Radius.circular(3)),
       fill,
     );
-    canvas.drawLine(Offset(w * 0.26, h * 0.60), Offset(w * 0.26, h * 0.86), stroke);
-    canvas.drawLine(Offset(w * 0.74, h * 0.60), Offset(w * 0.74, h * 0.86), stroke);
+    canvas.drawLine(
+        Offset(w * 0.26, h * 0.60), Offset(w * 0.26, h * 0.86), stroke);
+    canvas.drawLine(
+        Offset(w * 0.74, h * 0.60), Offset(w * 0.74, h * 0.86), stroke);
 
     canvas.drawCircle(Offset(w * 0.50, h * 0.32), 14, stroke);
     final presenterBody = Path()
@@ -370,21 +377,26 @@ class _CollabPainter extends CustomPainter {
       ..close();
     canvas.drawPath(presenterBody, stroke);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.50, h * 0.46, 16, 22), const Radius.circular(3)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.50, h * 0.46, 16, 22), const Radius.circular(3)),
       fill,
     );
 
     canvas.drawCircle(Offset(w * 0.22, h * 0.46), 12, stroke);
-    canvas.drawLine(Offset(w * 0.22, h * 0.52), Offset(w * 0.20, h * 0.68), stroke);
+    canvas.drawLine(
+        Offset(w * 0.22, h * 0.52), Offset(w * 0.20, h * 0.68), stroke);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.28, h * 0.54, 22, 14), const Radius.circular(2)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.28, h * 0.54, 22, 14), const Radius.circular(2)),
       stroke,
     );
 
     canvas.drawCircle(Offset(w * 0.78, h * 0.46), 12, stroke);
-    canvas.drawLine(Offset(w * 0.78, h * 0.52), Offset(w * 0.80, h * 0.68), stroke);
+    canvas.drawLine(
+        Offset(w * 0.78, h * 0.52), Offset(w * 0.80, h * 0.68), stroke);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.62, h * 0.54, 22, 14), const Radius.circular(2)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.62, h * 0.54, 22, 14), const Radius.circular(2)),
       fill,
     );
   }
@@ -434,17 +446,21 @@ class _LecturerPainter extends CustomPainter {
     final h = size.height;
 
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.22, h * 0.22, w * 0.64, h * 0.52), const Radius.circular(16)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.22, h * 0.22, w * 0.64, h * 0.52),
+          const Radius.circular(16)),
       stroke,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.44, h * 0.74, w * 0.20, 8), const Radius.circular(4)),
+      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.44, h * 0.74, w * 0.20, 8),
+          const Radius.circular(4)),
       fill,
     );
 
     canvas.drawCircle(Offset(w * 0.74, h * 0.16), 11, stroke);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.72, h * 0.19, 6, 4), const Radius.circular(1)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.72, h * 0.19, 6, 4), const Radius.circular(1)),
       fill,
     );
 
@@ -456,23 +472,29 @@ class _LecturerPainter extends CustomPainter {
       ..close();
     canvas.drawPath(hair, stroke);
     canvas.drawCircle(Offset(w * 0.49, h * 0.35), 13, stroke);
-    canvas.drawLine(Offset(w * 0.55, h * 0.42), Offset(w * 0.72, h * 0.34), stroke);
+    canvas.drawLine(
+        Offset(w * 0.55, h * 0.42), Offset(w * 0.72, h * 0.34), stroke);
     canvas.drawCircle(Offset(w * 0.73, h * 0.33), 4, fill);
 
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.70, h * 0.50, 10, 36), const Radius.circular(2)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.70, h * 0.50, 10, 36), const Radius.circular(2)),
       fill,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.74, h * 0.48, 10, 38), const Radius.circular(2)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.74, h * 0.48, 10, 38), const Radius.circular(2)),
       stroke,
     );
 
-    canvas.drawOval(Rect.fromLTWH(w * 0.12, h * 0.58, w * 0.28, h * 0.26), stroke);
+    canvas.drawOval(
+        Rect.fromLTWH(w * 0.12, h * 0.58, w * 0.28, h * 0.26), stroke);
     canvas.drawCircle(Offset(w * 0.22, h * 0.54), 10, stroke);
-    canvas.drawLine(Offset(w * 0.22, h * 0.60), Offset(w * 0.28, h * 0.72), stroke);
+    canvas.drawLine(
+        Offset(w * 0.22, h * 0.60), Offset(w * 0.28, h * 0.72), stroke);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.24, h * 0.64, 16, 10), const Radius.circular(2)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.24, h * 0.64, 16, 10), const Radius.circular(2)),
       fill,
     );
   }
@@ -533,8 +555,10 @@ class _SchedulePainter extends CustomPainter {
       true,
       paleFill,
     );
-    canvas.drawLine(Offset(w * 0.26, h * 0.24), Offset(w * 0.26, h * 0.12), stroke);
-    canvas.drawLine(Offset(w * 0.26, h * 0.24), Offset(w * 0.36, h * 0.24), stroke);
+    canvas.drawLine(
+        Offset(w * 0.26, h * 0.24), Offset(w * 0.26, h * 0.12), stroke);
+    canvas.drawLine(
+        Offset(w * 0.26, h * 0.24), Offset(w * 0.36, h * 0.24), stroke);
 
     final board = RRect.fromRectAndRadius(
       Rect.fromLTWH(w * 0.34, h * 0.22, w * 0.54, h * 0.52),
@@ -542,20 +566,25 @@ class _SchedulePainter extends CustomPainter {
     );
     canvas.drawRRect(board, stroke);
 
-    canvas.drawLine(Offset(w * 0.52, h * 0.22), Offset(w * 0.52, h * 0.74), stroke);
-    canvas.drawLine(Offset(w * 0.70, h * 0.22), Offset(w * 0.70, h * 0.74), stroke);
+    canvas.drawLine(
+        Offset(w * 0.52, h * 0.22), Offset(w * 0.52, h * 0.74), stroke);
+    canvas.drawLine(
+        Offset(w * 0.70, h * 0.22), Offset(w * 0.70, h * 0.74), stroke);
 
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.38, h * 0.32, 28, 20), const Radius.circular(4)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.38, h * 0.32, 28, 20), const Radius.circular(4)),
       fill,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.56, h * 0.44, 28, 20), const Radius.circular(4)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.56, h * 0.44, 28, 20), const Radius.circular(4)),
       paleFill,
     );
 
     canvas.drawCircle(Offset(w * 0.28, h * 0.64), 11, stroke);
-    canvas.drawLine(Offset(w * 0.28, h * 0.70), Offset(w * 0.28, h * 0.82), stroke);
+    canvas.drawLine(
+        Offset(w * 0.28, h * 0.70), Offset(w * 0.28, h * 0.82), stroke);
     canvas.drawArc(
       Rect.fromLTWH(w * 0.16, h * 0.78, w * 0.24, 18),
       0,
@@ -564,13 +593,16 @@ class _SchedulePainter extends CustomPainter {
       stroke,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(Rect.fromLTWH(w * 0.24, h * 0.70, 18, 12), const Radius.circular(2)),
+      RRect.fromRectAndRadius(
+          Rect.fromLTWH(w * 0.24, h * 0.70, 18, 12), const Radius.circular(2)),
       fill,
     );
 
     canvas.drawCircle(Offset(w * 0.86, h * 0.42), 11, stroke);
-    canvas.drawLine(Offset(w * 0.86, h * 0.48), Offset(w * 0.84, h * 0.74), stroke);
-    canvas.drawLine(Offset(w * 0.84, h * 0.54), Offset(w * 0.74, h * 0.40), stroke);
+    canvas.drawLine(
+        Offset(w * 0.86, h * 0.48), Offset(w * 0.84, h * 0.74), stroke);
+    canvas.drawLine(
+        Offset(w * 0.84, h * 0.54), Offset(w * 0.74, h * 0.40), stroke);
   }
 
   @override

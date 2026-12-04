@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'wouter';
-import { Check, KeyRound, LoaderCircle, LogOut, MailCheck, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, Check, KeyRound, LoaderCircle, LogOut, MailCheck, ShieldCheck } from 'lucide-react';
 import {
   confirmLecturerPasswordReset,
   lecturerKeys,
@@ -14,6 +14,16 @@ import {
 import { setMemoryAuthToken } from '@/components/admin/AdminPortal';
 import { useClerk } from '@/App';
 import { useToast } from '@/hooks/use-toast';
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 
 export function SettingsPageContent() {
   const qc = useQueryClient();
@@ -30,6 +40,7 @@ export function SettingsPageContent() {
   const [phone, setPhone] = useState('');
   const [selectedDepartments, setSelectedDepartments] = useState<string[]>([]);
   const [loggingOutAll, setLoggingOutAll] = useState(false);
+  const [logoutAllConfirmOpen, setLogoutAllConfirmOpen] = useState(false);
 
   const [resetOpen, setResetOpen] = useState(false);
   const [resetStep, setResetStep] = useState<'request' | 'confirm'>('request');
@@ -37,6 +48,7 @@ export function SettingsPageContent() {
   const [resetNewPassword, setResetNewPassword] = useState('');
   const [resetBusy, setResetBusy] = useState(false);
   const [resetHint, setResetHint] = useState('');
+  const [passwordChangeConfirmOpen, setPasswordChangeConfirmOpen] = useState(false);
 
   useEffect(() => {
     if (!profile.data) return;
@@ -98,12 +110,63 @@ export function SettingsPageContent() {
         onError: (err) => {
           toast({
             title: 'Update failed',
-            description: err instanceof Error ? err.message : 'Please check your institutional email and departments.',
+            description: err instanceof Error ? err.message : 'Please check your email address and departments.',
             variant: 'destructive',
           });
         },
       },
     );
+  };
+
+  const handleLogoutAllDevices = async () => {
+    setLoggingOutAll(true);
+    try {
+      const res = await logoutAllDevices();
+      setLogoutAllConfirmOpen(false);
+      setMemoryAuthToken(null);
+      signOut();
+      toast({
+        title: 'Signed out of all devices',
+        description: `Revoked ${res.revokedSessions} active session(s).`,
+      });
+      setLocation('/sign-in');
+    } catch (err) {
+      toast({
+        title: 'Could not revoke sessions',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    } finally {
+      setLoggingOutAll(false);
+    }
+  };
+
+  const handlePasswordChange = async () => {
+    setResetBusy(true);
+    try {
+      const result = await confirmLecturerPasswordReset({
+        email: email.trim(),
+        code: resetCode.trim(),
+        newPassword: resetNewPassword,
+      });
+      setPasswordChangeConfirmOpen(false);
+      setResetOpen(false);
+      setResetCode('');
+      setResetNewPassword('');
+      setResetHint('');
+      toast({
+        title: 'Password updated',
+        description: `Your password was changed and ${result.revokedSessions} active session(s) were revoked.`,
+      });
+    } catch (err) {
+      toast({
+        title: 'Reset failed',
+        description: err instanceof Error ? err.message : 'Check the verification code and password.',
+        variant: 'destructive',
+      });
+    } finally {
+      setResetBusy(false);
+    }
   };
 
   return (
@@ -136,7 +199,7 @@ export function SettingsPageContent() {
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className="block text-xs font-semibold">
-              Institutional email
+              Email address
               <input
                 className="field mt-1.5"
                 type="email"
@@ -157,28 +220,59 @@ export function SettingsPageContent() {
               />
             </label>
           </div>
-          <div>
-            <span className="block text-xs font-semibold">Departments (admin-managed list)</span>
-            <div className="mt-2 flex flex-wrap gap-1.5">
+          <fieldset className="space-y-2">
+            <legend className="text-xs font-semibold">Departments</legend>
+            <p className="text-xs text-muted-foreground">
+              Select the departments you teach. Choose at least one.
+            </p>
+            {learnedDepts.isLoading && (
+              <div className="flex items-center gap-2 text-xs text-muted-foreground" role="status">
+                <LoaderCircle size={14} className="animate-spin" />
+                Loading available departments…
+              </div>
+            )}
+            {learnedDepts.isError && (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive" role="alert">
+                <span>Could not load available departments.</span>
+                <button
+                  type="button"
+                  className="font-semibold underline"
+                  onClick={() => learnedDepts.refetch()}
+                >
+                  Retry
+                </button>
+              </div>
+            )}
+            <div className="grid gap-2 sm:grid-cols-2">
               {availableDepartments.map((dept) => {
                 const selected = selectedDepartments.includes(dept);
                 return (
-                  <button
+                  <label
                     key={dept}
-                    type="button"
-                    onClick={() => toggleDepartment(dept)}
-                    className={`rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${
+                    className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
                       selected
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'bg-background text-muted-foreground hover:text-foreground'
+                        ? 'border-primary/40 bg-primary/5 text-foreground'
+                        : 'bg-background text-muted-foreground hover:border-primary/30 hover:text-foreground'
                     }`}
                   >
-                    {dept}
-                  </button>
+                    <input
+                      type="checkbox"
+                      checked={selected}
+                      onChange={() => toggleDepartment(dept)}
+                      className="h-4 w-4 accent-primary"
+                      data-testid={`checkbox-department-${dept}`}
+                    />
+                    <span>{dept}</span>
+                  </label>
                 );
               })}
             </div>
-          </div>
+            {!learnedDepts.isLoading && !learnedDepts.isError && availableDepartments.length === 0 && (
+              <p className="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
+                No departments are currently available.
+              </p>
+            )}
+          </fieldset>
           {update.isError && (
             <div className="rounded-lg border border-destructive/20 bg-destructive/5 px-3 py-2 text-xs text-destructive">
               {update.error instanceof Error ? update.error.message : 'Could not update profile. Please verify your fields.'}
@@ -229,7 +323,7 @@ export function SettingsPageContent() {
           })()}
           <div className="mt-4 flex items-center gap-2 border-t pt-3 text-xs text-muted-foreground">
             <MailCheck size={14} className="text-primary" />
-            <span>{profile.data.emailVerified ? 'Institutional email verified' : 'Email verification pending'}</span>
+            <span>{profile.data.emailVerified ? 'Email address verified' : 'Email verification pending'}</span>
           </div>
         </section>
 
@@ -237,7 +331,7 @@ export function SettingsPageContent() {
           <div className="eyebrow">Account Security</div>
           <h3 className="mt-1 text-sm font-bold">Password & active sessions</h3>
           <p className="mt-1.5 text-xs leading-5 text-muted-foreground">
-            Reset your institutional password or revoke active sign-in sessions across all browsers and devices.
+            Reset your password or revoke active sign-in sessions across all browsers and devices.
           </p>
           <div className="mt-4 flex flex-wrap gap-2">
             <button
@@ -257,27 +351,7 @@ export function SettingsPageContent() {
             <button
               type="button"
               disabled={loggingOutAll}
-              onClick={async () => {
-                setLoggingOutAll(true);
-                try {
-                  const res = await logoutAllDevices();
-                  setMemoryAuthToken(null);
-                  signOut();
-                  toast({
-                    title: 'Signed out of all devices',
-                    description: `Revoked ${res.revokedSessions} active session(s).`,
-                  });
-                  setLocation('/sign-in');
-                } catch (err) {
-                  toast({
-                    title: 'Could not revoke sessions',
-                    description: err instanceof Error ? err.message : 'Please try again.',
-                    variant: 'destructive',
-                  });
-                } finally {
-                  setLoggingOutAll(false);
-                }
-              }}
+              onClick={() => setLogoutAllConfirmOpen(true)}
               className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
               data-testid="button-logout-all-devices"
             >
@@ -347,40 +421,24 @@ export function SettingsPageContent() {
                     <button
                       type="button"
                       className="btn btn-outline !px-3 !py-1.5 !text-xs"
-                      onClick={() => setResetOpen(false)}
+                      onClick={() => {
+                        setResetOpen(false);
+                        setResetCode('');
+                        setResetNewPassword('');
+                        setResetHint('');
+                        setPasswordChangeConfirmOpen(false);
+                      }}
                     >
                       Cancel
                     </button>
                     <button
                       type="button"
                       disabled={resetBusy || resetCode.trim().length !== 6 || resetNewPassword.length < 6}
-                      onClick={async () => {
-                        setResetBusy(true);
-                        try {
-                          await confirmLecturerPasswordReset({
-                            email: email.trim(),
-                            code: resetCode.trim(),
-                            newPassword: resetNewPassword,
-                          });
-                          setResetOpen(false);
-                          toast({
-                            title: 'Password updated',
-                            description: 'Your password was changed and older sessions were signed out.',
-                          });
-                        } catch (err) {
-                          toast({
-                            title: 'Reset failed',
-                            description: err instanceof Error ? err.message : 'Check code and password.',
-                            variant: 'destructive',
-                          });
-                        } finally {
-                          setResetBusy(false);
-                        }
-                      }}
+                      onClick={() => setPasswordChangeConfirmOpen(true)}
                       className="btn btn-primary !px-3 !py-1.5 !text-xs"
                       data-testid="button-confirm-settings-reset"
                     >
-                      {resetBusy ? 'Saving…' : 'Confirm new password'}
+                      Review password change
                     </button>
                   </div>
                 </div>
@@ -389,13 +447,68 @@ export function SettingsPageContent() {
           )}
         </section>
 
-        <section className="rounded-xl bg-[#263a43] p-5 text-white">
-          <div className="eyebrow !text-white/55">Audit & Privacy Controls</div>
-          <p className="mt-3 text-xs leading-6 text-white/75">
-            All roster edits, photo confirmations, disputes, manual attendance overrides, and session reopen actions are recorded in your immutable lecturer audit log.
+        <section className="surface p-5">
+          <div className="eyebrow">Audit & Privacy Controls</div>
+          <p className="mt-3 text-xs leading-6 text-muted-foreground">
+            Roster edits, biometric photo access, manual attendance overrides, and session reopen actions are recorded in your lecturer audit log.
           </p>
         </section>
       </aside>
+
+      <AlertDialog open={passwordChangeConfirmOpen} onOpenChange={setPasswordChangeConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-800">
+              <AlertTriangle size={18} />
+            </div>
+            <AlertDialogTitle>Change your password?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This takes effect immediately and revokes your active sessions. You’ll need to sign in again on your other devices.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={resetBusy}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={resetBusy}
+              onClick={(event) => {
+                event.preventDefault();
+                void handlePasswordChange();
+              }}
+              data-testid="button-confirm-password-change"
+            >
+              {resetBusy ? 'Updating…' : 'Change password'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={logoutAllConfirmOpen} onOpenChange={setLogoutAllConfirmOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <div className="mb-1 flex h-10 w-10 items-center justify-center rounded-full bg-destructive/10 text-destructive">
+              <LogOut size={18} />
+            </div>
+            <AlertDialogTitle>Sign out on all devices?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This revokes all active sign-in sessions, including this browser. You’ll need to sign in again here.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={loggingOutAll}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={loggingOutAll}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+              onClick={(event) => {
+                event.preventDefault();
+                void handleLogoutAllDevices();
+              }}
+              data-testid="button-confirm-logout-all-devices"
+            >
+              {loggingOutAll ? 'Signing out…' : 'Sign out everywhere'}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>
   );
 }

@@ -1,0 +1,1 @@
+ALTER TABLE "student_email_verifications" ADD COLUMN "phone" text;

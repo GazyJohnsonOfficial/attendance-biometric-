@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -6,9 +7,11 @@ import 'services/offline_queue_service.dart';
 import 'screens/s1_login_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/onboarding_screen.dart';
+import 'services/app_preferences.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  unawaited(AppPreferences.load());
   final apiService = ApiService();
   final queueService = OfflineQueueService(apiService);
 
@@ -31,7 +34,7 @@ class StudentAttendanceApp extends StatelessWidget {
     final api = Provider.of<ApiService>(context, listen: false);
 
     return MaterialApp(
-      title: 'Class Attendance Student',
+      title: 'Rollcallgo Student',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
@@ -52,92 +55,107 @@ class StudentAttendanceApp extends StatelessWidget {
         '/onboarding': (context) => const OnboardingScreen(),
         '/login': (context) => S1LoginScreen(api: api),
       },
-      builder: (context, child) {
-        if (!kIsWeb) return child ?? const SizedBox.shrink();
-        return LayoutBuilder(
-          builder: (context, constraints) {
-            if (constraints.maxWidth <= 520) {
-              return child ?? const SizedBox.shrink();
-            }
-            const phoneWidth = 402.0;
-            final phoneHeight =
-                (constraints.maxHeight - 32).clamp(640.0, 860.0);
-            return Container(
-              color: const Color(0xFF0F172A),
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(vertical: 16),
-              child: Container(
-                width: phoneWidth,
-                height: phoneHeight,
-                decoration: BoxDecoration(
-                  color: Colors.black,
-                  borderRadius: BorderRadius.circular(42),
-                  border: Border.all(color: const Color(0xFF334155), width: 6),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.5),
-                      blurRadius: 36,
-                      offset: const Offset(0, 18),
-                    ),
-                  ],
-                ),
-                clipBehavior: Clip.antiAlias,
-                child: Column(
-                  children: [
-                    // Clean iPhone status notch bar matching reference UI
-                    Container(
-                      height: 32,
-                      color: Colors.white,
-                      padding: const EdgeInsets.symmetric(horizontal: 20),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          const Text(
-                            '9:41',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF111827),
-                            ),
-                          ),
-                          Container(
-                            width: 68,
-                            height: 16,
-                            decoration: BoxDecoration(
-                              color: Colors.black,
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                          ),
-                          const Row(
-                            children: [
-                              Icon(Icons.signal_cellular_alt_rounded,
-                                  size: 14, color: Color(0xFF111827)),
-                              SizedBox(width: 4),
-                              Icon(Icons.wifi_rounded,
-                                  size: 14, color: Color(0xFF111827)),
-                              SizedBox(width: 4),
-                              Icon(Icons.battery_full_rounded,
-                                  size: 14, color: Color(0xFF111827)),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: MediaQuery(
-                        data: MediaQuery.of(context).copyWith(
-                          size: Size(phoneWidth - 12, phoneHeight - 40),
-                        ),
-                        child: child ?? const SizedBox.shrink(),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+      builder: (context, child) => ValueListenableBuilder<double>(
+        valueListenable: AppPreferences.textScale,
+        builder: (context, scale, _) {
+          if (!kIsWeb) {
+            return MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: child ?? const SizedBox.shrink(),
             );
-          },
-        );
-      },
+          }
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              if (constraints.maxWidth <= 520) {
+                return MediaQuery(
+                  data: MediaQuery.of(context)
+                      .copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child ?? const SizedBox.shrink(),
+                );
+              }
+              const phoneWidth = 402.0;
+              final phoneHeight =
+                  (constraints.maxHeight - 32).clamp(640.0, 860.0);
+              return Container(
+                color: const Color(0xFF0F172A),
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                child: Container(
+                  width: phoneWidth,
+                  height: phoneHeight,
+                  decoration: BoxDecoration(
+                    color: Colors.black,
+                    borderRadius: BorderRadius.circular(42),
+                    border:
+                        Border.all(color: const Color(0xFF334155), width: 6),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.5),
+                        blurRadius: 36,
+                        offset: const Offset(0, 18),
+                      ),
+                    ],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Column(
+                    children: [
+                      // Clean iPhone status notch bar matching reference UI
+                      Container(
+                        height: 32,
+                        color: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 20),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Text(
+                              '9:41',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF111827),
+                              ),
+                            ),
+                            Container(
+                              width: 68,
+                              height: 16,
+                              decoration: BoxDecoration(
+                                color: Colors.black,
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                            ),
+                            const Row(
+                              children: [
+                                Icon(Icons.signal_cellular_alt_rounded,
+                                    size: 14, color: Color(0xFF111827)),
+                                SizedBox(width: 4),
+                                Icon(Icons.wifi_rounded,
+                                    size: 14, color: Color(0xFF111827)),
+                                SizedBox(width: 4),
+                                Icon(Icons.battery_full_rounded,
+                                    size: 14, color: Color(0xFF111827)),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: MediaQuery(
+                          data: MediaQuery.of(context).copyWith(
+                            size: Size(phoneWidth - 12, phoneHeight - 40),
+                            textScaler: TextScaler.linear(scale),
+                          ),
+                          child: child ?? const SizedBox.shrink(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }

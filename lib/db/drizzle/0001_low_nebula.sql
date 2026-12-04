@@ -1,0 +1,2 @@
+CREATE UNIQUE INDEX "student_device_rebind_one_pending_unique" ON "student_device_rebind_requests" USING btree ("student_id") WHERE "student_device_rebind_requests"."status" = 'pending';--> statement-breakpoint
+CREATE UNIQUE INDEX "student_photo_recapture_one_pending_unique" ON "student_photo_recapture_requests" USING btree ("student_id") WHERE "student_photo_recapture_requests"."status" = 'pending';

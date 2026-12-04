@@ -1,8 +1,28 @@
 import { randomUUID } from "node:crypto";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import ExcelJS from "exceljs";
 import { Router, type IRouter, type Request } from "express";
 import { z } from "zod";
-import { memoryStore } from "../../lib/attendanceStore";
+import {
+  attendanceAuditTable,
+  attendanceClassesTable,
+  attendanceRecordsTable,
+  attendanceRosterTable,
+  attendanceSessionsTable,
+  db,
+  studentAccountsTable,
+  studentClassesTable,
+  studentDeviceRebindRequestsTable,
+  studentDevicesTable,
+  studentIdentityDisputesTable,
+  studentPhotoRecaptureRequestsTable,
+} from "@workspace/db";
+import { sendInstitutionalAnnouncementEmails } from "../../lib/studentEmail";
+import {
+  hasDatabaseConnection,
+  memoryStore,
+  type StoredAnnouncement,
+} from "../../lib/attendanceStore";
 import { getAdminDepartmentScope, requireAdmin, verifyReauthHeader } from "../../lib/authUtils";
 
 const router: IRouter = Router();
@@ -50,6 +70,20 @@ function requireReauth(req: Request, res: import("express").Response): boolean {
     return false;
   }
   return true;
+}
+
+function persistPolicySnapshot(
+  res: import("express").Response,
+  failureMessage: string,
+): boolean {
+  try {
+    memoryStore.persistSnapshotOrThrow();
+    return true;
+  } catch (error) {
+    console.error("Failed to persist administrator policy state:", error);
+    res.status(500).json({ error: failureMessage });
+    return false;
+  }
 }
 
 // ---------- 3. SYSTEM OVERSIGHT (OVERSEER VIEW — METADATA ONLY, NO STUDENT NAMES/PHOTOS) ----------
@@ -104,7 +138,7 @@ router.get("/admin/overview", (req, res): void => {
     const deptRecords = scopedRecords.filter((r) => deptSessionIds.has(r.sessionId));
     const presentCount = deptRecords.filter((r) => r.status === "present" || r.status === "excused").length;
     const avgAttendance =
-      deptRecords.length > 0 ? Math.round((presentCount / deptRecords.length) * 100) : cls.length > 0 ? 82 : 0;
+      deptRecords.length > 0 ? Math.round((presentCount / deptRecords.length) * 100) : 0;
     const deptLecturers = scopedLecturers.filter((l) =>
       l.departments.some((d) => d.toLowerCase() === dept.toLowerCase()),
     );
@@ -132,7 +166,7 @@ router.get("/admin/overview", (req, res): void => {
       const progRecords = scopedRecords.filter((r) => progSessionIds.has(r.sessionId));
       const presentCount = progRecords.filter((r) => r.status === "present" || r.status === "excused").length;
       const avgAttendance =
-        progRecords.length > 0 ? Math.round((presentCount / progRecords.length) * 100) : cls.length > 0 ? 84 : 0;
+        progRecords.length > 0 ? Math.round((presentCount / progRecords.length) * 100) : 0;
       const distinctLecturers = new Set(cls.map((c) => c.ownerUserId)).size;
       return {
         programme: prog.name,
@@ -157,7 +191,7 @@ router.get("/admin/overview", (req, res): void => {
       programme: c.programme,
       level: c.level,
       semester: c.semester,
-      lecturerName: owner?.fullName ?? "Assigned Lecturer",
+      lecturerName: owner?.fullName ?? "Unassigned",
       rosterCount,
       sessionsCount,
       archived: c.archived,
@@ -178,7 +212,7 @@ router.get("/admin/overview", (req, res): void => {
         courseCode: cls?.courseCode ?? "—",
         courseTitle: cls?.courseTitle ?? "—",
         department: cls?.department ?? "—",
-        lecturerName: owner?.fullName ?? "Assigned Lecturer",
+        lecturerName: owner?.fullName ?? "Unassigned",
         location: s.venue,
         startsAt: s.startsAt.toISOString(),
         endsAt: s.endsAt.toISOString(),
@@ -223,7 +257,6 @@ router.get("/admin/overview", (req, res): void => {
     needsReviewRate,
     openDisputesCount,
     geofenceViolationCount,
-    systemHealth: "99.98%",
     scopedDepartments: scope,
     departmentStats,
     programmeStats,
@@ -337,6 +370,7 @@ router.post("/admin/lecturers/:userId/status", (req, res): void => {
 });
 
 router.post("/admin/lecturers/:userId/reset-signin", (req, res): void => {
+  if (!requireReauth(req, res)) return;
   const profile = memoryStore.lecturerProfiles.find((p) => p.userId === req.params.userId);
   if (!profile) {
     res.status(404).json({ error: "Lecturer profile not found." });
@@ -363,6 +397,7 @@ router.post("/admin/lecturers/:userId/reset-signin", (req, res): void => {
     message: `Admin reset sign-in & revoked sessions for ${profile.email}`,
     details: { userId: profile.userId, adminEmail: req.authSession?.email },
   });
+  memoryStore.persistSnapshot();
 
   res.json({ success: true });
 });
@@ -393,7 +428,7 @@ router.patch("/admin/lecturers/:userId/departments", (req, res): void => {
 });
 
 // ---------- 4. IDENTITY DISPUTES & SUPPORT (NO GLOBAL STUDENT SEARCH) ----------
-router.get("/admin/disputes", (req, res): void => {
+router.get("/admin/disputes", async (req, res): Promise<void> => {
   const scope = getAdminDepartmentScope(req);
   const disputes = memoryStore.disputes
     .filter((d) => isInScope(scope, d.department))
@@ -417,7 +452,7 @@ router.get("/admin/disputes", (req, res): void => {
       // Photos are withheld until explicitly opened via /view-photos so every view is logged!
     }));
 
-  const recaptures = memoryStore.photoRecaptureRequests
+  const memoryRecaptures = memoryStore.photoRecaptureRequests
     .filter((r) => isInScope(scope, r.department))
     .map((r) => ({
       ...r,
@@ -425,13 +460,139 @@ router.get("/admin/disputes", (req, res): void => {
       resolvedAt: r.resolvedAt ? r.resolvedAt.toISOString() : null,
     }));
 
-  const devices = memoryStore.deviceRequests
+  const memoryDevices = memoryStore.deviceRequests
     .filter((d) => isInScope(scope, d.department))
     .map((d) => ({
       ...d,
       requestedAt: d.requestedAt.toISOString(),
       resolvedAt: d.resolvedAt ? d.resolvedAt.toISOString() : null,
     }));
+
+  let recaptures = memoryRecaptures;
+  let devices = memoryDevices;
+  if (hasDatabaseConnection()) {
+    const databaseRecaptures = await db
+      .select({
+        id: studentPhotoRecaptureRequestsTable.id,
+        studentIndex: studentAccountsTable.indexNumber,
+        courseCode: attendanceClassesTable.courseCode,
+        department: attendanceClassesTable.department,
+        reason: studentPhotoRecaptureRequestsTable.reason,
+        status: studentPhotoRecaptureRequestsTable.status,
+        requestedAt: studentPhotoRecaptureRequestsTable.requestedAt,
+        resolvedAt: studentPhotoRecaptureRequestsTable.resolvedAt,
+      })
+      .from(studentPhotoRecaptureRequestsTable)
+      .innerJoin(
+        studentAccountsTable,
+        eq(studentPhotoRecaptureRequestsTable.studentId, studentAccountsTable.id),
+      )
+      .leftJoin(
+        attendanceRosterTable,
+        eq(studentPhotoRecaptureRequestsTable.rosterStudentId, attendanceRosterTable.id),
+      )
+      .leftJoin(
+        attendanceClassesTable,
+        eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+      )
+      .orderBy(desc(studentPhotoRecaptureRequestsTable.requestedAt));
+
+    const databaseDevices = await db
+      .select({
+        id: studentDeviceRebindRequestsTable.id,
+        studentId: studentDeviceRebindRequestsTable.studentId,
+        studentIndex: studentAccountsTable.indexNumber,
+        status: studentDeviceRebindRequestsTable.status,
+        requestedAt: studentDeviceRebindRequestsTable.requestedAt,
+        resolvedAt: studentDeviceRebindRequestsTable.resolvedAt,
+        department: attendanceClassesTable.department,
+      })
+      .from(studentDeviceRebindRequestsTable)
+      .innerJoin(
+        studentAccountsTable,
+        eq(studentDeviceRebindRequestsTable.studentId, studentAccountsTable.id),
+      )
+      .leftJoin(
+        studentClassesTable,
+        and(
+          eq(studentClassesTable.studentId, studentAccountsTable.id),
+          isNull(studentClassesTable.removedAt),
+        ),
+      )
+      .leftJoin(
+        attendanceRosterTable,
+        eq(studentClassesTable.rosterStudentId, attendanceRosterTable.id),
+      )
+      .leftJoin(
+        attendanceClassesTable,
+        eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+      )
+      .orderBy(desc(studentDeviceRebindRequestsTable.requestedAt));
+
+    const uniqueDatabaseDevices = new Map<string, (typeof databaseDevices)[number]>();
+    for (const device of databaseDevices) {
+      if (!uniqueDatabaseDevices.has(device.id) || isInScope(scope, device.department ?? "")) {
+        if (scope === null || isInScope(scope, device.department ?? "")) {
+          uniqueDatabaseDevices.set(device.id, device);
+        }
+      }
+    }
+    const deviceModelByStudent = new Map<string, string>();
+    for (const request of uniqueDatabaseDevices.values()) {
+      if (deviceModelByStudent.has(request.studentId)) continue;
+      const [registeredDevice] = await db
+        .select({ deviceModel: studentDevicesTable.deviceModel })
+        .from(studentDevicesTable)
+        .where(
+          and(
+            eq(studentDevicesTable.studentId, request.studentId),
+            isNull(studentDevicesTable.revokedAt),
+          ),
+        )
+        .limit(1);
+      if (registeredDevice) {
+        deviceModelByStudent.set(request.studentId, registeredDevice.deviceModel);
+      }
+    }
+
+    recaptures = [
+      ...memoryRecaptures,
+      ...databaseRecaptures
+        .filter((request) => isInScope(scope, request.department ?? ""))
+        .filter((request) => !memoryRecaptures.some((memoryRequest) => memoryRequest.id === request.id))
+        .map((request) => ({
+          ...request,
+          courseCode: request.courseCode ?? "—",
+          department: request.department ?? "",
+          requestedAt: request.requestedAt.toISOString(),
+          resolvedAt: request.resolvedAt?.toISOString() ?? null,
+        })),
+    ];
+    devices = [
+      ...memoryDevices,
+      ...Array.from(uniqueDatabaseDevices.values())
+        .filter((request) => !memoryDevices.some((memoryRequest) => memoryRequest.id === request.id))
+        .map((request) => ({
+          id: request.id,
+          studentIndex: request.studentIndex,
+          courseCode: "Device re-bind",
+          department: request.department ?? "",
+          currentDevice: deviceModelByStudent.get(request.studentId) ?? "Registered device unavailable",
+          newDevice: request.status === "pending"
+            ? "Awaiting approval"
+            : request.status === "approved"
+              ? "Ready to register"
+              : request.status === "revoked"
+                ? "Revoked"
+                : "Request denied",
+          reason: "Student requested approval to re-bind their device.",
+          status: request.status,
+          accountLocked: false,
+          requestedAt: request.requestedAt.toISOString(),
+          resolvedAt: request.resolvedAt?.toISOString() ?? null,
+        })),
+    ];
+  }
 
   res.json({ disputes, recaptures, devices });
 });
@@ -462,6 +623,7 @@ router.post("/admin/disputes/:disputeId/view-photos", (req, res): void => {
     message: `Dispute photos inspected for case ${dispute.id} (${dispute.studentIndex}) by ${req.authSession?.email}`,
     details: { disputeId: dispute.id, studentIndex: dispute.studentIndex, ip: req.ip },
   });
+  memoryStore.persistSnapshot();
 
   res.json({
     disputeId: dispute.id,
@@ -489,6 +651,15 @@ router.post("/admin/disputes/:disputeId/resolve", (req, res): void => {
   const dispute = memoryStore.disputes.find((d) => d.id === req.params.disputeId);
   if (!dispute) {
     res.status(404).json({ error: "Dispute case not found." });
+    return;
+  }
+  const scope = getAdminDepartmentScope(req);
+  if (!isInScope(scope, dispute.department)) {
+    res.status(403).json({ error: "Department scope does not include this dispute." });
+    return;
+  }
+  if (dispute.status !== "open") {
+    res.status(409).json({ error: "This dispute has already been resolved." });
     return;
   }
 
@@ -521,6 +692,7 @@ router.post("/admin/disputes/:disputeId/resolve", (req, res): void => {
       before: { indexNumber: dispute.studentIndex },
       after: { proposedIndexNumber: targetIndex },
     });
+    memoryStore.persistSnapshot();
     res.status(202).json({
       pendingTwoPersonApproval: true,
       approval,
@@ -550,6 +722,7 @@ router.post("/admin/disputes/:disputeId/resolve", (req, res): void => {
     before,
     after: { status: dispute.status, resolution: dispute.resolution, accountLocked: dispute.accountLocked },
   });
+  memoryStore.persistSnapshot();
 
   res.json({ dispute });
 });
@@ -560,6 +733,11 @@ router.post("/admin/disputes/:disputeId/unlock-student", (req, res): void => {
     res.status(404).json({ error: "Dispute case not found." });
     return;
   }
+  const scope = getAdminDepartmentScope(req);
+  if (!isInScope(scope, dispute.department)) {
+    res.status(403).json({ error: "Department scope does not include this dispute." });
+    return;
+  }
   const before = { accountLocked: dispute.accountLocked };
   dispute.accountLocked = false;
   recordAudit(req, "dispute", dispute.id, "student_account_unlocked", {
@@ -567,20 +745,99 @@ router.post("/admin/disputes/:disputeId/unlock-student", (req, res): void => {
     after: { accountLocked: false },
     details: { studentIndex: dispute.studentIndex },
   });
+  memoryStore.persistSnapshot();
   res.json({ success: true, accountLocked: false });
 });
 
 const DecideRecaptureBody = z.object({ decision: z.enum(["approved", "rejected"]) });
 
-router.post("/admin/recaptures/:recaptureId/decide", (req, res): void => {
+router.post("/admin/recaptures/:recaptureId/decide", async (req, res): Promise<void> => {
   const parsed = DecideRecaptureBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
     return;
   }
+  if (hasDatabaseConnection()) {
+    const databaseRequests = await db
+      .select({
+        id: studentPhotoRecaptureRequestsTable.id,
+        studentIndex: studentAccountsTable.indexNumber,
+        courseCode: attendanceClassesTable.courseCode,
+        department: attendanceClassesTable.department,
+        reason: studentPhotoRecaptureRequestsTable.reason,
+        status: studentPhotoRecaptureRequestsTable.status,
+        requestedAt: studentPhotoRecaptureRequestsTable.requestedAt,
+        resolvedAt: studentPhotoRecaptureRequestsTable.resolvedAt,
+      })
+      .from(studentPhotoRecaptureRequestsTable)
+      .innerJoin(
+        studentAccountsTable,
+        eq(studentPhotoRecaptureRequestsTable.studentId, studentAccountsTable.id),
+      )
+      .leftJoin(
+        attendanceRosterTable,
+        eq(studentPhotoRecaptureRequestsTable.rosterStudentId, attendanceRosterTable.id),
+      )
+      .leftJoin(
+        attendanceClassesTable,
+        eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+      )
+      .where(eq(studentPhotoRecaptureRequestsTable.id, req.params.recaptureId))
+      .limit(1);
+    const databaseRequest = databaseRequests[0];
+    if (databaseRequest) {
+      const scope = getAdminDepartmentScope(req);
+      if (!isInScope(scope, databaseRequest.department ?? "")) {
+        res.status(403).json({ error: "Department scope does not include this request." });
+        return;
+      }
+      if (databaseRequest.status !== "pending") {
+        res.status(409).json({ error: "This photo re-capture request has already been decided." });
+        return;
+      }
+      const resolvedAt = new Date();
+      const [updated] = await db
+        .update(studentPhotoRecaptureRequestsTable)
+        .set({ status: parsed.data.decision, resolvedAt })
+        .where(
+          and(
+            eq(studentPhotoRecaptureRequestsTable.id, databaseRequest.id),
+            eq(studentPhotoRecaptureRequestsTable.status, "pending"),
+          ),
+        )
+        .returning({ id: studentPhotoRecaptureRequestsTable.id });
+      if (!updated) {
+        res.status(409).json({ error: "This photo re-capture request has already been decided." });
+        return;
+      }
+      recordAudit(req, "photo_recapture", databaseRequest.id, `photo_recapture_${parsed.data.decision}`, {
+        before: { status: databaseRequest.status },
+        after: { status: parsed.data.decision },
+        details: { studentIndex: databaseRequest.studentIndex, courseCode: databaseRequest.courseCode },
+      });
+      memoryStore.persistSnapshot();
+      res.json({
+        ...databaseRequest,
+        status: parsed.data.decision,
+        requestedAt: databaseRequest.requestedAt.toISOString(),
+        resolvedAt: resolvedAt.toISOString(),
+      });
+      return;
+    }
+  }
+
   const item = memoryStore.photoRecaptureRequests.find((r) => r.id === req.params.recaptureId);
   if (!item) {
     res.status(404).json({ error: "Photo re-capture request not found." });
+    return;
+  }
+  const scope = getAdminDepartmentScope(req);
+  if (!isInScope(scope, item.department)) {
+    res.status(403).json({ error: "Department scope does not include this request." });
+    return;
+  }
+  if (item.status !== "pending") {
+    res.status(409).json({ error: "This photo re-capture request has already been decided." });
     return;
   }
   const before = { status: item.status };
@@ -591,6 +848,7 @@ router.post("/admin/recaptures/:recaptureId/decide", (req, res): void => {
     after: { status: item.status },
     details: { studentIndex: item.studentIndex, courseCode: item.courseCode },
   });
+  memoryStore.persistSnapshot();
   res.json(item);
 });
 
@@ -599,15 +857,125 @@ const DecideDeviceBody = z.object({
   unlockAccount: z.boolean().optional().default(false),
 });
 
-router.post("/admin/devices/:deviceId/decide", (req, res): void => {
+router.post("/admin/devices/:deviceId/decide", async (req, res): Promise<void> => {
   const parsed = DecideDeviceBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
     return;
   }
+  if (hasDatabaseConnection()) {
+    const databaseRequests = await db
+      .select({
+        id: studentDeviceRebindRequestsTable.id,
+        studentId: studentDeviceRebindRequestsTable.studentId,
+        studentIndex: studentAccountsTable.indexNumber,
+        status: studentDeviceRebindRequestsTable.status,
+        department: attendanceClassesTable.department,
+        requestedAt: studentDeviceRebindRequestsTable.requestedAt,
+        resolvedAt: studentDeviceRebindRequestsTable.resolvedAt,
+      })
+      .from(studentDeviceRebindRequestsTable)
+      .innerJoin(
+        studentAccountsTable,
+        eq(studentDeviceRebindRequestsTable.studentId, studentAccountsTable.id),
+      )
+      .leftJoin(
+        studentClassesTable,
+        and(
+          eq(studentClassesTable.studentId, studentAccountsTable.id),
+          isNull(studentClassesTable.removedAt),
+        ),
+      )
+      .leftJoin(
+        attendanceRosterTable,
+        eq(studentClassesTable.rosterStudentId, attendanceRosterTable.id),
+      )
+      .leftJoin(
+        attendanceClassesTable,
+        eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+      )
+      .where(eq(studentDeviceRebindRequestsTable.id, req.params.deviceId));
+    const scope = getAdminDepartmentScope(req);
+    const databaseRequest = databaseRequests.find((request) =>
+      scope === null || isInScope(scope, request.department ?? ""),
+    );
+    if (databaseRequest) {
+      if (parsed.data.decision !== "revoked" && databaseRequest.status !== "pending") {
+        res.status(409).json({ error: "Only pending device requests can be approved or denied." });
+        return;
+      }
+      if (parsed.data.decision === "revoked" && databaseRequest.status === "revoked") {
+        res.status(409).json({ error: "This device request has already been revoked." });
+        return;
+      }
+      const resolvedAt = new Date();
+      const [updated] = await db
+        .update(studentDeviceRebindRequestsTable)
+        .set({
+          status: parsed.data.decision,
+          resolvedAt,
+          resolvedBy: req.authSession!.userId,
+        })
+        .where(eq(studentDeviceRebindRequestsTable.id, databaseRequest.id))
+        .returning({ id: studentDeviceRebindRequestsTable.id });
+      if (!updated) {
+        res.status(409).json({ error: "This device request could not be updated." });
+        return;
+      }
+      if (parsed.data.decision === "approved" || parsed.data.decision === "revoked") {
+        await db
+          .update(studentDevicesTable)
+          .set({ revokedAt: resolvedAt })
+          .where(
+            and(
+              eq(studentDevicesTable.studentId, databaseRequest.studentId),
+              isNull(studentDevicesTable.revokedAt),
+            ),
+          );
+      }
+      if (parsed.data.unlockAccount) {
+        await db
+          .update(studentAccountsTable)
+          .set({ status: "active" })
+          .where(
+            and(
+              eq(studentAccountsTable.id, databaseRequest.studentId),
+              eq(studentAccountsTable.status, "locked"),
+            ),
+          );
+      }
+      recordAudit(req, "device_request", databaseRequest.id, `device_${parsed.data.decision}`, {
+        before: { status: databaseRequest.status },
+        after: { status: parsed.data.decision },
+        details: { studentIndex: databaseRequest.studentIndex },
+      });
+      memoryStore.persistSnapshot();
+      res.json({
+        ...databaseRequest,
+        status: parsed.data.decision,
+        requestedAt: databaseRequest.requestedAt.toISOString(),
+        resolvedAt: resolvedAt.toISOString(),
+      });
+      return;
+    }
+    if (databaseRequests.length > 0) {
+      res.status(403).json({ error: "Department scope does not include this request." });
+      return;
+    }
+  }
+
   const item = memoryStore.deviceRequests.find((d) => d.id === req.params.deviceId);
   if (!item) {
     res.status(404).json({ error: "Device request not found." });
+    return;
+  }
+  const scope = getAdminDepartmentScope(req);
+  if (!isInScope(scope, item.department)) {
+    res.status(403).json({ error: "Department scope does not include this request." });
+    return;
+  }
+  if (parsed.data.decision !== "revoked" && item.status !== "pending") {
+    res.status(409).json({ error: "Only pending device requests can be approved or denied." });
     return;
   }
   const before = { status: item.status, accountLocked: item.accountLocked };
@@ -619,43 +987,89 @@ router.post("/admin/devices/:deviceId/decide", (req, res): void => {
     after: { status: item.status, accountLocked: item.accountLocked },
     details: { studentIndex: item.studentIndex, newDevice: item.newDevice },
   });
+  memoryStore.persistSnapshot();
   res.json(item);
 });
 
 // ---------- 5. ATTENDANCE INTEGRITY (BY SESSION & LECTURER ONLY — NO STUDENT NAMES) ----------
-router.get("/admin/integrity", (req, res): void => {
+router.get("/admin/integrity", async (req, res): Promise<void> => {
   const scope = getAdminDepartmentScope(req);
-  const scopedClasses = memoryStore.classes.filter((c) => isInScope(scope, c.department));
-  const classMap = new Map(scopedClasses.map((c) => [c.id, c]));
+  const allClasses: CourseMergeClass[] = hasDatabaseConnection()
+    ? await db
+        .select()
+        .from(attendanceClassesTable)
+        .where(eq(attendanceClassesTable.archived, false))
+    : memoryStore.classes.filter((c) => !c.archived);
+  const scopedClasses: CourseMergeClass[] = allClasses.filter((c) => isInScope(scope, c.department));
+  const classMap = new Map<string, CourseMergeClass>(
+    scopedClasses.map((c): [string, CourseMergeClass] => [c.id, c]),
+  );
   const lecturerMap = new Map(memoryStore.lecturerProfiles.map((l) => [l.userId, l]));
 
-  const sessionAnomalies = memoryStore.sessions
-    .filter((s) => classMap.has(s.classId))
-    .map((s) => {
-      const cls = classMap.get(s.classId)!;
-      const lecturer = lecturerMap.get(cls.ownerUserId);
-      const recs = memoryStore.records.filter((r) => r.sessionId === s.id);
-      const mockLocationCount = recs.filter(
-        (r) => r.flags.includes("GEO_OUTSIDE") || r.flags.includes("MOCK_LOCATION"),
-      ).length;
-      const faceMismatchCount = recs.filter(
-        (r) => r.flags.includes("FACE_MID") || r.flags.includes("FACE_MISMATCH"),
-      ).length;
-      const sharedDeviceCount = recs.filter((r) => r.flags.includes("SHARED_DEVICE")).length;
-      const manualOverridesCount = recs.filter((r) => r.markedManually).length;
+  const classIds = scopedClasses.map((c) => c.id);
+  const scopedSessions: Array<{ id: string; classId: string; startsAt: Date }> = !hasDatabaseConnection()
+    ? memoryStore.sessions.filter((s) => classMap.has(s.classId))
+    : classIds.length > 0
+      ? await db
+          .select()
+          .from(attendanceSessionsTable)
+          .where(inArray(attendanceSessionsTable.classId, classIds))
+      : [];
+  const sessionIds = scopedSessions.map((s) => s.id);
+  const scopedRecords: Array<{
+    id: string;
+    sessionId: string;
+    flags: string[];
+    markedManually: boolean;
+    reviewedAt: Date | null;
+  }> = !hasDatabaseConnection()
+    ? memoryStore.records.filter((r) => sessionIds.includes(r.sessionId))
+    : sessionIds.length > 0
+      ? await db
+          .select({
+            id: attendanceRecordsTable.id,
+            sessionId: attendanceRecordsTable.sessionId,
+            flags: attendanceRecordsTable.flags,
+            markedManually: attendanceRecordsTable.markedManually,
+            reviewedAt: attendanceRecordsTable.reviewedAt,
+          })
+          .from(attendanceRecordsTable)
+          .where(inArray(attendanceRecordsTable.sessionId, sessionIds))
+      : [];
+  const recordsBySession = new Map<string, typeof scopedRecords>();
+  for (const record of scopedRecords) {
+    const records = recordsBySession.get(record.sessionId) ?? [];
+    records.push(record);
+    recordsBySession.set(record.sessionId, records);
+  }
 
-      return {
-        sessionId: s.id,
-        courseCode: cls.courseCode,
-        department: cls.department,
-        lecturerName: lecturer?.fullName ?? "Assigned Lecturer",
-        startsAt: s.startsAt.toISOString(),
-        mockLocationCount,
-        faceMismatchCount,
-        sharedDeviceCount,
-        manualOverridesCount,
-      };
-    });
+  const sessionAnomalies = scopedSessions.map((s) => {
+    const cls = classMap.get(s.classId)!;
+    const lecturer = lecturerMap.get(cls.ownerUserId);
+    const recs = recordsBySession.get(s.id) ?? [];
+    const mockLocationCount = recs.filter(
+      (r) => r.flags.includes("GEO_OUTSIDE") || r.flags.includes("MOCK_LOCATION"),
+    ).length;
+    const faceMismatchCount = recs.filter(
+      (r) => r.flags.includes("FACE_MATCH_MISMATCH") || r.flags.includes("FACE_MISMATCH"),
+    ).length;
+    const sharedDeviceCount = recs.filter(
+      (r) => r.flags.includes("DUPLICATE_DEVICE") || r.flags.includes("SHARED_DEVICE"),
+    ).length;
+    const manualOverridesCount = recs.filter((r) => r.markedManually).length;
+
+    return {
+      sessionId: s.id,
+      courseCode: cls.courseCode,
+      department: cls.department,
+      lecturerName: lecturer?.fullName ?? "Unassigned",
+      startsAt: s.startsAt.toISOString(),
+      mockLocationCount,
+      faceMismatchCount,
+      sharedDeviceCount,
+      manualOverridesCount,
+    };
+  });
 
   const overrideByLecturer = memoryStore.lecturerProfiles
     .filter((l) => isInScope(scope, l.departments))
@@ -664,9 +1078,9 @@ router.get("/admin/integrity", (req, res): void => {
         scopedClasses.filter((c) => c.ownerUserId === l.userId).map((c) => c.id),
       );
       const ownedSessionIds = new Set(
-        memoryStore.sessions.filter((s) => ownedClassIds.has(s.classId)).map((s) => s.id),
+        scopedSessions.filter((s) => ownedClassIds.has(s.classId)).map((s) => s.id),
       );
-      const recs = memoryStore.records.filter((r) => ownedSessionIds.has(r.sessionId));
+      const recs = scopedRecords.filter((r) => ownedSessionIds.has(r.sessionId));
       const manualCount = recs.filter((r) => r.markedManually).length;
       const reviewDecisionsCount = recs.filter((r) => Boolean(r.reviewedAt)).length;
       return {
@@ -680,16 +1094,57 @@ router.get("/admin/integrity", (req, res): void => {
       };
     });
 
-  const reopenLog = memoryStore.audits
-    .filter((a) => a.action === "session_reopened")
-    .map((a) => ({
+  const reopenAudits: Array<{
+    id: string;
+    entityId: string;
+    details: Record<string, unknown>;
+    createdAt: Date;
+    reason?: string;
+  }> = !hasDatabaseConnection()
+    ? memoryStore.audits.filter(
+        (a) =>
+          a.entityType === "session" &&
+          a.action === "session_reopened" &&
+          sessionIds.includes(a.entityId),
+      )
+    : sessionIds.length > 0
+      ? await db
+          .select({
+            id: attendanceAuditTable.id,
+            entityId: attendanceAuditTable.entityId,
+            details: attendanceAuditTable.details,
+            createdAt: attendanceAuditTable.createdAt,
+          })
+          .from(attendanceAuditTable)
+          .where(
+            and(
+              eq(attendanceAuditTable.entityType, "session"),
+              eq(attendanceAuditTable.action, "session_reopened"),
+              inArray(attendanceAuditTable.entityId, sessionIds),
+            ),
+          )
+          .orderBy(desc(attendanceAuditTable.createdAt))
+      : [];
+  const sessionMap = new Map<string, { id: string; classId: string; startsAt: Date }>(
+    scopedSessions.map((s): [string, { id: string; classId: string; startsAt: Date }] => [
+      s.id,
+      s,
+    ]),
+  );
+  const reopenLog = reopenAudits.map((a) => {
+    const session = sessionMap.get(a.entityId);
+    const cls = session ? classMap.get(session.classId) : undefined;
+    const details = a.details ?? {};
+    return {
       id: a.id,
-      sessionId: a.entityId,
-      lecturerName: String(a.details.lecturerName ?? a.actorEmail ?? a.actorUserId),
-      courseCode: String(a.details.courseCode ?? "—"),
-      reason: String(a.reason ?? a.details.reason ?? "No reason recorded"),
+      lecturerName: cls
+        ? lecturerMap.get(cls.ownerUserId)?.fullName ?? "Unassigned"
+        : "Unassigned",
+      courseCode: cls?.courseCode ?? "—",
+      reason: String(details.reason ?? a.reason ?? "No reason recorded"),
       reopenedAt: a.createdAt.toISOString(),
-    }));
+    };
+  });
 
   res.json({ sessionAnomalies, overrideByLecturer, reopenLog });
 });
@@ -713,6 +1168,7 @@ const UpdateSettingsBody = z.object({
   attendancePhotoRetentionDays: z.number().min(7).max(730),
   purgeSchedule: z.enum(["weekly", "monthly", "end_of_semester"]),
   allowedStaffDomains: z.array(z.string().trim().min(3)).min(1),
+  allowPersonalStaffEmails: z.boolean(),
   apiRateLimitPerMin: z.number().min(20).max(2000),
   ipAllowList: z.array(z.string().trim()),
   failedLoginLockoutAttempts: z.number().min(3).max(20),
@@ -746,14 +1202,32 @@ router.post("/admin/settings", (req, res): void => {
 
   const { reason, ...nextSettings } = parsed.data;
   const cur = memoryStore.adminSettings;
+  const expandsStaffDomains = nextSettings.allowedStaffDomains.some(
+    (domain) =>
+      !cur.allowedStaffDomains.some(
+        (currentDomain) => currentDomain.toLowerCase() === domain.toLowerCase(),
+      ),
+  );
 
-  // Lowering a security threshold requires Two-Person Approval
+  // Security-weakening changes require a second administrator's approval.
   const lowersThreshold =
     nextSettings.attendanceThresholdPct < cur.attendanceThresholdPct ||
     nextSettings.faceAutoPassMin < cur.faceAutoPassMin ||
     nextSettings.faceMiddleBandMin < cur.faceMiddleBandMin ||
+    nextSettings.defaultRadiusM > cur.defaultRadiusM ||
     nextSettings.maxRadiusM > cur.maxRadiusM ||
-    (!nextSettings.strictGeofence && cur.strictGeofence);
+    (!nextSettings.strictGeofence && cur.strictGeofence) ||
+    (nextSettings.allowStaticCodes && !cur.allowStaticCodes) ||
+    (nextSettings.allowPersonalStaffEmails && !cur.allowPersonalStaffEmails) ||
+    nextSettings.apiRateLimitPerMin > cur.apiRateLimitPerMin ||
+    nextSettings.failedLoginLockoutAttempts > cur.failedLoginLockoutAttempts ||
+    nextSettings.sessionTimeoutMinutes > cur.sessionTimeoutMinutes ||
+    (cur.twoFactorRequiredForAdmins && !nextSettings.twoFactorRequiredForAdmins) ||
+    expandsStaffDomains ||
+    nextSettings.registrationPhotoRetentionDays > cur.registrationPhotoRetentionDays ||
+    nextSettings.attendancePhotoRetentionDays > cur.attendancePhotoRetentionDays ||
+    (cur.requireReconsentOnUpdate && !nextSettings.requireReconsentOnUpdate) ||
+    (nextSettings.middleBandPolicy === "flag_only" && cur.middleBandPolicy !== "flag_only");
 
   if (lowersThreshold) {
     const approval = {
@@ -786,6 +1260,13 @@ router.post("/admin/settings", (req, res): void => {
         strictGeofence: nextSettings.strictGeofence,
       },
     });
+    if (!persistPolicySnapshot(res, "The approval request could not be saved. No policy changes were applied.")) {
+      memoryStore.pendingApprovals = memoryStore.pendingApprovals.filter((item) => item.id !== approval.id);
+      memoryStore.audits = memoryStore.audits.filter(
+        (audit) => audit.entityId !== approval.id || audit.action !== "threshold_change_pending_approval",
+      );
+      return;
+    }
     res.status(202).json({
       pendingTwoPersonApproval: true,
       approval,
@@ -799,11 +1280,16 @@ router.post("/admin/settings", (req, res): void => {
   memoryStore.adminSettings = nextSettings;
   const versionChanged = before.privacyPolicyVersion !== nextSettings.privacyPolicyVersion;
 
-  recordAudit(req, "settings", "global_policy", versionChanged ? "privacy_policy_updated_reconsent" : "policy_settings_updated", {
+  const audit = recordAudit(req, "settings", "global_policy", versionChanged ? "privacy_policy_updated_reconsent" : "policy_settings_updated", {
     reason,
     before,
     after: nextSettings,
   });
+  if (!persistPolicySnapshot(res, "Policy settings could not be saved. The previous settings remain in effect.")) {
+    memoryStore.adminSettings = before;
+    memoryStore.audits = memoryStore.audits.filter((item) => item.id !== audit.id);
+    return;
+  }
 
   res.json({ success: true, settings: memoryStore.adminSettings, reconsentTriggered: versionChanged });
 });
@@ -827,10 +1313,15 @@ router.post("/admin/data-requests/:requestId/decide", (req, res): void => {
     return;
   }
   const item = memoryStore.dataRequests.find((d) => d.id === req.params.requestId);
-  if (!item) {
+  if (!item || !isInScope(getAdminDepartmentScope(req), item.department)) {
     res.status(404).json({ error: "Data request not found." });
     return;
   }
+  if (item.status !== "pending") {
+    res.status(409).json({ error: "This privacy request has already been decided." });
+    return;
+  }
+  if (!requireReauth(req, res)) return;
   const before = { status: item.status };
   item.status = parsed.data.decision;
   item.resolvedAt = new Date();
@@ -851,7 +1342,13 @@ router.get("/admin/announcements", (_req, res): void => {
   );
 });
 
-router.post("/admin/announcements", (req, res): void => {
+router.post("/admin/announcements", async (req, res): Promise<void> => {
+  if (req.authSession?.role !== "super_admin") {
+    res.status(403).json({ error: "Only super administrators can save institutional announcements." });
+    return;
+  }
+  if (!requireReauth(req, res)) return;
+
   const parsed = z
     .object({
       audience: z.enum(["all_lecturers", "all_students"]),
@@ -863,18 +1360,105 @@ router.post("/admin/announcements", (req, res): void => {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
     return;
   }
-  const item = {
+
+  let recipients: Array<{ email: string; fullName: string }> = [];
+  let emailDeliveryStatus: NonNullable<StoredAnnouncement["emailDeliveryStatus"]> = "no_recipients";
+  let emailDeliveryError: string | undefined;
+  if (parsed.data.audience === "all_students" && !hasDatabaseConnection()) {
+    emailDeliveryStatus = "unavailable";
+    emailDeliveryError = "Student email directory is not available because the database is not configured.";
+  } else if (parsed.data.audience === "all_students") {
+    recipients = await db
+      .select({
+        email: studentAccountsTable.email,
+        fullName: studentAccountsTable.fullName,
+      })
+      .from(studentAccountsTable)
+      .where(eq(studentAccountsTable.status, "active"));
+  } else {
+    recipients = memoryStore.lecturerProfiles
+      .filter(
+        (profile) =>
+          profile.emailVerified &&
+          profile.reviewStatus !== "removed" &&
+          profile.reviewStatus !== "suspended",
+      )
+      .map(({ email, fullName }) => ({ email, fullName }));
+  }
+  recipients = Array.from(
+    new Map(
+      recipients
+        .filter((recipient) => recipient.email.trim())
+        .map((recipient) => [
+          recipient.email.trim().toLowerCase(),
+          { email: recipient.email.trim(), fullName: recipient.fullName },
+        ]),
+    ).values(),
+  );
+  if (emailDeliveryStatus !== "unavailable" && recipients.length > 0) {
+    emailDeliveryStatus = "failed";
+  }
+
+  const item: StoredAnnouncement = {
     id: randomUUID(),
     audience: parsed.data.audience,
     title: parsed.data.title,
     message: parsed.data.message,
     sentByEmail: req.authSession?.email ?? "admin@school.edu.gh",
     sentAt: new Date(),
+    emailDeliveryStatus,
+    emailSentCount: 0,
+    emailFailedCount: 0,
+    ...(emailDeliveryError ? { emailDeliveryError } : {}),
   };
   memoryStore.announcements.unshift(item);
-  recordAudit(req, "announcement", item.id, "announcement_broadcast", {
+  const audit = recordAudit(req, "announcement", item.id, "announcement_broadcast", {
     details: { audience: item.audience, title: item.title },
   });
+  try {
+    memoryStore.persistSnapshotOrThrow();
+  } catch (error) {
+    console.error("Failed to persist institutional announcement:", error);
+    memoryStore.announcements = memoryStore.announcements.filter((announcement) => announcement.id !== item.id);
+    memoryStore.audits = memoryStore.audits.filter((entry) => entry.id !== audit.id);
+    res.status(500).json({ error: "The announcement could not be saved." });
+    return;
+  }
+
+  if (recipients.length > 0) {
+    try {
+      const delivery = await sendInstitutionalAnnouncementEmails(
+        recipients,
+        item.title,
+        item.message,
+      );
+      item.emailSentCount = delivery.sent;
+      item.emailFailedCount = delivery.failed;
+      item.emailDeliveryStatus =
+        delivery.failed === 0 ? "sent" : delivery.sent === 0 ? "failed" : "partial";
+      if (delivery.failed > 0) {
+        item.emailDeliveryError = `${delivery.failed} recipient(s) could not be emailed.`;
+      }
+    } catch (error) {
+      console.error("Failed to deliver institutional announcement emails:", error);
+      item.emailDeliveryStatus = "failed";
+      item.emailFailedCount = recipients.length;
+      item.emailDeliveryError = error instanceof Error
+        ? error.message
+        : "Email delivery failed.";
+    }
+
+    try {
+      memoryStore.persistSnapshotOrThrow();
+    } catch (error) {
+      console.error("Failed to persist institutional announcement delivery status:", error);
+      res.status(500).json({
+        error: "The announcement was saved in-app, but its email delivery status could not be saved.",
+      });
+      return;
+    }
+  }
+
   res.status(201).json({ ...item, sentAt: item.sentAt.toISOString() });
 });
 
@@ -883,56 +1467,177 @@ router.post("/admin/purge/run", (req, res): void => {
     res.status(403).json({ error: "Only super administrators can run photo retention purge." });
     return;
   }
-  recordAudit(req, "retention_purge", "manual-run", "photo_retention_purge_executed", {
-    details: {
-      registrationRetentionDays: memoryStore.adminSettings.registrationPhotoRetentionDays,
-      attendanceRetentionDays: memoryStore.adminSettings.attendancePhotoRetentionDays,
-    },
+  res.status(503).json({
+    error: "Photo purging is unavailable because no photo-object storage adapter is configured. No images, attendance records, or audit history were changed.",
   });
-  res.json({ success: true, purgedRecordsCount: 0, executedAt: new Date().toISOString() });
 });
 
 // ---------- 7. AGGREGATE REPORTS & EXPORT ----------
-function buildAggregateReportData(scope: string[] | null) {
+async function buildAggregateReportData(scope: string[] | null) {
   const activeDepts = memoryStore.departmentRecords
     .filter((d) => d.active && isInScope(scope, d.name))
     .map((d) => d.name);
 
+  const allClasses = hasDatabaseConnection()
+    ? await db
+        .select()
+        .from(attendanceClassesTable)
+        .where(eq(attendanceClassesTable.archived, false))
+    : memoryStore.classes.filter((c) => !c.archived);
+  const classes = allClasses.filter((c) => !c.archived && isInScope(scope, c.department));
+  const classIds = classes.map((c) => c.id);
+  const allSessions = !hasDatabaseConnection()
+    ? memoryStore.sessions
+        .filter((s) => classIds.includes(s.classId))
+        .map((s) => ({
+          id: s.id,
+          classId: s.classId,
+          status: s.status,
+          expectedStudents: s.expectedStudents,
+        }))
+    : classIds.length > 0
+      ? await db
+          .select({
+            id: attendanceSessionsTable.id,
+            classId: attendanceSessionsTable.classId,
+            status: attendanceSessionsTable.status,
+            expectedStudents: attendanceSessionsTable.expectedStudents,
+          })
+          .from(attendanceSessionsTable)
+          .where(inArray(attendanceSessionsTable.classId, classIds))
+      : [];
+  const heldSessions = allSessions.filter(
+    (session) => session.status === "closed" || session.status === "finalized",
+  );
+  const sessionIds = heldSessions.map((session) => session.id);
+  const records = !hasDatabaseConnection()
+    ? memoryStore.records
+        .filter((record) => sessionIds.includes(record.sessionId))
+        .map((record) => ({ sessionId: record.sessionId, status: record.status }))
+    : sessionIds.length > 0
+      ? await db
+          .select({
+            sessionId: attendanceRecordsTable.sessionId,
+            status: attendanceRecordsTable.status,
+          })
+          .from(attendanceRecordsTable)
+          .where(inArray(attendanceRecordsTable.sessionId, sessionIds))
+      : [];
+  const rosterClassIds = !hasDatabaseConnection()
+    ? memoryStore.roster
+        .filter((rosterRow) => classIds.includes(rosterRow.classId))
+        .map((rosterRow) => rosterRow.classId)
+    : classIds.length > 0
+      ? (await db
+          .select({ classId: attendanceRosterTable.classId })
+          .from(attendanceRosterTable)
+          .where(inArray(attendanceRosterTable.classId, classIds)))
+          .map((rosterRow) => rosterRow.classId)
+      : [];
+  const rosterCountByClass = new Map<string, number>();
+  for (const classId of rosterClassIds) {
+    rosterCountByClass.set(classId, (rosterCountByClass.get(classId) ?? 0) + 1);
+  }
+  const recordsBySession = new Map<string, typeof records>();
+  for (const record of records) {
+    const sessionRecords = recordsBySession.get(record.sessionId) ?? [];
+    sessionRecords.push(record);
+    recordsBySession.set(record.sessionId, sessionRecords);
+  }
+
+  const disputesById = new Map<string, { department: string; status: string }>();
+  for (const dispute of memoryStore.disputes) {
+    if (isInScope(scope, dispute.department)) {
+      disputesById.set(dispute.id, { department: dispute.department, status: dispute.status });
+    }
+  }
+  if (hasDatabaseConnection()) {
+    const databaseDisputes = await db
+      .select({
+        id: studentIdentityDisputesTable.id,
+        department: attendanceClassesTable.department,
+        status: studentIdentityDisputesTable.status,
+      })
+      .from(studentIdentityDisputesTable)
+      .leftJoin(
+        attendanceRosterTable,
+        eq(studentIdentityDisputesTable.rosterStudentId, attendanceRosterTable.id),
+      )
+      .leftJoin(
+        attendanceClassesTable,
+        eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+      );
+    for (const dispute of databaseDisputes) {
+      if (dispute.department && isInScope(scope, dispute.department)) {
+        disputesById.set(dispute.id, { department: dispute.department, status: dispute.status });
+      }
+    }
+  }
+
+  let overallAttendedCount = 0;
+  let overallExpectedCount = 0;
   const byDepartment = activeDepts.map((dept) => {
-    const classes = memoryStore.classes.filter((c) => c.department.toLowerCase() === dept.toLowerCase());
-    const classIds = new Set(classes.map((c) => c.id));
-    const sessions = memoryStore.sessions.filter((s) => classIds.has(s.classId));
-    const sessionIds = new Set(sessions.map((s) => s.id));
-    const recs = memoryStore.records.filter((r) => sessionIds.has(r.sessionId));
-    const present = recs.filter((r) => r.status === "present" || r.status === "excused").length;
-    const avgAttendancePct = recs.length > 0 ? Math.round((present / recs.length) * 100) : classes.length > 0 ? 84 : 0;
-    const disputesOpen = memoryStore.disputes.filter(
-      (d) => d.department.toLowerCase() === dept.toLowerCase() && d.status === "open",
-    ).length;
-    const disputesResolved = memoryStore.disputes.filter(
-      (d) => d.department.toLowerCase() === dept.toLowerCase() && d.status === "resolved",
-    ).length;
-    const deptLecturers = memoryStore.lecturerProfiles.filter((l) =>
-      l.departments.some((ld) => ld.toLowerCase() === dept.toLowerCase()),
+    const departmentClasses = classes.filter(
+      (c) => c.department.toLowerCase() === dept.toLowerCase(),
     );
-    const activeLecturers = deptLecturers.filter((l) => classes.some((c) => c.ownerUserId === l.userId)).length;
-    const adoptionPct = deptLecturers.length > 0 ? Math.round((activeLecturers / deptLecturers.length) * 100) : 0;
+    const departmentClassIds = new Set(departmentClasses.map((c) => c.id));
+    const departmentSessions = heldSessions.filter((s) => departmentClassIds.has(s.classId));
+    let expectedCount = 0;
+    let attendedCount = 0;
+    for (const session of departmentSessions) {
+      const sessionRecords = recordsBySession.get(session.id) ?? [];
+      const expectedForSession =
+        session.expectedStudents > 0
+          ? session.expectedStudents
+          : rosterCountByClass.get(session.classId) ?? sessionRecords.length;
+      if (expectedForSession <= 0) continue;
+      expectedCount += expectedForSession;
+      attendedCount += Math.min(
+        expectedForSession,
+        sessionRecords.filter(
+          (record) =>
+            record.status === "present" ||
+            record.status === "late" ||
+            record.status === "excused",
+        ).length,
+      );
+    }
+    overallAttendedCount += attendedCount;
+    overallExpectedCount += expectedCount;
+
+    const departmentLecturers = memoryStore.lecturerProfiles.filter(
+      (lecturer) =>
+        lecturer.emailVerified &&
+        lecturer.reviewStatus !== "suspended" &&
+        lecturer.reviewStatus !== "removed" &&
+        lecturer.departments.some((name) => name.toLowerCase() === dept.toLowerCase()),
+    );
+    const adoptedLecturers = departmentLecturers.filter((lecturer) =>
+      departmentClasses.some((classroom) => classroom.ownerUserId === lecturer.userId),
+    ).length;
+    const departmentDisputes = Array.from(disputesById.values()).filter(
+      (dispute) => dispute.department.toLowerCase() === dept.toLowerCase(),
+    );
 
     return {
       department: dept,
-      classesCount: classes.length,
-      sessionsHeld: sessions.length,
-      avgAttendancePct,
-      adoptionPct,
-      disputesOpen,
-      disputesResolved,
+      classesCount: departmentClasses.length,
+      sessionsHeld: departmentSessions.length,
+      avgAttendancePct:
+        expectedCount > 0 ? Math.round((attendedCount / expectedCount) * 100) : 0,
+      adoptionPct:
+        departmentLecturers.length > 0
+          ? Math.round((adoptedLecturers / departmentLecturers.length) * 100)
+          : 0,
+      disputesOpen: departmentDisputes.filter((dispute) => dispute.status === "open").length,
+      disputesResolved: departmentDisputes.filter((dispute) => dispute.status === "resolved").length,
     };
   });
 
-  const totalSessionsHeld = byDepartment.reduce((s, d) => s + d.sessionsHeld, 0);
+  const totalSessionsHeld = byDepartment.reduce((total, department) => total + department.sessionsHeld, 0);
   const overallAvgAttendancePct =
-    byDepartment.length > 0
-      ? Math.round(byDepartment.reduce((s, d) => s + d.avgAttendancePct, 0) / byDepartment.length)
+    overallExpectedCount > 0
+      ? Math.round((overallAttendedCount / overallExpectedCount) * 100)
       : 0;
 
   return {
@@ -945,26 +1650,32 @@ function buildAggregateReportData(scope: string[] | null) {
   };
 }
 
-router.get("/admin/reports", (req, res): void => {
-  res.json(buildAggregateReportData(getAdminDepartmentScope(req)));
+router.get("/admin/reports", async (req, res): Promise<void> => {
+  res.json(await buildAggregateReportData(getAdminDepartmentScope(req)));
 });
 
 router.get("/admin/reports/export", async (req, res): Promise<void> => {
   if (!requireReauth(req, res)) return;
   const scope = getAdminDepartmentScope(req);
-  const data = buildAggregateReportData(scope);
+  const data = await buildAggregateReportData(scope);
   const format = req.query.format === "csv" ? "csv" : "xlsx";
 
   recordAudit(req, "admin_report", "aggregate", "aggregate_report_exported", {
     details: { format, scopedDepartments: scope ?? "all" },
   });
+  memoryStore.persistSnapshot();
 
   if (format === "csv") {
+    const csvCell = (value: string | number) => {
+      const text = String(value);
+      const safeText = /^[\t\r ]*[=+\-@]/.test(text) ? `'${text}` : text;
+      return `"${safeText.replaceAll('"', '""')}"`;
+    };
     const csv = [
       ["Department", "Classes", "Sessions Held", "Avg Attendance %", "Lecturer Adoption %", "Open Disputes", "Resolved Disputes"].join(","),
       ...data.byDepartment.map((d) =>
         [d.department, d.classesCount, d.sessionsHeld, `${d.avgAttendancePct}%`, `${d.adoptionPct}%`, d.disputesOpen, d.disputesResolved]
-          .map((v) => `"${String(v).replaceAll('"', '""')}"`)
+          .map(csvCell)
           .join(","),
       ),
     ].join("\n");
@@ -977,7 +1688,13 @@ router.get("/admin/reports/export", async (req, res): Promise<void> => {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet("Department Summary");
   ws.addRow(["Institutional Aggregate Attendance Report (No Student PII)"]);
-  ws.addRow([`Generated: ${data.generatedAt}`, `Institution Average: ${data.overallAvgAttendancePct}%`]);
+  ws.addRow([
+    `Generated: ${data.generatedAt}`,
+    `Institution Average: ${data.overallAvgAttendancePct}%`,
+    `Sessions Held: ${data.totalSessionsHeld}`,
+    `Open Disputes: ${data.totalOpenDisputes}`,
+    `Resolved Disputes: ${data.totalResolvedDisputes}`,
+  ]);
   ws.addRow([]);
   ws.addRow(["Department", "Classes", "Sessions Held", "Avg Attendance %", "Lecturer Adoption %", "Open Disputes", "Resolved Disputes"]);
   ws.getRow(4).font = { bold: true };
@@ -1013,7 +1730,6 @@ router.post("/admin/approvals/:approvalId/decide", (req, res): void => {
   const parsed = z
     .object({
       decision: z.enum(["approved", "rejected"]),
-      coApproverEmail: z.string().trim().email().optional(),
     })
     .safeParse(req.body);
   if (!parsed.success) {
@@ -1031,11 +1747,22 @@ router.post("/admin/approvals/:approvalId/decide", (req, res): void => {
     return;
   }
 
-  const reviewerEmail = parsed.data.coApproverEmail?.trim().toLowerCase() || req.authSession.email.toLowerCase();
-  if (reviewerEmail === approval.requestedByEmail.toLowerCase() && process.env.NODE_ENV === "production") {
+  const reviewerEmail = req.authSession.email.toLowerCase();
+  if (
+    parsed.data.decision === "approved" &&
+    reviewerEmail === approval.requestedByEmail.toLowerCase()
+  ) {
     res.status(403).json({ error: "A different administrator must approve this sensitive action." });
     return;
   }
+
+  const previousApproval = { ...approval };
+  const previousSettings = { ...memoryStore.adminSettings };
+  const dispute = approval.actionType === "reassign_index"
+    ? memoryStore.disputes.find((item) => item.id === approval.payload.disputeId)
+    : undefined;
+  const previousDispute = dispute ? { ...dispute } : undefined;
+  const previousAuditCount = memoryStore.audits.length;
 
   approval.status = parsed.data.decision;
   approval.reviewedByEmail = reviewerEmail;
@@ -1072,6 +1799,14 @@ router.post("/admin/approvals/:approvalId/decide", (req, res): void => {
       reason: approval.reason,
       details: { actionType: approval.actionType, reviewedByEmail: reviewerEmail },
     });
+  }
+
+  if (!persistPolicySnapshot(res, "The approval decision could not be saved. No changes were applied.")) {
+    Object.assign(approval, previousApproval);
+    memoryStore.adminSettings = previousSettings;
+    if (dispute && previousDispute) Object.assign(dispute, previousDispute);
+    memoryStore.audits.splice(0, memoryStore.audits.length - previousAuditCount);
+    return;
   }
 
   res.json({
@@ -1195,7 +1930,71 @@ const MergeCoursesBody = z.object({
   targetCourseCode: z.string().trim().min(2).max(32),
 });
 
-router.post("/admin/courses/merge", (req, res): void => {
+type CourseMergeClass = {
+  id: string;
+  ownerUserId: string;
+  department: string;
+  programme: string;
+  level: number;
+  courseCode: string;
+  semester: string;
+  academicYear: string;
+  archived: boolean;
+};
+
+function normalizeCourseCode(code: string): string {
+  return code.trim().toUpperCase().replace(/\s+/g, " ");
+}
+
+function findCourseMergePlan(
+  classes: CourseMergeClass[],
+  sourceCourseCode: string,
+  targetCourseCode: string,
+): { sourceClasses: CourseMergeClass[]; targetClass: CourseMergeClass } | { error: string; status: number } {
+  const activeClasses = classes.filter((c) => !c.archived);
+  const sourceClasses = activeClasses.filter(
+    (c) => normalizeCourseCode(c.courseCode) === sourceCourseCode,
+  );
+  const targetClasses = activeClasses.filter(
+    (c) => normalizeCourseCode(c.courseCode) === targetCourseCode,
+  );
+
+  if (sourceClasses.length === 0) {
+    return { status: 404, error: `No active classes found with course code "${sourceCourseCode}".` };
+  }
+  if (targetClasses.length === 0) {
+    return { status: 404, error: `No active class found with target course code "${targetCourseCode}".` };
+  }
+  if (targetClasses.length !== 1) {
+    return {
+      status: 409,
+      error: `Target course code "${targetCourseCode}" is ambiguous. It must identify one active class.`,
+    };
+  }
+
+  const targetClass = targetClasses[0]!;
+  const compatibleSourceClasses = sourceClasses.filter(
+    (sourceClass) =>
+      sourceClass.ownerUserId === targetClass.ownerUserId &&
+      sourceClass.department.toLowerCase() === targetClass.department.toLowerCase() &&
+      sourceClass.programme.toLowerCase() === targetClass.programme.toLowerCase() &&
+      sourceClass.level === targetClass.level &&
+      sourceClass.semester.toLowerCase() === targetClass.semester.toLowerCase() &&
+      sourceClass.academicYear.toLowerCase() === targetClass.academicYear.toLowerCase(),
+  );
+  if (compatibleSourceClasses.length !== sourceClasses.length) {
+    return {
+      status: 409,
+      error:
+        "Source and target classes must have the same lecturer, department, programme, level, semester, and academic year.",
+    };
+  }
+
+  return { sourceClasses, targetClass };
+}
+
+router.post("/admin/courses/merge", async (req, res): Promise<void> => {
+  if (!requireReauth(req, res)) return;
   const parsed = MergeCoursesBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid merge request." });
@@ -1203,62 +2002,102 @@ router.post("/admin/courses/merge", (req, res): void => {
   }
 
   const { sourceCourseCode, targetCourseCode } = parsed.data;
-  const normSource = sourceCourseCode.trim().toUpperCase().replace(/\s+/g, " ");
-  const normTarget = targetCourseCode.trim().toUpperCase().replace(/\s+/g, " ");
+  const normSource = normalizeCourseCode(sourceCourseCode);
+  const normTarget = normalizeCourseCode(targetCourseCode);
 
   if (normSource === normTarget) {
     res.status(400).json({ error: "Source and target course codes must be different." });
     return;
   }
 
-  // Find all classes matching source (case-insensitive, normalised whitespace)
-  const sourceClasses = memoryStore.classes.filter(
-    (c) => c.courseCode.trim().toUpperCase().replace(/\s+/g, " ") === normSource,
-  );
-  const targetClass = memoryStore.classes.find(
-    (c) => c.courseCode.trim().toUpperCase().replace(/\s+/g, " ") === normTarget,
-  );
-
-  if (sourceClasses.length === 0) {
-    res.status(404).json({ error: `No classes found with course code "${sourceCourseCode}".` });
-    return;
-  }
-  if (!targetClass) {
-    res.status(404).json({ error: `No class found with target course code "${targetCourseCode}".` });
+  const scope = getAdminDepartmentScope(req);
+  const activeClasses = hasDatabaseConnection()
+    ? (await db
+        .select()
+        .from(attendanceClassesTable)
+        .where(eq(attendanceClassesTable.archived, false)))
+        .filter((c) => isInScope(scope, c.department))
+    : memoryStore.classes.filter((c) => !c.archived && isInScope(scope, c.department));
+  const plan = findCourseMergePlan(activeClasses, normSource, normTarget);
+  if ("error" in plan) {
+    res.status(plan.status).json({ error: plan.error });
     return;
   }
 
+  const { sourceClasses, targetClass } = plan;
+  const sourceClassIds = sourceClasses.map((c) => c.id);
   let mergedSessions = 0;
   let mergedRosterRows = 0;
-  let mergedRecords = 0;
 
-  for (const srcClass of sourceClasses) {
-    if (srcClass.id === targetClass.id) continue;
+  if (hasDatabaseConnection()) {
+    await db.transaction(async (tx) => {
+      const sessions = await tx
+        .update(attendanceSessionsTable)
+        .set({ classId: targetClass.id })
+        .where(inArray(attendanceSessionsTable.classId, sourceClassIds))
+        .returning({ id: attendanceSessionsTable.id });
+      mergedSessions = sessions.length;
 
-    // Move sessions from source → target
-    for (const session of memoryStore.sessions.filter((s) => s.classId === srcClass.id)) {
+      const targetRoster = await tx
+        .select({ indexNumber: attendanceRosterTable.indexNumber })
+        .from(attendanceRosterTable)
+        .where(eq(attendanceRosterTable.classId, targetClass.id));
+      const targetIndexes = new Set(
+        targetRoster.map((row) => row.indexNumber.trim().toUpperCase()),
+      );
+      const sourceRoster = await tx
+        .select({ id: attendanceRosterTable.id, indexNumber: attendanceRosterTable.indexNumber })
+        .from(attendanceRosterTable)
+        .where(inArray(attendanceRosterTable.classId, sourceClassIds));
+      for (const row of sourceRoster) {
+        const indexNumber = row.indexNumber.trim().toUpperCase();
+        if (targetIndexes.has(indexNumber)) continue;
+        await tx
+          .update(attendanceRosterTable)
+          .set({ classId: targetClass.id })
+          .where(eq(attendanceRosterTable.id, row.id));
+        targetIndexes.add(indexNumber);
+        mergedRosterRows++;
+      }
+
+      await tx
+        .update(attendanceClassesTable)
+        .set({ archived: true })
+        .where(inArray(attendanceClassesTable.id, sourceClassIds));
+      await tx.insert(attendanceAuditTable).values({
+        actorUserId: req.authSession?.userId ?? "admin_super_1",
+        entityType: "class",
+        entityId: targetClass.id,
+        action: "course_codes_merged",
+        details: {
+          sourceCourseCode: normSource,
+          targetCourseCode: normTarget,
+          sourceClassIds,
+          classesArchived: sourceClasses.length,
+          sessionsMigrated: mergedSessions,
+          rosterRowsMoved: mergedRosterRows,
+        },
+      });
+
+    });
+  } else {
+    const targetIndexes = new Set(
+      memoryStore.roster
+        .filter((r) => r.classId === targetClass.id)
+        .map((r) => r.indexNumber.trim().toUpperCase()),
+    );
+    for (const session of memoryStore.sessions.filter((s) => sourceClassIds.includes(s.classId))) {
       session.classId = targetClass.id;
       mergedSessions++;
     }
-
-    // Move roster rows from source → target (deduplicate by indexNumber)
-    const targetIndexes = new Set(
-      memoryStore.roster.filter((r) => r.classId === targetClass.id).map((r) => r.indexNumber.toUpperCase()),
-    );
-    for (const rosterRow of memoryStore.roster.filter((r) => r.classId === srcClass.id)) {
-      if (!targetIndexes.has(rosterRow.indexNumber.toUpperCase())) {
-        rosterRow.classId = targetClass.id;
-        mergedRosterRows++;
-      }
-      // If duplicate index exists in target, leave old row but mark archived via classId staying as srcClass.id (which will be archived)
+    for (const rosterRow of memoryStore.roster.filter((r) => sourceClassIds.includes(r.classId))) {
+      const indexNumber = rosterRow.indexNumber.trim().toUpperCase();
+      if (targetIndexes.has(indexNumber)) continue;
+      rosterRow.classId = targetClass.id;
+      targetIndexes.add(indexNumber);
+      mergedRosterRows++;
     }
-
-    // Attendance records reference rosterStudentId, not classId — no migration needed
-    // But records for sessions that moved now automatically point to target class via session.classId
-
-    // Archive the source class (don't delete — preserve audit trail)
-    srcClass.archived = true;
-    mergedRecords++;
+    for (const sourceClass of sourceClasses) sourceClass.archived = true;
   }
 
   memoryStore.addSystemLog({
@@ -1273,6 +2112,17 @@ router.post("/admin/courses/merge", (req, res): void => {
       rosterRowsMoved: mergedRosterRows,
     },
   });
+  recordAudit(req, "class", targetClass.id, "course_codes_merged", {
+    before: { sourceCourseCode: normSource },
+    after: { targetCourseCode: normTarget },
+    details: {
+      sourceClassIds,
+      classesArchived: sourceClasses.length,
+      sessionsMigrated: mergedSessions,
+      rosterRowsMoved: mergedRosterRows,
+    },
+  });
+  memoryStore.persistSnapshot();
 
   res.json({
     ok: true,

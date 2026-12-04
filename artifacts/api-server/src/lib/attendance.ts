@@ -12,20 +12,76 @@ import {
 } from "@workspace/db";
 import { hasDatabaseConnection, memoryStore } from "./attendanceStore";
 
+export function averageAttendancePercentage(
+  attendedRecords: number,
+  denominator: number,
+): number | null {
+  return denominator > 0
+    ? Math.round((attendedRecords / denominator) * 1000) / 10
+    : null;
+}
+
+export function getLecturerDepartmentScope(userId: string): string[] {
+  return memoryStore.lecturerProfiles.find((profile) => profile.userId === userId)?.departments ?? [];
+}
+
+export function lecturerCanAccessDepartment(userId: string, department: string): boolean {
+  const normalizedDepartment = department.trim().toLowerCase();
+  return normalizedDepartment.length > 0 &&
+    getLecturerDepartmentScope(userId).some(
+      (allowed) => allowed.trim().toLowerCase() === normalizedDepartment,
+    );
+}
+
+export async function listOwnedClasses(
+  ownerUserId: string,
+  includeArchived = false,
+): Promise<AttendanceClass[]> {
+  const departments = new Set(
+    getLecturerDepartmentScope(ownerUserId).map((department) => department.trim().toLowerCase()),
+  );
+  if (departments.size === 0) return [];
+
+  const classrooms = !hasDatabaseConnection()
+    ? memoryStore.classes.filter(
+        (classroom) =>
+          classroom.ownerUserId === ownerUserId &&
+          (includeArchived || !classroom.archived),
+      )
+    : await db
+        .select()
+        .from(attendanceClassesTable)
+        .where(
+          includeArchived
+            ? eq(attendanceClassesTable.ownerUserId, ownerUserId)
+            : and(
+                eq(attendanceClassesTable.ownerUserId, ownerUserId),
+                eq(attendanceClassesTable.archived, false),
+              ),
+        );
+
+  return classrooms.filter((classroom) =>
+    departments.has(classroom.department.trim().toLowerCase()),
+  );
+}
+
 export async function findOwnedClass(
   classId: string,
   ownerUserId: string,
   includeArchived = false,
 ): Promise<AttendanceClass | null> {
+  if (getLecturerDepartmentScope(ownerUserId).length === 0) return null;
+
   if (!hasDatabaseConnection()) {
-    return (
-      memoryStore.classes.find(
-        (c) =>
-          c.id === classId &&
-          c.ownerUserId === ownerUserId &&
-          (includeArchived || c.archived === false),
-      ) ?? null
+    const classroom = memoryStore.classes.find(
+      (c) =>
+        c.id === classId &&
+        c.ownerUserId === ownerUserId &&
+        (includeArchived || c.archived === false),
     );
+    return classroom && lecturerCanAccessDepartment(ownerUserId, classroom.department)
+      ? classroom
+      : null;
   }
 
   const conditions = [
@@ -42,7 +98,9 @@ export async function findOwnedClass(
     .where(and(...conditions))
     .limit(1);
 
-  return classroom ?? null;
+  return classroom && lecturerCanAccessDepartment(ownerUserId, classroom.department)
+    ? classroom
+    : null;
 }
 
 export async function findOwnedSession(
@@ -55,7 +113,9 @@ export async function findOwnedSession(
     const classroom = memoryStore.classes.find(
       (c) => c.id === session.classId && c.ownerUserId === ownerUserId,
     );
-    return classroom ? session : null;
+    return classroom && lecturerCanAccessDepartment(ownerUserId, classroom.department)
+      ? session
+      : null;
   }
 
   const [result] = await db
@@ -73,7 +133,9 @@ export async function findOwnedSession(
     )
     .limit(1);
 
-  return result?.session ?? null;
+  if (!result) return null;
+  const classroom = await findOwnedClass(result.session.classId, ownerUserId, true);
+  return classroom ? result.session : null;
 }
 
 export async function getClassItem(classroom: AttendanceClass) {
@@ -168,10 +230,10 @@ export async function getClassItem(classroom: AttendanceClass) {
       (row) =>
         row.linkStatus === "matched" && row.verificationStatus === "unconfirmed",
     ).length,
-    averageAttendance:
-      denominator > 0
-        ? Math.round((finalizedRecords.length / denominator) * 1000) / 10
-        : 0,
+    averageAttendance: averageAttendancePercentage(
+      finalizedRecords.length,
+      denominator,
+    ),
     lastSessionAt: sessions[0]?.startsAt ?? null,
     createdAt: classroom.createdAt,
   };
@@ -190,8 +252,6 @@ export async function getRosterResponse(classId: string) {
 
   return {
     rows: rows.map((row) => {
-      const canSeePortrait =
-        row.photoReleaseBasis === "auto" || row.photoReleaseBasis === "approved";
       return {
         id: row.id,
         fullName: row.fullName,
@@ -203,7 +263,7 @@ export async function getRosterResponse(classId: string) {
         photoReleaseBasis: row.photoReleaseBasis,
         verificationStatus: row.verificationStatus,
         confirmedByCount: row.confirmedByCount,
-        portraitKey: canSeePortrait ? row.portraitKey : null,
+        portraitKey: row.faceEnrolled ? row.portraitKey : null,
         disputeReason: row.disputeReason,
       };
     }),

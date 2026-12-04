@@ -18,7 +18,7 @@ export interface ClassItem {
   rosterCount: number;
   registeredCount: number;
   faceEnrolledCount: number;
-  averageAttendance: number;
+  averageAttendance: number | null;
   /** @nullable */
   lastSessionAt: Date | null;
   createdAt: Date;

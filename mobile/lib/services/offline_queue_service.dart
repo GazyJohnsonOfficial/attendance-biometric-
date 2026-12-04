@@ -147,12 +147,12 @@ class OfflineQueueService extends ChangeNotifier {
       QueuedCheckinItem item, ApiService api) async {
     final challenge = await api.startCheckin(
       code: item.code,
-      indexNumber: item.indexNumber,
+      deviceId: api.currentUser?.boundDeviceId,
     );
 
     final result = await api.submitCheckin(
       challengeId: challenge.challengeId,
-      indexNumber: item.indexNumber,
+      nonce: challenge.nonce,
       latitude: item.latitude,
       longitude: item.longitude,
       accuracyM: item.accuracyM,

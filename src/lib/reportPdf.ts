@@ -8,7 +8,7 @@ export function exportClassReportPdf(item: ClassItem, report: ClassReport): void
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
-  doc.text(`${item.courseCode} — ${item.courseTitle}`, margin, y);
+  doc.text(item.courseTitle, margin, y);
   y += 20;
 
   doc.setFont('helvetica', 'normal');
@@ -69,12 +69,12 @@ export function exportClassReportPdf(item: ClassItem, report: ClassReport): void
   doc.setFontSize(8.5);
   doc.setTextColor(100, 116, 139);
   doc.text(
-    'Generated from Attendance Desk. Low attendance is a prompt for lecturer follow-up, not an automated decision.',
+    'Generated from Rollcallgo. Low attendance is a prompt for lecturer follow-up, not an automated decision.',
     margin,
     y,
   );
 
-  const safe = item.courseCode.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+  const safe = item.courseTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
   doc.save(`${safe}-attendance-report.pdf`);
 }
 
@@ -176,14 +176,14 @@ export function exportClassRosterPdf(item: ClassItem, rows: RosterItem[]): void 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(120, 128, 140);
-    doc.text(`${item.courseCode} · Student Roster`, margin, 812);
+    doc.text(`${item.courseTitle} · Student Roster`, margin, 812);
     doc.text(`Page ${pageNum}`, pageRight - 36, 812);
   };
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
   doc.setTextColor(20, 26, 36);
-  doc.text(`${item.courseCode} — ${item.courseTitle}`, margin, y);
+  doc.text(item.courseTitle, margin, y);
   y += 18;
 
   doc.setFont('helvetica', 'normal');
@@ -258,7 +258,7 @@ export function exportClassRosterPdf(item: ClassItem, rows: RosterItem[]): void 
     y += 14;
   });
 
-  const safe = item.courseCode.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+  const safe = item.courseTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
   doc.save(`${safe}-student-list.pdf`);
 }
 

@@ -1,19 +1,13 @@
 import { useState } from 'react';
 import type { AttendanceRecord } from '@workspace/api-client-react';
+import { getAttendanceReviewPriority } from '@workspace/api-zod';
 import { CheckCircle2, EyeOff, MapPin, ShieldAlert } from 'lucide-react';
 import { getStudentPhotoUrl } from '@/lib/studentPhotos';
 
 function getPriorityInfo(flags: string[]) {
-  if (
-    flags.some((f) =>
-      ['FACE_LOW', 'LIVENESS_FAIL', 'MOCK_LOCATION', 'INTEGRITY_FAIL', 'DUPLICATE_DEVICE'].includes(f),
-    )
-  ) {
-    return { label: 'High priority', cls: 'text-destructive' };
-  }
-  if (flags.some((f) => ['FACE_MID', 'NO_REFERENCE'].includes(f))) {
-    return { label: 'Medium priority', cls: 'text-amber-800' };
-  }
+  const priority = getAttendanceReviewPriority(flags);
+  if (priority === 'high') return { label: 'High priority', cls: 'text-destructive' };
+  if (priority === 'medium') return { label: 'Medium priority', cls: 'text-amber-800' };
   return { label: 'Low priority', cls: 'text-muted-foreground' };
 }
 
@@ -44,6 +38,9 @@ export function ReviewQueuePanel({
         const portraitUrl = getStudentPhotoUrl(r.portraitKey);
         const checkinUrl = getStudentPhotoUrl(r.photoKey);
         const priority = getPriorityInfo(r.flags);
+        const hasUnvalidatedBiometricSignal = r.flags.some(
+          (flag) => flag.startsWith('LIVENESS_') || flag.startsWith('PAD_MODEL_'),
+        );
         const noteVal = notes[r.id] ?? r.note ?? '';
 
         return (
@@ -122,6 +119,12 @@ export function ReviewQueuePanel({
                   </span>
                 ))}
               </div>
+            )}
+
+            {hasUnvalidatedBiometricSignal && (
+              <p className="mt-2 text-xs text-muted-foreground">
+                Biometric and liveness signals are unvalidated and advisory. Do not use them alone to decide attendance.
+              </p>
             )}
 
             {sessionStatus === 'finalized' ? (

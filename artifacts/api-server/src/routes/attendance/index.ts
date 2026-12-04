@@ -13,8 +13,9 @@ router.use(authRouter);
 router.use(adminReferenceRouter);
 router.use(adminRouter);
 router.use(studentRouter);
+// Keep public lecturer registration routes ahead of routers with global lecturer guards.
+router.use(overviewRouter);
 router.use(classesRouter);
 router.use(sessionsRouter);
-router.use(overviewRouter);
 
 export default router;

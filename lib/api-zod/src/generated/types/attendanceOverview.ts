@@ -13,7 +13,7 @@ export interface AttendanceOverview {
   rosterCount: number;
   sessionsThisWeek: number;
   reviewCount: number;
-  attendanceRate: number;
+  attendanceRate: number | null;
   attendanceByWeek: AttendanceWeek[];
   activeSessions: SessionItem[];
 }

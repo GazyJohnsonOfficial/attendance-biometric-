@@ -1,33 +1,401 @@
-import { createHash, randomInt, randomUUID } from "node:crypto";
-import { Router, type IRouter } from "express";
+import {
+  createHash,
+  randomInt,
+  randomUUID,
+  timingSafeEqual,
+} from "node:crypto";
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lte,
+  ne,
+  or,
+  sql,
+} from "drizzle-orm";
+import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
-import { memoryStore, type StoredRecord, type StoredRosterStudent } from "../../lib/attendanceStore";
+import {
+  attendanceAuditTable,
+  attendanceClassesTable,
+  attendanceRecordsTable,
+  attendanceRosterTable,
+  attendanceSessionsTable,
+  db,
+  studentAccountsTable,
+  studentCheckinChallengesTable,
+  studentClassesTable,
+  studentConsentsTable,
+  studentDeviceRebindRequestsTable,
+  studentDevicesTable,
+  studentEmailVerificationsTable,
+  studentIdentityDisputesTable,
+  studentBiometricProfilesTable,
+  studentCheckinEvidenceTable,
+  studentPushTokensTable,
+  studentPhotoRecaptureRequestsTable,
+  studentSessionsTable,
+} from "@workspace/db";
+import { logger } from "../../lib/logger";
+import { BIOMETRIC_CONSENT_POLICY_VERSION } from "../../lib/biometricConsent";
+import {
+  assertBiometricEncryptionConfigured,
+  BiometricEncryptionConfigurationError,
+  decryptBiometricPayload,
+  encryptBiometricPayload,
+} from "../../lib/studentBiometricCrypto";
+import {
+  matchesStudentDepartment,
+  matchesStudentRosterIdentity,
+  normalizeStudentDepartment,
+  normalizeStudentIndexNumber,
+} from "../../lib/studentRosterMatch";
+import {
+  BiometricEngineUnavailableError,
+  runStudentFaceEngine,
+} from "../../lib/studentFaceEngine";
+import { resolveStudentCheckinStatus } from "../../lib/studentCheckinStatus";
+import { publishSessionLiveUpdate } from "../../lib/sessionLiveEvents";
+import {
+  hasStudentEmailDeliverySettings,
+  isStudentEmailDeliveryConfigured,
+  sendStudentPasswordResetEmail,
+  sendStudentVerificationEmail,
+} from "../../lib/studentEmail";
+import {
+  hasDatabaseConnection,
+  memoryStore,
+  type StoredRosterStudent,
+} from "../../lib/attendanceStore";
 import {
   extractBearerToken,
+  hashStudentVerificationCode,
   hashPassword,
-  issueSessionToken,
-  resolveRequestSession,
+  issueStudentSessionToken,
+  requireStudent,
+  revokeStudentSessionToken,
   verifyPassword,
+  verifyStudentVerificationCode,
+  verifySessionQrPayload,
   verifySessionCode,
 } from "../../lib/authUtils";
 
 const router: IRouter = Router();
+router.use("/v1/me", requireStudent);
+router.use("/v1/checkin", requireStudent);
 
-// In-memory student challenges and pending state
-interface CheckinChallengeEntry {
-  challengeId: string;
-  sessionId: string;
+interface PendingStudentPasswordReset {
   studentId: string;
-  studentIndex: string;
-  nonce: string;
-  livenessPrompt: "blink_twice" | "turn_head_left" | "turn_head_right" | "smile";
+  indexNumber: string;
+  email: string;
+  codeHash: string;
   expiresAt: number;
+  attempts: number;
 }
 
-const activeChallenges = new Map<string, CheckinChallengeEntry>();
-const studentRegistrationOtps = new Map<string, { email: string; indexNumber: string; fullName: string; otp: string; expiresAt: number }>();
-const studentRegisteredDevices = new Map<string, { deviceId: string; model: string; registeredAt: string; bound: boolean }>();
-const studentPasswordHashes = new Map<string, string>();
+const pendingStudentPasswordResets = new Map<string, PendingStudentPasswordReset>();
+const studentPasswordResetRequests = new Map<string, number[]>();
+const PASSWORD_RESET_TTL_MS = 10 * 60 * 1_000;
+const PASSWORD_RESET_LIMIT = 3;
+const PASSWORD_RESET_WINDOW_MS = 60 * 60 * 1_000;
+const PASSWORD_RESET_MAX_ATTEMPTS = 5;
+
+function pruneStudentPasswordResetState(now: number): void {
+  for (const [challengeId, pending] of pendingStudentPasswordResets) {
+    if (pending.expiresAt <= now) pendingStudentPasswordResets.delete(challengeId);
+  }
+  for (const [ip, requests] of studentPasswordResetRequests) {
+    const recent = requests.filter((timestamp) => now - timestamp < PASSWORD_RESET_WINDOW_MS);
+    if (recent.length === 0) studentPasswordResetRequests.delete(ip);
+    else studentPasswordResetRequests.set(ip, recent);
+  }
+}
+const requireActiveStudentDepartment = (
+  req: Request,
+  res: Response,
+  next: () => void,
+): void => {
+  if (req.method === "PUT" && req.path === "/department") {
+    next();
+    return;
+  }
+  const department = req.student?.department;
+  if (
+    !department ||
+    !memoryStore.departmentRecords.some(
+      (record) =>
+        record.active &&
+        normalizeStudentDepartment(record.name) ===
+          normalizeStudentDepartment(department),
+    )
+  ) {
+    res.status(409).json({
+      error: "Select an active department before accessing student services.",
+      departmentRequired: true,
+    });
+    return;
+  }
+  next();
+};
+router.use("/v1/me", requireActiveStudentDepartment);
+router.use("/v1/checkin", requireActiveStudentDepartment);
+
+const FACE_ENGINE_MODEL_VERSION =
+  "opencv-yunet-2023mar+sface-2021dec";
+const PAD_MODEL_VERSION = "anti-spoof-mn3-openvino-2022.1";
+const MAX_CHECKIN_FRAME_BASE64_LENGTH = 1_500_000;
+const FACE_MATCH_COSINE_THRESHOLD = 0.363;
+const FLAGGED_EVIDENCE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+async function hasActiveBiometricConsent(studentId: string): Promise<boolean> {
+  const [consent] = await db
+    .select({ id: studentConsentsTable.id })
+    .from(studentConsentsTable)
+    .where(
+      and(
+        eq(studentConsentsTable.studentId, studentId),
+        eq(studentConsentsTable.policyVersion, BIOMETRIC_CONSENT_POLICY_VERSION),
+        isNull(studentConsentsTable.revokedAt),
+      ),
+    )
+    .limit(1);
+  return Boolean(consent);
+}
+
+function decodePhotoBase64(value: string): Buffer | null {
+  if (
+    value.length > 7_000_000 ||
+    !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(
+      value,
+    )
+  ) {
+    return null;
+  }
+  const bytes = Buffer.from(value, "base64");
+  return bytes.length > 0 && bytes.toString("base64") === value
+    ? bytes
+    : null;
+}
+
+function getPortraitContentType(bytes: Buffer): "image/jpeg" | "image/png" | "image/webp" | null {
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return "image/jpeg";
+  }
+  if (
+    bytes.length >= 8 &&
+    bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))
+  ) {
+    return "image/png";
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.toString("ascii", 0, 4) === "RIFF" &&
+    bytes.toString("ascii", 8, 12) === "WEBP"
+  ) {
+    return "image/webp";
+  }
+  return null;
+}
+
+function readFaceTemplate(encryptedTemplate: string, keyVersion: string, studentId: string): number[] {
+  const decrypted = decryptBiometricPayload(
+    encryptedTemplate,
+    keyVersion,
+    `student-template:${studentId}`,
+  );
+  const template: unknown = JSON.parse(decrypted.toString("utf8"));
+  if (
+    !Array.isArray(template) ||
+    template.length !== 128 ||
+    template.some((value) => typeof value !== "number" || !Number.isFinite(value))
+  ) {
+    throw new Error("Stored biometric template has an invalid shape.");
+  }
+  return template;
+}
+
+async function deleteExpiredCheckinEvidence(): Promise<number> {
+  if (!hasDatabaseConnection()) return 0;
+  const expired = await db
+    .delete(studentCheckinEvidenceTable)
+    .where(lte(studentCheckinEvidenceTable.expiresAt, new Date()))
+    .returning({ id: studentCheckinEvidenceTable.id });
+  return expired.length;
+}
+
+function scheduleCheckinEvidenceCleanup(): void {
+  const cleanup = () => {
+    void deleteExpiredCheckinEvidence()
+      .then((deleted) => {
+        if (deleted > 0) {
+          logger.info(
+            { deleted },
+            "Deleted expired encrypted student check-in evidence",
+          );
+        }
+      })
+      .catch((error: unknown) => {
+        logger.error(
+          { err: error },
+          "Failed to delete expired student check-in evidence",
+        );
+      });
+  };
+  const interval = setInterval(cleanup, 60 * 60 * 1000);
+  interval.unref();
+  cleanup();
+}
+
+scheduleCheckinEvidenceCleanup();
+
+function getAuthenticatedStudent(req: Request, res: Response) {
+  const student = req.student;
+  if (!student) {
+    res.status(401).json({ error: "Student sign-in required." });
+    return null;
+  }
+  return student;
+}
+
+function isDuplicateKeyError(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "23505"
+  );
+}
+
+function getActiveStudentDepartment(department: string): string | null {
+  return (
+    memoryStore.departmentRecords.find(
+      (record) =>
+        record.active &&
+        normalizeStudentDepartment(record.name) ===
+          normalizeStudentDepartment(department),
+    )?.name ?? null
+  );
+}
+
+function matchesStudentDepartmentSql(department: string) {
+  return sql`btrim(regexp_replace(lower(${attendanceClassesTable.department}), '[[:space:]]+', ' ', 'g')) = ${normalizeStudentDepartment(department)}`;
+}
+
+async function synchronizeStudentRosterLinks(studentId: string): Promise<void> {
+  if (!hasDatabaseConnection()) return;
+
+  const [student] = await db
+    .select({
+      id: studentAccountsTable.id,
+      indexNumber: studentAccountsTable.indexNumber,
+      fullName: studentAccountsTable.fullName,
+      email: studentAccountsTable.email,
+      department: studentAccountsTable.department,
+      phone: studentAccountsTable.phone,
+    })
+    .from(studentAccountsTable)
+    .where(eq(studentAccountsTable.id, studentId))
+    .limit(1);
+  if (!student?.department || !getActiveStudentDepartment(student.department)) {
+    return;
+  }
+
+  const rosterCandidates = await db
+    .select({
+      roster: attendanceRosterTable,
+      department: attendanceClassesTable.department,
+    })
+    .from(attendanceRosterTable)
+    .innerJoin(
+      attendanceClassesTable,
+      eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+    )
+    .where(
+      sql`upper(trim(${attendanceRosterTable.indexNumber})) = ${normalizeStudentIndexNumber(student.indexNumber)}`,
+    );
+  const rosterMatches = rosterCandidates
+    .filter(
+      ({ roster, department }) =>
+        matchesStudentDepartment(student.department, department) &&
+        matchesStudentRosterIdentity(student, roster),
+    )
+    .map(({ roster }) => roster);
+  if (rosterMatches.length === 0) return;
+
+  const [profile] = await db
+    .select({ status: studentBiometricProfilesTable.status })
+    .from(studentBiometricProfilesTable)
+    .where(eq(studentBiometricProfilesTable.studentId, student.id))
+    .limit(1);
+  const faceEnrolled = profile?.status === "active";
+
+  await db.transaction(async (tx) => {
+    for (const rosterStudent of rosterMatches) {
+      const [existingLink] = await tx
+        .select({
+          studentId: studentClassesTable.studentId,
+          removedAt: studentClassesTable.removedAt,
+        })
+        .from(studentClassesTable)
+        .where(eq(studentClassesTable.rosterStudentId, rosterStudent.id))
+        .limit(1);
+
+      if (existingLink) {
+        if (
+          existingLink.studentId === student.id &&
+          existingLink.removedAt === null &&
+          student.phone &&
+          !rosterStudent.phone?.trim()
+        ) {
+          await tx
+            .update(attendanceRosterTable)
+            .set({ phone: student.phone })
+            .where(eq(attendanceRosterTable.id, rosterStudent.id));
+        }
+        continue;
+      }
+
+      const [link] = await tx
+        .insert(studentClassesTable)
+        .values({
+          studentId: student.id,
+          classId: rosterStudent.classId,
+          rosterStudentId: rosterStudent.id,
+        })
+        .onConflictDoNothing()
+        .returning({ id: studentClassesTable.id });
+      if (!link) continue;
+
+      const emailMatches =
+        rosterStudent.email.trim().toLowerCase() ===
+        student.email.trim().toLowerCase();
+      const photoReleaseBasis = emailMatches
+        ? "auto"
+        : faceEnrolled && rosterStudent.photoReleaseBasis === "approved"
+          ? "approved"
+          : faceEnrolled
+            ? "pending"
+            : "none";
+      await tx
+        .update(attendanceRosterTable)
+        .set({
+          linkStatus:
+            photoReleaseBasis === "pending" ? "needs_approval" : "matched",
+          faceEnrolled,
+          photoReleaseBasis,
+          portraitKey: null,
+          ...(student.phone && !rosterStudent.phone?.trim()
+            ? { phone: student.phone }
+            : {}),
+        })
+        .where(eq(attendanceRosterTable.id, rosterStudent.id));
+    }
+  });
+}
 
 // ---------------------------------------------------------------------------
 // S1: Student Login
@@ -36,9 +404,10 @@ const studentPasswordHashes = new Map<string, string>();
 const StudentLoginBody = z.object({
   indexOrEmail: z.string().trim().min(1).max(254),
   password: z.string().min(1).max(128),
+  rememberMe: z.boolean().default(true),
 });
 
-router.post("/v1/auth/student/login", (req, res): void => {
+router.post("/v1/auth/student/login", async (req, res): Promise<void> => {
   const parsed = StudentLoginBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Please enter your index number or university email and password." });
@@ -47,53 +416,56 @@ router.post("/v1/auth/student/login", (req, res): void => {
 
   const query = parsed.data.indexOrEmail.trim().toLowerCase();
   const password = parsed.data.password;
+  const [student] = await db
+    .select()
+    .from(studentAccountsTable)
+    .where(
+      or(
+        eq(studentAccountsTable.indexNumber, query.toUpperCase()),
+        eq(studentAccountsTable.email, query),
+      ),
+    )
+    .limit(1);
 
-  // Find student in roster by indexNumber or email
-  const student = memoryStore.roster.find(
-    (r) =>
-      r.indexNumber.toLowerCase() === query ||
-      r.email.toLowerCase() === query ||
-      r.indexNumber.toLowerCase() === query.replace(/@st\.school\.edu\.gh$/, "") ||
-      r.indexNumber.toLowerCase() === query.replace(/@school\.edu\.gh$/, "")
-  );
-
-  if (!student) {
-    res.status(401).json({
-      error: "No student account found with this index number or email. Try 5231001 or register.",
-    });
+  if (!student || !verifyPassword(password, student.passwordHash)) {
+    res.status(401).json({ error: "Invalid student ID or password." });
+    return;
+  }
+  if (student.status !== "active") {
+    res.status(403).json({ error: "Student account access is restricted. Contact student services." });
     return;
   }
 
-  const normIndex = student.indexNumber.toUpperCase();
-  const storedHash = studentPasswordHashes.get(normIndex);
+  const [profile] = await db
+    .select({ status: studentBiometricProfilesTable.status })
+    .from(studentBiometricProfilesTable)
+    .where(eq(studentBiometricProfilesTable.studentId, student.id))
+    .limit(1);
+  const [device] = await db
+    .select({ deviceId: studentDevicesTable.deviceId })
+    .from(studentDevicesTable)
+    .where(
+      and(
+        eq(studentDevicesTable.studentId, student.id),
+        isNull(studentDevicesTable.revokedAt),
+      ),
+    )
+    .orderBy(desc(studentDevicesTable.boundAt))
+    .limit(1);
 
-  // If password was set during registration, verify it. Otherwise accept default student password or student123 in dev
-  if (storedHash) {
-    if (!verifyPassword(password, storedHash)) {
-      res.status(401).json({ error: "Incorrect password. Please try again." });
-      return;
-    }
-  } else {
-    // Default demo passwords for pre-enrolled students
-    if (password.length < 4) {
-      res.status(401).json({ error: "Password must be at least 4 characters." });
-      return;
-    }
-  }
-
-  const token = issueSessionToken({
-    userId: student.id,
-    email: student.email,
-    fullName: student.fullName,
-    role: "student",
-    departments: [],
-  });
+  const token = await issueStudentSessionToken(
+    student.id,
+    parsed.data.rememberMe ? 30 * 24 * 60 * 60 * 1_000 : 8 * 60 * 60 * 1_000,
+  );
+  const activeDepartment = student.department
+    ? getActiveStudentDepartment(student.department)
+    : null;
 
   memoryStore.addSystemLog({
     level: "auth",
     category: "security",
-    message: `Student signed in: ${student.fullName} (${normIndex})`,
-    details: { indexNumber: normIndex, email: student.email, ip: req.ip },
+    message: `Student signed in: ${student.fullName} (${student.indexNumber})`,
+    details: { indexNumber: student.indexNumber, email: student.email, ip: req.ip },
   });
 
   res.json({
@@ -103,10 +475,146 @@ router.post("/v1/auth/student/login", (req, res): void => {
       indexNumber: student.indexNumber,
       fullName: student.fullName,
       email: student.email,
-      faceEnrolled: student.faceEnrolled,
-      boundDeviceId: studentRegisteredDevices.get(normIndex)?.deviceId ?? null,
+      department: student.department,
+      departmentActive: activeDepartment !== null,
+      phone: student.phone,
+      faceEnrolled: profile?.status === "active",
+      consentActive: await hasActiveBiometricConsent(student.id),
+      boundDeviceId: device?.deviceId ?? null,
     },
   });
+});
+
+router.post("/v1/auth/student/logout", requireStudent, async (req, res): Promise<void> => {
+  const token = extractBearerToken(req);
+  if (token) await revokeStudentSessionToken(token);
+  res.json({ ok: true });
+});
+
+const StudentPasswordResetStartBody = z.object({
+  indexOrEmail: z.string().trim().min(1).max(254),
+});
+
+router.post("/v1/auth/student/password-reset/start", async (req, res): Promise<void> => {
+  const parsed = StudentPasswordResetStartBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Enter your student index number or university email." });
+    return;
+  }
+  if (!isStudentEmailDeliveryConfigured()) {
+    res.status(503).json({ error: "Password reset email delivery is unavailable. Try again later." });
+    return;
+  }
+
+  const now = Date.now();
+  pruneStudentPasswordResetState(now);
+  const requests = studentPasswordResetRequests.get(req.ip) ?? [];
+  if (requests.length >= PASSWORD_RESET_LIMIT) {
+    res.status(429).json({ error: "Too many reset requests. Try again later." });
+    return;
+  }
+  studentPasswordResetRequests.set(req.ip, [...requests, now]);
+
+  const identifier = parsed.data.indexOrEmail.trim().toLowerCase();
+  const [student] = await db
+    .select({
+      id: studentAccountsTable.id,
+      indexNumber: studentAccountsTable.indexNumber,
+      fullName: studentAccountsTable.fullName,
+      email: studentAccountsTable.email,
+    })
+    .from(studentAccountsTable)
+    .where(
+      or(
+        eq(studentAccountsTable.indexNumber, identifier.toUpperCase()),
+        eq(studentAccountsTable.email, identifier),
+      ),
+    )
+    .limit(1);
+
+  const challengeId = randomUUID();
+  if (student) {
+    const code = String(randomInt(100000, 1000000));
+    for (const [id, pending] of pendingStudentPasswordResets) {
+      if (pending.studentId === student.id) pendingStudentPasswordResets.delete(id);
+    }
+    pendingStudentPasswordResets.set(challengeId, {
+      studentId: student.id,
+      indexNumber: student.indexNumber,
+      email: student.email,
+      codeHash: hashStudentVerificationCode(
+        student.indexNumber,
+        student.email,
+        code,
+      ),
+      expiresAt: now + PASSWORD_RESET_TTL_MS,
+      attempts: 0,
+    });
+    try {
+      await sendStudentPasswordResetEmail({
+        email: student.email,
+        fullName: student.fullName,
+        code,
+      });
+    } catch (error) {
+      pendingStudentPasswordResets.delete(challengeId);
+      logger.error({ err: error }, "Failed to send student password reset email");
+      res.status(502).json({ error: "Could not send the reset email. Please try again." });
+      return;
+    }
+  }
+
+  res.json({
+    challengeId,
+    message: "If a matching account exists, password reset instructions have been sent.",
+  });
+});
+
+const StudentPasswordResetCompleteBody = z.object({
+  challengeId: z.string().uuid(),
+  code: z.string().regex(/^\d{6}$/),
+  newPassword: z.string().min(6).max(128),
+});
+
+router.post("/v1/auth/student/password-reset/complete", async (req, res): Promise<void> => {
+  const parsed = StudentPasswordResetCompleteBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid password reset details." });
+    return;
+  }
+
+  const now = Date.now();
+  pruneStudentPasswordResetState(now);
+  const pending = pendingStudentPasswordResets.get(parsed.data.challengeId);
+  if (!pending || pending.attempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
+    res.status(400).json({ error: "Reset code expired or invalid. Request a new code." });
+    return;
+  }
+  if (
+    !verifyStudentVerificationCode(
+      pending.indexNumber,
+      pending.email,
+      parsed.data.code,
+      pending.codeHash,
+    )
+  ) {
+    pending.attempts += 1;
+    if (pending.attempts >= PASSWORD_RESET_MAX_ATTEMPTS) {
+      pendingStudentPasswordResets.delete(parsed.data.challengeId);
+    }
+    res.status(400).json({ error: "Reset code expired or invalid. Request a new code." });
+    return;
+  }
+
+  await db
+    .update(studentAccountsTable)
+    .set({ passwordHash: hashPassword(parsed.data.newPassword) })
+    .where(eq(studentAccountsTable.id, pending.studentId));
+  await db
+    .delete(studentSessionsTable)
+    .where(eq(studentSessionsTable.studentId, pending.studentId));
+  pendingStudentPasswordResets.delete(parsed.data.challengeId);
+  res.json({ ok: true, message: "Password updated. Sign in with your new password." });
 });
 
 // ---------------------------------------------------------------------------
@@ -117,9 +625,19 @@ const StudentRegisterStartBody = z.object({
   fullName: z.string().trim().min(2).max(120),
   indexNumber: z.string().trim().min(3).max(32),
   email: z.string().trim().email().max(254),
+  department: z.string().trim().min(2).max(120),
+  phone: z.string().trim().min(7).max(25).optional(),
 });
 
-router.post("/v1/auth/student/register/start", (req, res): void => {
+router.get("/v1/auth/student/departments", (_req, res): void => {
+  const departments = memoryStore.departmentRecords
+    .filter((department) => department.active)
+    .sort((a, b) => a.name.localeCompare(b.name))
+    .map((department) => department.name);
+  res.json({ items: departments });
+});
+
+router.post("/v1/auth/student/register/start", async (req, res): Promise<void> => {
   const parsed = StudentRegisterStartBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid registration details." });
@@ -128,13 +646,38 @@ router.post("/v1/auth/student/register/start", (req, res): void => {
 
   const normIndex = parsed.data.indexNumber.trim().toUpperCase();
   const normEmail = parsed.data.email.trim().toLowerCase();
+  const fullName = parsed.data.fullName.trim().replace(/\s+/g, " ");
+  const phone = parsed.data.phone?.replace(/[\s().-]/g, "") ?? null;
+  if (phone && !/^\+?\d{7,15}$/.test(phone)) {
+    res.status(400).json({ error: "Enter a valid phone number with 7 to 15 digits." });
+    return;
+  }
+  const department = getActiveStudentDepartment(parsed.data.department);
+  if (!department) {
+    res.status(400).json({ error: "Select an active department from the list." });
+    return;
+  }
 
-  // Check if index number is already registered
-  const existingRosterMatch = memoryStore.roster.find((r) => r.indexNumber.toUpperCase() === normIndex);
-  const existingClaimed = memoryStore.disputes.some((d) => d.studentIndex.toUpperCase() === normIndex && d.status === "open");
+  const emailConfigured = isStudentEmailDeliveryConfigured();
+  if (
+    (!emailConfigured && process.env.NODE_ENV !== "development") ||
+    (hasStudentEmailDeliverySettings() && !emailConfigured)
+  ) {
+    res.status(503).json({ error: "Student email verification is not configured." });
+    return;
+  }
 
-  const isAlreadyRegistered = existingRosterMatch && (existingRosterMatch.linkStatus === "matched" || existingRosterMatch.faceEnrolled);
-  if (isAlreadyRegistered && !existingClaimed) {
+  const [existingAccount] = await db
+    .select({ id: studentAccountsTable.id })
+    .from(studentAccountsTable)
+    .where(
+      or(
+        eq(studentAccountsTable.indexNumber, normIndex),
+        eq(studentAccountsTable.email, normEmail),
+      ),
+    )
+    .limit(1);
+  if (existingAccount) {
     res.status(409).json({
       error: `Index number ${normIndex} is already registered on this campus.`,
       indexNumberTaken: true,
@@ -143,40 +686,95 @@ router.post("/v1/auth/student/register/start", (req, res): void => {
     return;
   }
 
+  const oneHourAgo = new Date(Date.now() - 60 * 60_000);
+  const [recentRequests] = await db
+    .select({ count: sql<number>`count(*)::int` })
+    .from(studentEmailVerificationsTable)
+    .where(
+      and(
+        eq(studentEmailVerificationsTable.indexNumber, normIndex),
+        eq(studentEmailVerificationsTable.email, normEmail),
+        gt(studentEmailVerificationsTable.createdAt, oneHourAgo),
+      ),
+    );
+  if ((recentRequests?.count ?? 0) >= 3) {
+    res.status(429).json({ error: "Too many verification requests. Try again later." });
+    return;
+  }
+
   const otp = String(randomInt(100000, 999999));
-  studentRegistrationOtps.set(normIndex, {
-    fullName: parsed.data.fullName.trim(),
-    indexNumber: normIndex,
-    email: normEmail,
-    otp,
-    expiresAt: Date.now() + 10 * 60_000,
-  });
+  const createdAt = new Date();
+  await db
+    .update(studentEmailVerificationsTable)
+    .set({ consumedAt: createdAt })
+    .where(
+      and(
+        eq(studentEmailVerificationsTable.indexNumber, normIndex),
+        isNull(studentEmailVerificationsTable.consumedAt),
+      ),
+    );
+  const [verification] = await db
+    .insert(studentEmailVerificationsTable)
+    .values({
+      indexNumber: normIndex,
+      fullName,
+      email: normEmail,
+      department,
+      phone,
+      codeHash: hashStudentVerificationCode(normIndex, normEmail, otp),
+      expiresAt: new Date(createdAt.getTime() + 10 * 60_000),
+      createdAt,
+    })
+    .returning({ id: studentEmailVerificationsTable.id });
+  if (!verification) {
+    throw new Error("Student verification code could not be saved.");
+  }
+
+  if (emailConfigured) {
+    try {
+      await sendStudentVerificationEmail({ email: normEmail, fullName, code: otp });
+    } catch (error) {
+      await db
+        .update(studentEmailVerificationsTable)
+        .set({ consumedAt: new Date() })
+        .where(eq(studentEmailVerificationsTable.id, verification.id));
+      logger.error({ err: error }, "Failed to send student verification email");
+      res.status(502).json({ error: "Could not send the verification email. Please try again." });
+      return;
+    }
+
+    res.json({
+      ok: true,
+      message: "Verification code sent to your university email address.",
+    });
+    return;
+  }
 
   memoryStore.addSystemLog({
     level: "auth",
     category: "security",
-    message: `Student registration OTP issued for ${normIndex} (${normEmail})`,
+    message: `Student development verification preview created for ${normIndex}`,
     details: { indexNumber: normIndex, email: normEmail },
   });
 
   res.json({
     ok: true,
-    message: "A 6-digit verification code has been sent to your institutional email.",
-    previewOtp: otp, // Available for development/testing
+    message: "Development verification code created. Email delivery is not enabled.",
+    previewOtp: otp,
   });
 });
 
 const StudentRegisterVerifyBody = z.object({
   indexNumber: z.string().trim().min(3).max(32),
   email: z.string().trim().email().max(254),
-  code: z.string().trim().length(6),
+  code: z.string().trim().regex(/^\d{6}$/),
   password: z.string().min(6).max(128),
   consentGiven: z.boolean(),
-  deviceId: z.string().optional().default("device_android_default"),
-  deviceModel: z.string().optional().default("Android Mobile Phone"),
+  deviceId: z.string().trim().min(1).max(200).optional().default("device_android_default"),
+  deviceModel: z.string().trim().min(1).max(200).optional().default("Android Mobile Phone"),
 });
 
-router.post("/v1/auth/student/register/verify", (req, res): void => {
+router.post("/v1/auth/student/register/verify", async (req, res, next): Promise<void> => {
   const parsed = StudentRegisterVerifyBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid verification request." });
@@ -189,75 +787,246 @@ router.post("/v1/auth/student/register/verify", (req, res): void => {
   }
 
   const normIndex = parsed.data.indexNumber.trim().toUpperCase();
-  const entry = studentRegistrationOtps.get(normIndex);
-  if (!entry || Date.now() > entry.expiresAt) {
+  const normEmail = parsed.data.email.trim().toLowerCase();
+  const now = new Date();
+  const [verification] = await db
+    .select()
+    .from(studentEmailVerificationsTable)
+    .where(
+      and(
+        eq(studentEmailVerificationsTable.indexNumber, normIndex),
+        eq(studentEmailVerificationsTable.email, normEmail),
+        isNull(studentEmailVerificationsTable.consumedAt),
+        gt(studentEmailVerificationsTable.expiresAt, now),
+        sql`${studentEmailVerificationsTable.attempts} < 5`,
+      ),
+    )
+    .orderBy(desc(studentEmailVerificationsTable.createdAt))
+    .limit(1);
+  if (!verification) {
     res.status(400).json({ error: "Verification code expired. Request a new code." });
     return;
   }
 
-  if (entry.otp !== parsed.data.code.trim()) {
+  if (
+    !verifyStudentVerificationCode(
+      normIndex,
+      normEmail,
+      parsed.data.code.trim(),
+      verification.codeHash,
+    )
+  ) {
+    await db
+      .update(studentEmailVerificationsTable)
+      .set({ attempts: sql`${studentEmailVerificationsTable.attempts} + 1` })
+      .where(
+        and(
+          eq(studentEmailVerificationsTable.id, verification.id),
+          sql`${studentEmailVerificationsTable.attempts} < 5`,
+        ),
+      );
     res.status(400).json({ error: "Invalid 6-digit verification code." });
     return;
   }
-
-  studentRegistrationOtps.delete(normIndex);
-  studentPasswordHashes.set(normIndex, hashPassword(parsed.data.password));
-
-  // Link to existing roster entry or register
-  let targetStudent = memoryStore.roster.find((r) => r.indexNumber.toUpperCase() === normIndex);
-  if (!targetStudent) {
-    targetStudent = {
-      id: randomUUID(),
-      classId: memoryStore.classes[0]?.id ?? randomUUID(),
-      fullName: entry.fullName,
-      indexNumber: normIndex,
-      email: entry.email,
-      phone: "+233 24 000 0000",
-      linkStatus: "matched",
-      faceEnrolled: false,
-      photoReleaseBasis: "auto",
-      verificationStatus: "unconfirmed",
-      confirmedByCount: 0,
-      portraitKey: "ama-portrait",
-      disputeReason: null,
-      disputedAt: null,
-      createdAt: new Date(),
-    };
-    memoryStore.roster.push(targetStudent);
-  } else {
-    targetStudent.linkStatus = "matched";
-    targetStudent.fullName = entry.fullName;
-    targetStudent.email = entry.email;
+  const department = verification.department
+    ? getActiveStudentDepartment(verification.department)
+    : null;
+  if (!department) {
+    res.status(409).json({
+      error: "The selected department is no longer active. Restart registration and choose an active department.",
+    });
+    return;
   }
 
-  // Bind device
-  studentRegisteredDevices.set(normIndex, {
-    deviceId: parsed.data.deviceId,
-    model: parsed.data.deviceModel,
-    registeredAt: new Date().toISOString(),
-    bound: true,
-  });
+  try {
+    const account = await db.transaction(async (tx) => {
+      const consumed = await tx
+        .update(studentEmailVerificationsTable)
+        .set({ consumedAt: now })
+        .where(
+          and(
+            eq(studentEmailVerificationsTable.id, verification.id),
+            isNull(studentEmailVerificationsTable.consumedAt),
+            gt(studentEmailVerificationsTable.expiresAt, now),
+            sql`${studentEmailVerificationsTable.attempts} < 5`,
+          ),
+        )
+        .returning({ id: studentEmailVerificationsTable.id });
+      if (consumed.length === 0) {
+        return null;
+      }
 
-  const token = issueSessionToken({
-    userId: targetStudent.id,
-    email: targetStudent.email,
-    fullName: targetStudent.fullName,
-    role: "student",
-    departments: [],
-  });
+      const [createdAccount] = await tx
+        .insert(studentAccountsTable)
+        .values({
+          indexNumber: normIndex,
+          fullName: verification.fullName,
+          email: normEmail,
+          department,
+          phone: verification.phone,
+          passwordHash: hashPassword(parsed.data.password),
+          emailVerifiedAt: now,
+        })
+        .returning();
+      if (!createdAccount) {
+        throw new Error("Student account creation returned no account.");
+      }
 
-  res.json({
-    token,
-    user: {
-      id: targetStudent.id,
-      indexNumber: targetStudent.indexNumber,
-      fullName: targetStudent.fullName,
-      email: targetStudent.email,
-      faceEnrolled: targetStudent.faceEnrolled,
-      boundDeviceId: studentRegisteredDevices.get(normIndex)?.deviceId ?? null,
-    },
-    deviceBound: true,
+      await tx.insert(studentConsentsTable).values({
+        studentId: createdAccount.id,
+        policyVersion: BIOMETRIC_CONSENT_POLICY_VERSION,
+        consentedAt: now,
+      });
+      await tx.insert(studentDevicesTable).values({
+        studentId: createdAccount.id,
+        deviceId: parsed.data.deviceId,
+        deviceModel: parsed.data.deviceModel,
+      });
+      return createdAccount;
+    });
+
+    if (!account) {
+      res.status(400).json({ error: "Verification code expired or already used. Request a new code." });
+      return;
+    }
+
+    const token = await issueStudentSessionToken(
+      account.id,
+      30 * 24 * 60 * 60 * 1_000,
+    );
+    memoryStore.addSystemLog({
+      level: "auth",
+      category: "security",
+      message: `Student account registered: ${account.indexNumber}`,
+      details: { indexNumber: account.indexNumber, email: account.email },
+    });
+
+    res.json({
+      token,
+      user: {
+        id: account.id,
+        indexNumber: account.indexNumber,
+        fullName: account.fullName,
+        email: account.email,
+        department: account.department,
+        departmentActive: true,
+        phone: account.phone,
+        faceEnrolled: false,
+        consentActive: true,
+        boundDeviceId: parsed.data.deviceId,
+      },
+      deviceBound: false,
+    });
+  } catch (error) {
+    if (isDuplicateKeyError(error)) {
+      res.status(409).json({ error: "An account already exists for this student or email." });
+      return;
+    }
+    next(error);
+  }
+});
+
+const StudentPhoneBody = z.object({
+  phone: z.string().trim().min(7).max(25),
+});
+
+router.put("/v1/me/department", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+
+  const parsed = z
+    .object({ department: z.string().trim().min(2).max(120) })
+    .safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Select an active department from the list." });
+    return;
+  }
+  const department = getActiveStudentDepartment(parsed.data.department);
+  if (!department) {
+    res.status(400).json({ error: "Select an active department from the list." });
+    return;
+  }
+  if (
+    currentStudent.department &&
+    getActiveStudentDepartment(currentStudent.department)
+  ) {
+    res.status(409).json({
+      error: "Your department is already set. Contact student services to change it.",
+    });
+    return;
+  }
+
+  const departmentUpdated = await db.transaction(async (tx) => {
+    const [updatedStudent] = await tx
+      .update(studentAccountsTable)
+      .set({ department, updatedAt: new Date() })
+      .where(eq(studentAccountsTable.id, currentStudent.id))
+      .returning({ id: studentAccountsTable.id });
+    if (!updatedStudent) return false;
+
+    const linkedOutsideDepartment = await tx
+      .select({ id: studentClassesTable.id })
+      .from(studentClassesTable)
+      .innerJoin(
+        attendanceClassesTable,
+        eq(studentClassesTable.classId, attendanceClassesTable.id),
+      )
+      .where(
+        and(
+          eq(studentClassesTable.studentId, currentStudent.id),
+          isNull(studentClassesTable.removedAt),
+          sql`coalesce(btrim(regexp_replace(lower(${attendanceClassesTable.department}), '[[:space:]]+', ' ', 'g')), '') <> ${normalizeStudentDepartment(department)}`,
+        ),
+      );
+    if (linkedOutsideDepartment.length > 0) {
+      await tx
+        .update(studentClassesTable)
+        .set({ removedAt: new Date() })
+        .where(
+          inArray(
+            studentClassesTable.id,
+            linkedOutsideDepartment.map((link) => link.id),
+          ),
+        );
+    }
+
+    return true;
   });
+  if (!departmentUpdated) {
+    res.status(404).json({ error: "Student account not found." });
+    return;
+  }
+
+  await synchronizeStudentRosterLinks(currentStudent.id);
+  res.json({ ok: true, department });
+});
+
+router.put("/v1/me/phone", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+
+  const parsed = StudentPhoneBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Enter a valid phone number with 7 to 15 digits." });
+    return;
+  }
+  const phone = parsed.data.phone.replace(/[\s().-]/g, "");
+  if (!/^\+?\d{7,15}$/.test(phone)) {
+    res.status(400).json({ error: "Enter a valid phone number with 7 to 15 digits." });
+    return;
+  }
+
+  const [updatedStudent] = await db
+    .update(studentAccountsTable)
+    .set({ phone, updatedAt: new Date() })
+    .where(eq(studentAccountsTable.id, currentStudent.id))
+    .returning({ id: studentAccountsTable.id });
+  if (!updatedStudent) {
+    res.status(404).json({ error: "Student account not found." });
+    return;
+  }
+
+  res.json({ ok: true, phone });
 });
 
 // ---------------------------------------------------------------------------
@@ -265,45 +1034,335 @@ router.post("/v1/auth/student/register/verify", (req, res): void => {
 // ---------------------------------------------------------------------------
 
 const FaceRegisterBody = z.object({
-  indexNumber: z.string().trim().min(3),
-  photo_base64: z.string().min(1).max(8_000_000),
-  portraitKey: z.string().optional(),
+  photo_base64: z.string().min(1).max(7_000_000),
 });
 
-router.post("/v1/me/face/register", (req, res): void => {
-  const parsed = FaceRegisterBody.safeParse(req.body);
+router.post("/v1/me/biometric/consent", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+  const parsed = z
+    .object({ consentGiven: z.literal(true) })
+    .safeParse(req.body);
   if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid face register payload." });
+    res.status(400).json({
+      error: "Explicit biometric consent is required.",
+    });
     return;
   }
 
-  const normIndex = parsed.data.indexNumber.trim().toUpperCase();
-  const student = memoryStore.roster.find((r) => r.indexNumber.toUpperCase() === normIndex);
-  if (!student) {
-    res.status(404).json({ error: `Student with index ${normIndex} not found on any class roster.` });
-    return;
-  }
-
-  const photoHash = createHash("sha256").update(parsed.data.photo_base64).digest("hex");
-  student.faceEnrolled = true;
-  student.portraitKey =
-    parsed.data.portraitKey || `portrait_${normIndex.toLowerCase()}_${photoHash.slice(0, 16)}`;
-  student.verificationStatus = "unconfirmed";
-
-  memoryStore.addSystemLog({
-    level: "auth",
-    category: "biometrics",
-    message: `Student ${normIndex} submitted a registration portrait`,
-    details: { indexNumber: normIndex, portraitKey: student.portraitKey, photoHash },
-  });
-
+  const now = new Date();
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(studentConsentsTable)
+        .values({
+          studentId: currentStudent.id,
+          policyVersion: BIOMETRIC_CONSENT_POLICY_VERSION,
+          consentedAt: now,
+          revokedAt: null,
+        })
+        .onConflictDoUpdate({
+          target: [
+            studentConsentsTable.studentId,
+            studentConsentsTable.policyVersion,
+          ],
+          set: { consentedAt: now, revokedAt: null },
+        });
+      await tx
+        .delete(studentBiometricProfilesTable)
+        .where(eq(studentBiometricProfilesTable.studentId, currentStudent.id));
+      const rosterLinks = await tx
+        .select({ rosterStudentId: studentClassesTable.rosterStudentId })
+        .from(studentClassesTable)
+        .innerJoin(
+          attendanceClassesTable,
+          eq(studentClassesTable.classId, attendanceClassesTable.id),
+        )
+        .where(
+          and(
+            eq(studentClassesTable.studentId, currentStudent.id),
+            isNull(studentClassesTable.removedAt),
+            matchesStudentDepartmentSql(currentStudent.department!),
+          ),
+        );
+      if (rosterLinks.length > 0) {
+        await tx
+          .update(attendanceRosterTable)
+          .set({ faceEnrolled: false, portraitKey: null })
+          .where(
+            inArray(
+              attendanceRosterTable.id,
+              rosterLinks.map((link) => link.rosterStudentId),
+            ),
+          );
+      }
+    });
   res.json({
     ok: true,
-    faceEnrolled: true,
-    portraitKey: student.portraitKey,
-    message: "Portrait submission recorded. Automated identity matching is not configured; campus review is required.",
+    requiresNewFaceEnrollment: true,
+    message: "Consent recorded. Submit a new face capture to enroll again.",
   });
 });
+
+router.get("/v1/me/biometric/status", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+  const [profile] = await db
+    .select({ status: studentBiometricProfilesTable.status })
+    .from(studentBiometricProfilesTable)
+    .where(eq(studentBiometricProfilesTable.studentId, currentStudent.id))
+    .limit(1);
+  res.json({
+    consentActive: await hasActiveBiometricConsent(currentStudent.id),
+    faceEnrolled: profile?.status === "active",
+  });
+});
+
+router.post(
+  "/v1/me/biometric/consent/revoke",
+  async (req, res): Promise<void> => {
+    const currentStudent = getAuthenticatedStudent(req, res);
+    if (!currentStudent) return;
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      await tx
+        .update(studentConsentsTable)
+        .set({ revokedAt: now })
+        .where(
+          and(
+            eq(studentConsentsTable.studentId, currentStudent.id),
+            isNull(studentConsentsTable.revokedAt),
+          ),
+        );
+      await tx
+        .delete(studentBiometricProfilesTable)
+        .where(eq(studentBiometricProfilesTable.studentId, currentStudent.id));
+      await tx
+        .delete(studentCheckinEvidenceTable)
+        .where(eq(studentCheckinEvidenceTable.studentId, currentStudent.id));
+      const rosterLinks = await tx
+        .select({ rosterStudentId: studentClassesTable.rosterStudentId })
+        .from(studentClassesTable)
+        .innerJoin(
+          attendanceClassesTable,
+          eq(studentClassesTable.classId, attendanceClassesTable.id),
+        )
+        .where(
+          and(
+            eq(studentClassesTable.studentId, currentStudent.id),
+            matchesStudentDepartmentSql(currentStudent.department!),
+          ),
+        );
+      if (rosterLinks.length > 0) {
+        await tx
+          .update(attendanceRosterTable)
+          .set({ faceEnrolled: false, portraitKey: null })
+          .where(
+            inArray(
+              attendanceRosterTable.id,
+              rosterLinks.map((link) => link.rosterStudentId),
+            ),
+          );
+      }
+    });
+    memoryStore.addSystemLog({
+      level: "info",
+      category: "biometrics",
+      message: "Student biometric consent revoked and stored data deleted",
+      details: { studentId: currentStudent.id },
+    });
+    res.json({
+      ok: true,
+      revokedAt: now.toISOString(),
+      message:
+        "Biometric consent was revoked. Your face template and retained check-in images were deleted.",
+    });
+  },
+);
+
+router.post(
+  "/v1/me/face/register",
+  async (req, res): Promise<void> => {
+    const currentStudent = getAuthenticatedStudent(req, res);
+    if (!currentStudent) return;
+
+    const parsed = FaceRegisterBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error:
+          parsed.error.issues[0]?.message ?? "Invalid face register payload.",
+      });
+      return;
+    }
+
+    if (!(await hasActiveBiometricConsent(currentStudent.id))) {
+      res.status(403).json({
+        error: "Record biometric consent before enrolling a face template.",
+      });
+      return;
+    }
+
+    const portraitBytes = decodePhotoBase64(parsed.data.photo_base64);
+    if (!portraitBytes) {
+      res.status(400).json({ error: "The captured image is not valid base64." });
+      return;
+    }
+    const portraitContentType = getPortraitContentType(portraitBytes);
+    if (!portraitContentType) {
+      res.status(400).json({
+        error: "The captured portrait must be a JPEG, PNG, or WebP image.",
+      });
+      return;
+    }
+
+    let faceResult;
+    try {
+      faceResult = await runStudentFaceEngine({
+        action: "embed",
+        image: parsed.data.photo_base64,
+      });
+    } catch (error) {
+      if (!(error instanceof BiometricEngineUnavailableError)) throw error;
+      logger.error({ err: error }, "Student face enrollment engine unavailable");
+      res.status(503).json({
+        error:
+          "Self-hosted face matching is unavailable. No biometric data was saved.",
+      });
+      return;
+    }
+    if ("error" in faceResult) {
+      const messages = {
+        INVALID_IMAGE: "The captured image could not be decoded.",
+        NO_FACE: "No face was detected. Retake the capture in good lighting.",
+        MULTIPLE_FACES: "Only one face may be visible during enrollment.",
+        FEATURE_EXTRACTION_FAILED:
+          "A usable face template could not be created.",
+        INVALID_TEMPLATE: "The face template could not be validated.",
+      } as const;
+      res.status(422).json({ error: messages[faceResult.error] });
+      return;
+    }
+    if (!("embedding" in faceResult)) {
+      throw new Error("Face enrollment returned no face embedding.");
+    }
+
+    let encryptedPortrait;
+    let encryptedTemplate;
+    try {
+      assertBiometricEncryptionConfigured();
+      encryptedPortrait = encryptBiometricPayload(
+        portraitBytes,
+        `student-portrait:${currentStudent.id}`,
+      );
+      encryptedTemplate = encryptBiometricPayload(
+        Buffer.from(JSON.stringify(faceResult.embedding), "utf8"),
+        `student-template:${currentStudent.id}`,
+      );
+    } catch (error) {
+      if (!(error instanceof BiometricEncryptionConfigurationError)) throw error;
+      logger.error(
+        { err: error },
+        "Student biometric encryption is not configured",
+      );
+      res.status(503).json({
+        error:
+          "Biometric encryption is not configured. No biometric data was saved.",
+      });
+      return;
+    }
+
+    const now = new Date();
+    await db.transaction(async (tx) => {
+      await tx
+        .insert(studentBiometricProfilesTable)
+        .values({
+          studentId: currentStudent.id,
+          portraitObjectKey: null,
+          encryptedPortrait: encryptedPortrait.ciphertext,
+          portraitEncryptionKeyVersion: encryptedPortrait.keyVersion,
+          portraitContentType,
+          encryptedTemplate: encryptedTemplate.ciphertext,
+          encryptionKeyVersion: encryptedTemplate.keyVersion,
+          modelVersion: FACE_ENGINE_MODEL_VERSION,
+          status: "active",
+          createdAt: now,
+          updatedAt: now,
+        })
+        .onConflictDoUpdate({
+          target: studentBiometricProfilesTable.studentId,
+          set: {
+            portraitObjectKey: null,
+            encryptedPortrait: encryptedPortrait.ciphertext,
+            portraitEncryptionKeyVersion: encryptedPortrait.keyVersion,
+            portraitContentType,
+            encryptedTemplate: encryptedTemplate.ciphertext,
+            encryptionKeyVersion: encryptedTemplate.keyVersion,
+            modelVersion: FACE_ENGINE_MODEL_VERSION,
+            status: "active",
+            updatedAt: now,
+          },
+        });
+
+      const rosterLinks = await tx
+        .select({
+          rosterStudentId: attendanceRosterTable.id,
+          email: attendanceRosterTable.email,
+          photoReleaseBasis: attendanceRosterTable.photoReleaseBasis,
+        })
+        .from(studentClassesTable)
+        .innerJoin(
+          attendanceRosterTable,
+          eq(studentClassesTable.rosterStudentId, attendanceRosterTable.id),
+        )
+        .innerJoin(
+          attendanceClassesTable,
+          eq(studentClassesTable.classId, attendanceClassesTable.id),
+        )
+        .where(
+          and(
+            eq(studentClassesTable.studentId, currentStudent.id),
+            isNull(studentClassesTable.removedAt),
+            matchesStudentDepartmentSql(currentStudent.department!),
+          ),
+        );
+      for (const rosterLink of rosterLinks) {
+        const emailMatches =
+          rosterLink.email.trim().toLowerCase() ===
+          currentStudent.email.trim().toLowerCase();
+        const photoReleaseBasis = emailMatches
+          ? "auto"
+          : rosterLink.photoReleaseBasis === "approved"
+            ? "approved"
+            : "pending";
+        await tx
+          .update(attendanceRosterTable)
+          .set({
+            faceEnrolled: true,
+            portraitKey: null,
+            photoReleaseBasis,
+            linkStatus:
+              photoReleaseBasis === "pending" ? "needs_approval" : "matched",
+          })
+          .where(eq(attendanceRosterTable.id, rosterLink.rosterStudentId));
+      }
+    });
+
+    memoryStore.addSystemLog({
+      level: "auth",
+      category: "biometrics",
+      message: "Encrypted student face template and portrait enrolled",
+      details: {
+        studentId: currentStudent.id,
+        modelVersion: FACE_ENGINE_MODEL_VERSION,
+      },
+    });
+    res.json({
+      ok: true,
+      faceEnrolled: true,
+      message:
+        "Your encrypted face template and portrait were saved. Your linked class lecturers can view the portrait while your biometric consent remains active. Check-ins still require lecturer review until server-side liveness is validated.",
+    });
+  },
+);
 
 // ---------------------------------------------------------------------------
 // S12: Index Number Taken / "This Index Number Is Mine" Claim
@@ -363,33 +1422,168 @@ router.post("/v1/auth/student/claim", (req, res): void => {
 // S4: Student Classes & Enrolments (PDF §6.2)
 // ---------------------------------------------------------------------------
 
-router.get("/v1/me/classes", (req, res): void => {
-  const authSession = resolveRequestSession(req);
-  const indexQuery = (req.query.indexNumber as string | undefined)?.trim().toUpperCase();
-  const studentIndex = indexQuery || "5231001"; // Fallback demo student index
+router.get("/v1/me/announcements", (req, res): void => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+  res.json(
+    memoryStore.announcements
+      .filter((announcement) => announcement.audience === "all_students")
+      .map((announcement) => ({
+        id: announcement.id,
+        title: announcement.title,
+        message: announcement.message,
+        sentAt: announcement.sentAt.toISOString(),
+      })),
+  );
+});
 
-  const enrolments = memoryStore.roster.filter((r) => r.indexNumber.toUpperCase() === studentIndex);
-  const enrolledClassIds = new Set(enrolments.map((r) => r.classId));
+const StudentPushTokenBody = z.object({
+  token: z.string().trim().min(20).max(4096),
+  platform: z.enum(["android", "ios"]),
+});
 
-  const classes = memoryStore.classes
-    .filter((c) => enrolledClassIds.has(c.id) && !c.archived)
-    .map((c) => {
-      const activeSession = memoryStore.sessions.find(
-        (s) => s.classId === c.id && s.status === "open",
+router.put("/v1/me/push-token", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+
+  const parsed = StudentPushTokenBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Provide a valid Firebase device token." });
+    return;
+  }
+
+  const [existing] = await db
+    .select({ id: studentPushTokensTable.id, studentId: studentPushTokensTable.studentId })
+    .from(studentPushTokensTable)
+    .where(eq(studentPushTokensTable.token, parsed.data.token))
+    .limit(1);
+  if (existing && existing.studentId !== currentStudent.id) {
+    res.status(409).json({ error: "This device token is already registered to another account." });
+    return;
+  }
+
+  if (existing) {
+    await db
+      .update(studentPushTokensTable)
+      .set({ platform: parsed.data.platform, updatedAt: new Date() })
+      .where(eq(studentPushTokensTable.id, existing.id));
+  } else {
+    try {
+      await db.insert(studentPushTokensTable).values({
+        studentId: currentStudent.id,
+        token: parsed.data.token,
+        platform: parsed.data.platform,
+      });
+    } catch (error) {
+      if ((error as { code?: string }).code === "23505") {
+        res.status(409).json({ error: "This device token is already registered." });
+        return;
+      }
+      throw error;
+    }
+  }
+
+  res.json({ success: true });
+});
+
+router.delete("/v1/me/push-token", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+
+  const parsed = StudentPushTokenBody.shape.token.safeParse(req.body?.token);
+  if (!parsed.success) {
+    res.status(400).json({ error: "Provide the Firebase device token to unregister." });
+    return;
+  }
+
+  const deleted = await db
+    .delete(studentPushTokensTable)
+    .where(
+      and(
+        eq(studentPushTokensTable.studentId, currentStudent.id),
+        eq(studentPushTokensTable.token, parsed.data),
+      ),
+    )
+    .returning({ id: studentPushTokensTable.id });
+  res.json({ success: true, removed: deleted.length > 0 });
+});
+
+router.get("/v1/me/classes", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+  await synchronizeStudentRosterLinks(currentStudent.id);
+  const studentIndex = currentStudent.indexNumber.toUpperCase();
+
+  const enrolments = await db
+    .select({
+      classId: attendanceClassesTable.id,
+      ownerUserId: attendanceClassesTable.ownerUserId,
+      courseCode: attendanceClassesTable.courseCode,
+      courseTitle: attendanceClassesTable.courseTitle,
+      department: attendanceClassesTable.department,
+      programme: attendanceClassesTable.programme,
+      level: attendanceClassesTable.level,
+      semester: attendanceClassesTable.semester,
+      academicYear: attendanceClassesTable.academicYear,
+      rosterStudentId: attendanceRosterTable.id,
+      rosterEmail: attendanceRosterTable.email,
+      photoReleaseBasis: attendanceRosterTable.photoReleaseBasis,
+    })
+    .from(studentClassesTable)
+    .innerJoin(
+      attendanceClassesTable,
+      eq(studentClassesTable.classId, attendanceClassesTable.id),
+    )
+    .innerJoin(
+      attendanceRosterTable,
+      eq(studentClassesTable.rosterStudentId, attendanceRosterTable.id),
+    )
+    .where(
+      and(
+        eq(studentClassesTable.studentId, currentStudent.id),
+        isNull(studentClassesTable.removedAt),
+        eq(attendanceClassesTable.archived, false),
+        matchesStudentDepartmentSql(currentStudent.department!),
+      ),
+    );
+
+  const classIds = enrolments.map((enrolment) => enrolment.classId);
+  const sessions =
+    classIds.length > 0
+      ? await db
+          .select()
+          .from(attendanceSessionsTable)
+          .where(inArray(attendanceSessionsTable.classId, classIds))
+          .orderBy(asc(attendanceSessionsTable.startsAt))
+      : [];
+  const pendingRequests = enrolments.filter(
+    (enrolment) => enrolment.photoReleaseBasis === "pending",
+  );
+
+  res.json({
+    studentIndex,
+    studentDepartment: currentStudent.department,
+    classes: enrolments.map((enrolment) => {
+      const activeSession = sessions.find(
+        (session) =>
+          session.classId === enrolment.classId && session.status === "open",
       );
-      const scheduledSession = memoryStore.sessions.find(
-        (s) => s.classId === c.id && s.status === "scheduled",
+      const scheduledSession = sessions.find(
+        (session) =>
+          session.classId === enrolment.classId &&
+          session.status === "scheduled",
       );
 
       return {
-        id: c.id,
-        courseCode: c.courseCode,
-        courseTitle: c.courseTitle,
-        department: c.department,
-        programme: c.programme,
-        level: c.level,
-        semester: c.semester,
-        academicYear: c.academicYear,
+        id: enrolment.classId,
+        courseCode: enrolment.courseCode,
+        courseTitle: enrolment.courseTitle,
+        department: enrolment.department,
+        programme: enrolment.programme,
+        level: enrolment.level,
+        semester: enrolment.semester,
+        academicYear: enrolment.academicYear,
+        lecturerName: memoryStore.getOrCreateProfile(enrolment.ownerUserId).fullName,
         activeSession: activeSession
           ? {
               id: activeSession.id,
@@ -409,28 +1603,18 @@ router.get("/v1/me/classes", (req, res): void => {
             }
           : null,
       };
-    });
-
-  // Check for any pending photo release requests
-  const pendingRequests = memoryStore.roster.filter(
-    (r) => r.indexNumber.toUpperCase() === studentIndex && r.photoReleaseBasis === "pending",
-  );
-
-  res.json({
-    studentIndex,
-    classes,
+    }),
     pendingPhotoRequestsCount: pendingRequests.length,
-    pendingPhotoRequests: pendingRequests.map((r) => {
-      const cls = memoryStore.classes.find((c) => c.id === r.classId);
-      const lecturer = cls ? memoryStore.getOrCreateProfile(cls.ownerUserId) : null;
+    pendingPhotoRequests: pendingRequests.map((request) => {
+      const lecturer = memoryStore.getOrCreateProfile(request.ownerUserId);
       return {
-        id: r.id,
-        classId: r.classId,
-        courseCode: cls?.courseCode ?? "CS 305",
-        courseTitle: cls?.courseTitle ?? "Course",
-        lecturerName: lecturer?.fullName ?? "Class Lecturer",
-        rosterEmail: r.email,
-        studentIndex: r.indexNumber,
+        id: request.rosterStudentId,
+        classId: request.classId,
+        courseCode: request.courseCode,
+        courseTitle: request.courseTitle,
+        lecturerName: lecturer.fullName,
+        rosterEmail: request.rosterEmail,
+        studentIndex,
       };
     }),
   });
@@ -443,24 +1627,49 @@ router.get("/v1/me/classes", (req, res): void => {
 const PhotoReleaseDecisionBody = z.object({
   approved: z.boolean(),
   rosterStudentId: z.string().optional(),
-  studentIndex: z.string().optional(),
 });
 
-router.post("/v1/me/photo-release/decision", (req, res): void => {
+router.post("/v1/me/photo-release/decision", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+
   const parsed = PhotoReleaseDecisionBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: "Invalid photo release decision payload." });
     return;
   }
 
-  const { approved, rosterStudentId, studentIndex } = parsed.data;
-  let matches = memoryStore.roster.filter((r) => r.photoReleaseBasis === "pending");
-
+  const { approved, rosterStudentId } = parsed.data;
+  const conditions = [
+    eq(studentClassesTable.studentId, currentStudent.id),
+    isNull(studentClassesTable.removedAt),
+    eq(attendanceRosterTable.photoReleaseBasis, "pending"),
+  ];
   if (rosterStudentId) {
-    matches = matches.filter((r) => r.id === rosterStudentId);
-  } else if (studentIndex) {
-    matches = matches.filter((r) => r.indexNumber.toUpperCase() === studentIndex.trim().toUpperCase());
+    conditions.push(eq(attendanceRosterTable.id, rosterStudentId));
   }
+
+  const matches = await db
+    .select({
+      rosterStudentId: attendanceRosterTable.id,
+      classId: attendanceRosterTable.classId,
+      indexNumber: attendanceRosterTable.indexNumber,
+    })
+    .from(studentClassesTable)
+    .innerJoin(
+      attendanceRosterTable,
+      eq(studentClassesTable.rosterStudentId, attendanceRosterTable.id),
+    )
+    .innerJoin(
+      attendanceClassesTable,
+      eq(studentClassesTable.classId, attendanceClassesTable.id),
+    )
+    .where(
+      and(
+        ...conditions,
+        matchesStudentDepartmentSql(currentStudent.department!),
+      ),
+    );
 
   if (matches.length === 0) {
     res.status(404).json({ error: "No pending photo release request found to update." });
@@ -468,13 +1677,38 @@ router.post("/v1/me/photo-release/decision", (req, res): void => {
   }
 
   const newBasis: StoredRosterStudent["photoReleaseBasis"] = approved ? "approved" : "none";
-  for (const m of matches) {
-    m.photoReleaseBasis = newBasis;
+  const decidedAt = new Date();
+  await db.transaction(async (tx) => {
+    await tx
+      .update(attendanceRosterTable)
+      .set({ photoReleaseBasis: newBasis })
+      .where(
+        inArray(
+          attendanceRosterTable.id,
+          matches.map((match) => match.rosterStudentId),
+        ),
+      );
+    await tx.insert(attendanceAuditTable).values(
+      matches.map((match) => ({
+        actorUserId: currentStudent.id,
+        entityType: "student_photo_release",
+        entityId: match.rosterStudentId,
+        action: approved ? "approved" : "declined",
+        details: { classId: match.classId, decidedAt: decidedAt.toISOString() },
+      })),
+    );
+  });
+
+  for (const match of matches) {
     memoryStore.addSystemLog({
       level: "auth",
       category: "security",
-      message: `Student ${m.indexNumber} ${approved ? "approved" : "declined"} photo release for class ${m.classId}`,
-      details: { indexNumber: m.indexNumber, basis: newBasis, classId: m.classId },
+      message: `Student ${match.indexNumber} ${approved ? "approved" : "declined"} photo release for class ${match.classId}`,
+      details: {
+        indexNumber: match.indexNumber,
+        basis: newBasis,
+        classId: match.classId,
+      },
     });
   }
 
@@ -492,58 +1726,139 @@ router.post("/v1/me/photo-release/decision", (req, res): void => {
 // S11: Student Profile Photo Recapture & Device Re-bind Requests (PDF §9.1 S11)
 // ---------------------------------------------------------------------------
 
-router.post("/v1/me/recapture/request", (req, res): void => {
-  const studentIndex = String(req.body.studentIndex || "").trim().toUpperCase();
-  if (!studentIndex) {
-    res.status(400).json({ error: "studentIndex is required." });
-    return;
-  }
+router.post("/v1/me/recapture/request", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+  const studentIndex = currentStudent.indexNumber.toUpperCase();
 
-  const reqId = `recap_${randomUUID().slice(0, 8)}`;
-  // Derive course info from first enrolled class of this student
-  const rosterEntry = memoryStore.roster.find((r) => r.indexNumber.toUpperCase() === studentIndex);
-  const enrolledClass = rosterEntry ? memoryStore.classes.find((c) => c.id === rosterEntry.classId) : null;
-  memoryStore.photoRecaptureRequests.unshift({
-    id: reqId,
-    studentIndex,
-    courseCode: enrolledClass?.courseCode ?? "N/A",
-    department: enrolledClass?.department ?? "General",
-    reason: "Student-initiated re-capture request via mobile app",
-    status: "pending",
-    requestedAt: new Date(),
-  });
+  const [enrolment] = await db
+    .select({ rosterStudentId: studentClassesTable.rosterStudentId })
+    .from(studentClassesTable)
+    .innerJoin(
+      attendanceClassesTable,
+      eq(studentClassesTable.classId, attendanceClassesTable.id),
+    )
+    .where(
+      and(
+        eq(studentClassesTable.studentId, currentStudent.id),
+        isNull(studentClassesTable.removedAt),
+        matchesStudentDepartmentSql(currentStudent.department!),
+      ),
+    )
+    .orderBy(asc(studentClassesTable.linkedAt))
+    .limit(1);
+  const [pendingRequest] = await db
+    .select({ id: studentPhotoRecaptureRequestsTable.id })
+    .from(studentPhotoRecaptureRequestsTable)
+    .where(
+      and(
+        eq(studentPhotoRecaptureRequestsTable.studentId, currentStudent.id),
+        eq(studentPhotoRecaptureRequestsTable.status, "pending"),
+      ),
+    )
+    .orderBy(desc(studentPhotoRecaptureRequestsTable.requestedAt))
+    .limit(1);
+  let requestId = pendingRequest?.id;
+  if (!requestId) {
+    try {
+      const [createdRequest] = await db
+        .insert(studentPhotoRecaptureRequestsTable)
+        .values({
+          studentId: currentStudent.id,
+          rosterStudentId: enrolment?.rosterStudentId ?? null,
+          reason: "Student-initiated photo recapture request.",
+        })
+        .returning({ id: studentPhotoRecaptureRequestsTable.id });
+      requestId = createdRequest?.id;
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+      const [racedRequest] = await db
+        .select({ id: studentPhotoRecaptureRequestsTable.id })
+        .from(studentPhotoRecaptureRequestsTable)
+        .where(
+          and(
+            eq(studentPhotoRecaptureRequestsTable.studentId, currentStudent.id),
+            eq(studentPhotoRecaptureRequestsTable.status, "pending"),
+          ),
+        )
+        .orderBy(desc(studentPhotoRecaptureRequestsTable.requestedAt))
+        .limit(1);
+      requestId = racedRequest?.id;
+      if (!requestId) throw error;
+    }
+  }
+  if (!requestId) {
+    throw new Error("Photo recapture request could not be persisted.");
+  }
 
   memoryStore.addSystemLog({
     level: "info",
     category: "audit",
     message: `Photo re-capture requested by student ${studentIndex}`,
-    details: { requestId: reqId, studentIndex },
+    details: { requestId, studentIndex },
   });
 
   res.json({
     ok: true,
-    requestId: reqId,
+    requestId,
     message: "Photo re-capture request submitted for administrator review.",
   });
 });
 
-router.post("/v1/me/device/rebind-request", (req, res): void => {
-  const studentIndex = String(req.body.studentIndex || "").trim().toUpperCase();
-  if (!studentIndex) {
-    res.status(400).json({ error: "studentIndex is required." });
-    return;
+router.post("/v1/me/device/rebind-request", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+  const studentIndex = currentStudent.indexNumber.toUpperCase();
+  const [existingRequest] = await db
+    .select({ id: studentDeviceRebindRequestsTable.id })
+    .from(studentDeviceRebindRequestsTable)
+    .where(
+      and(
+        eq(studentDeviceRebindRequestsTable.studentId, currentStudent.id),
+        eq(studentDeviceRebindRequestsTable.status, "pending"),
+      ),
+    )
+    .orderBy(desc(studentDeviceRebindRequestsTable.requestedAt))
+    .limit(1);
+  let requestId = existingRequest?.id;
+  if (!requestId) {
+    try {
+      const [request] = await db
+        .insert(studentDeviceRebindRequestsTable)
+        .values({ studentId: currentStudent.id })
+        .returning({ id: studentDeviceRebindRequestsTable.id });
+      requestId = request?.id;
+    } catch (error) {
+      if (!isDuplicateKeyError(error)) throw error;
+      const [racedRequest] = await db
+        .select({ id: studentDeviceRebindRequestsTable.id })
+        .from(studentDeviceRebindRequestsTable)
+        .where(
+          and(
+            eq(studentDeviceRebindRequestsTable.studentId, currentStudent.id),
+            eq(studentDeviceRebindRequestsTable.status, "pending"),
+          ),
+        )
+        .orderBy(desc(studentDeviceRebindRequestsTable.requestedAt))
+        .limit(1);
+      requestId = racedRequest?.id;
+      if (!requestId) throw error;
+    }
   }
-  const student = memoryStore.roster.find((r) => r.indexNumber.toUpperCase() === studentIndex);
+  if (!requestId) {
+    throw new Error("Device rebind request could not be persisted.");
+  }
 
   memoryStore.addSystemLog({
     level: "warn",
     category: "security",
     message: `New phone re-bind requested for student ${studentIndex}`,
-    details: { studentIndex, email: student?.email },
+    details: { studentIndex, email: currentStudent.email, requestId },
   });
 
   res.json({
     ok: true,
+    requestId,
     message: "Device re-bind request submitted for campus administrator review.",
   });
 });
@@ -553,37 +1868,78 @@ router.post("/v1/me/device/rebind-request", (req, res): void => {
 // ---------------------------------------------------------------------------
 
 const CheckinStartBody = z.object({
-  code: z.string().trim().min(3).max(64),
-  deviceId: z.string().trim().min(1).default("device_android_default"),
-  indexNumber: z.string().trim().optional(),
-});
+  code: z.string().trim().min(3).max(64).optional(),
+  qrPayload: z.string().trim().min(1).max(512).optional(),
+  deviceId: z.string().trim().min(1).max(200).default("device_android_default"),
+}).refine(
+  (body) => Boolean(body.code) !== Boolean(body.qrPayload),
+  "Provide either a session code or a student-app QR payload.",
+);
 
-router.post("/v1/checkin/start", (req, res): void => {
+const checkinLivenessPrompts = ["turn_head"] as const;
+
+function isSessionCodeMode(value: string): value is "rotating" | "static" {
+  return value === "rotating" || value === "static";
+}
+
+router.post("/v1/checkin/start", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+
   const parsed = CheckinStartBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid check-in start payload." });
     return;
   }
 
-  const cleanInput = parsed.data.code.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  const cleanInput = parsed.data.code?.replace(/[^A-Za-z0-9]/g, "").toUpperCase();
   const rotateSec = memoryStore.adminSettings.rotatingCodeSeconds || 45;
+  const eligibleSessions = await db
+    .select({
+      sessionId: attendanceSessionsTable.id,
+      classId: attendanceClassesTable.id,
+      rosterStudentId: studentClassesTable.rosterStudentId,
+      courseCode: attendanceClassesTable.courseCode,
+      courseTitle: attendanceClassesTable.courseTitle,
+      codeMode: attendanceSessionsTable.codeMode,
+      venue: attendanceSessionsTable.venue,
+      endsAt: attendanceSessionsTable.endsAt,
+    })
+    .from(studentClassesTable)
+    .innerJoin(
+      attendanceClassesTable,
+      eq(studentClassesTable.classId, attendanceClassesTable.id),
+    )
+    .innerJoin(
+      attendanceSessionsTable,
+      eq(attendanceSessionsTable.classId, attendanceClassesTable.id),
+    )
+    .where(
+      and(
+        eq(studentClassesTable.studentId, currentStudent.id),
+        isNull(studentClassesTable.removedAt),
+        eq(attendanceSessionsTable.status, "open"),
+        eq(attendanceClassesTable.archived, false),
+        matchesStudentDepartmentSql(currentStudent.department!),
+      ),
+    );
 
-  // Find matching open session by session ID or live rotating/static Base32 code
-  const openSessions = memoryStore.sessions.filter((s) => s.status === "open");
-  let matchedSession = null;
-
-  for (const s of openSessions) {
-    if (s.id.toUpperCase().startsWith(cleanInput) || cleanInput.includes(s.id.slice(0, 8).toUpperCase())) {
-      matchedSession = s;
-      break;
-    }
-
-    if (verifySessionCode(s.id, s.codeMode, cleanInput, rotateSec)) {
-      matchedSession = s;
-      break;
-    }
-  }
-
+  const matchedSession = eligibleSessions.find((session) =>
+    isSessionCodeMode(session.codeMode) &&
+    (parsed.data.qrPayload
+      ? verifySessionQrPayload(
+          parsed.data.qrPayload,
+          session.sessionId,
+          session.codeMode,
+          rotateSec,
+        )
+      : verifySessionCode(
+          session.sessionId,
+          session.codeMode,
+          cleanInput ?? "",
+          rotateSec,
+        )),
+  );
   if (!matchedSession) {
     res.status(404).json({
       error: {
@@ -595,26 +1951,22 @@ router.post("/v1/checkin/start", (req, res): void => {
     return;
   }
 
-  const classroom = memoryStore.classes.find((c) => c.id === matchedSession.classId);
-  const challengeId = `c_${randomUUID().slice(0, 12)}`;
+  const challengeId = randomUUID();
   const nonce = randomUUID().replace(/-/g, "").slice(0, 16);
+  const livenessPrompt =
+    checkinLivenessPrompts[randomInt(0, checkinLivenessPrompts.length)];
+  const expiresAt = new Date(Date.now() + 90 * 1000);
 
-  const livenessPrompts: Array<CheckinChallengeEntry["livenessPrompt"]> = [
-    "blink_twice",
-    "turn_head_left",
-    "turn_head_right",
-    "smile",
-  ];
-  const livenessPrompt = livenessPrompts[randomInt(0, livenessPrompts.length)];
-
-  activeChallenges.set(challengeId, {
-    challengeId,
-    sessionId: matchedSession.id,
-    studentId: "student_verified",
-    studentIndex: parsed.data.indexNumber || "5231001",
-    nonce,
+  await db.insert(studentCheckinChallengesTable).values({
+    id: challengeId,
+    sessionId: matchedSession.sessionId,
+    rosterStudentId: matchedSession.rosterStudentId,
+    studentId: currentStudent.id,
+    nonceHash: createHash("sha256").update(nonce).digest("hex"),
     livenessPrompt,
-    expiresAt: Date.now() + 90 * 1000,
+    deviceId: parsed.data.deviceId,
+    requestId: randomUUID(),
+    expiresAt,
   });
 
   res.json({
@@ -623,39 +1975,133 @@ router.post("/v1/checkin/start", (req, res): void => {
     liveness_prompt: livenessPrompt,
     expires_in: 90,
     class: {
-      course: classroom?.courseCode ?? "CS 305",
-      title: classroom?.courseTitle ?? "Computer Networks",
-      lecturer: "Dr. Kwesi Mensah",
+      course: matchedSession.courseCode,
+      title: matchedSession.courseTitle,
+      lecturer: "",
       venue: matchedSession.venue,
       closes_at: matchedSession.endsAt.toISOString(),
-      session_id: matchedSession.id,
+      session_id: matchedSession.sessionId,
     },
   });
 });
 
 const CheckinSubmitBody = z.object({
-  challenge_id: z.string().min(1),
-  request_id: z.string().optional(),
-  indexNumber: z.string().trim().min(3),
-  latitude: z.number().optional().nullable(),
-  longitude: z.number().optional().nullable(),
-  accuracy_m: z.number().optional().nullable(),
+  challenge_id: z.string().uuid(),
+  nonce: z.string().trim().regex(/^[a-f0-9]{16}$/i),
+  request_id: z.string().uuid().optional(),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  accuracy_m: z.number().nonnegative().optional().nullable(),
   mock_location: z.boolean().optional().default(false),
   integrity_token: z.string().optional().default("integrity_token_valid"),
   liveness_completed: z.boolean().optional().default(true),
-  photo_base64: z.string().optional(),
-  photoKey: z.string().optional().default("yaw-checkin-wide"),
-});
+  photo_base64: z.string().max(7_000_000).optional(),
+  photo_frames_base64: z
+    .array(z.string().min(1).max(MAX_CHECKIN_FRAME_BASE64_LENGTH))
+    .length(3)
+    .optional(),
+  photoKey: z.string().max(256).optional().default("yaw-checkin-wide"),
+}).refine(
+  (value) => !(value.photo_base64 && value.photo_frames_base64),
+  "Submit either a single photo or a three-frame sequence, not both.",
+);
 
-router.post("/v1/checkin/submit", (req, res): void => {
+function respondWithCheckinRecord(
+  res: Response,
+  record: typeof attendanceRecordsTable.$inferSelect,
+  alreadyRecorded = false,
+): void {
+  const status = ["present", "late", "needs_review"].includes(record.status)
+    ? record.status
+    : "needs_review";
+  const markedAt = record.markedAt ?? record.createdAt;
+  const message = alreadyRecorded
+    ? `Attendance was already recorded as ${status.replace("_", " ")}.`
+    : status === "present"
+      ? `Marked present at ${markedAt.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })}`
+      : status === "late"
+        ? `Marked late at ${markedAt.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })} — attendance accepted but recorded as late arrival`
+        : "Attendance was received for lecturer review. Server-side liveness has not been validated.";
+  res.json({
+    status,
+    message,
+    marked_at: markedAt.toISOString(),
+    ...(status === "needs_review" ? { reasons: record.flags } : {}),
+    ...(alreadyRecorded ? { already_recorded: true } : {}),
+  });
+}
+
+router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+
   const parsed = CheckinSubmitBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid check-in submission." });
     return;
   }
 
-  const challenge = activeChallenges.get(parsed.data.challenge_id);
-  if (!challenge || Date.now() > challenge.expiresAt) {
+  const [challenge] = await db
+    .select()
+    .from(studentCheckinChallengesTable)
+    .where(eq(studentCheckinChallengesTable.id, parsed.data.challenge_id))
+    .limit(1);
+  if (!challenge) {
+    res.status(400).json({
+      error: {
+        code: "CHALLENGE_EXPIRED",
+        message: "Check-in challenge expired or already used. Please scan the QR again.",
+        retryable: true,
+      },
+    });
+    return;
+  }
+  if (challenge.studentId !== currentStudent.id) {
+    res.status(403).json({
+      error: {
+        code: "CHALLENGE_NOT_OWNED",
+        message: "This check-in challenge belongs to a different student session.",
+        retryable: false,
+      },
+    });
+    return;
+  }
+
+  const suppliedNonceHash = createHash("sha256")
+    .update(parsed.data.nonce)
+    .digest();
+  const storedNonceHash = Buffer.from(challenge.nonceHash, "hex");
+  if (
+    storedNonceHash.length !== suppliedNonceHash.length ||
+    !timingSafeEqual(storedNonceHash, suppliedNonceHash)
+  ) {
+    res.status(403).json({
+      error: {
+        code: "CHALLENGE_INVALID",
+        message: "The check-in challenge could not be verified. Please scan the QR again.",
+        retryable: false,
+      },
+    });
+    return;
+  }
+
+  if (challenge.usedAt) {
+    const [existingRecord] = await db
+      .select()
+      .from(attendanceRecordsTable)
+      .where(
+        and(
+          eq(attendanceRecordsTable.sessionId, challenge.sessionId),
+          eq(attendanceRecordsTable.rosterStudentId, challenge.rosterStudentId),
+        ),
+      )
+      .limit(1);
+    if (existingRecord) {
+      respondWithCheckinRecord(res, existingRecord, true);
+      return;
+    }
+  }
+  if (challenge.expiresAt.getTime() <= Date.now()) {
     res.status(400).json({
       error: {
         code: "CHALLENGE_EXPIRED",
@@ -666,10 +2112,22 @@ router.post("/v1/checkin/submit", (req, res): void => {
     return;
   }
 
-  activeChallenges.delete(parsed.data.challenge_id);
-
-  const session = memoryStore.sessions.find((s) => s.id === challenge.sessionId);
-  if (!session || session.status !== "open") {
+  const [session] = await db
+    .select()
+    .from(attendanceSessionsTable)
+    .where(eq(attendanceSessionsTable.id, challenge.sessionId))
+    .limit(1);
+  if (!session) {
+    res.status(404).json({
+      error: {
+        code: "SESSION_NOT_FOUND",
+        message: "The attendance session no longer exists.",
+        retryable: false,
+      },
+    });
+    return;
+  }
+  if (session.status !== "open") {
     res.status(409).json({
       error: {
         code: "SESSION_CLOSED",
@@ -680,137 +2138,460 @@ router.post("/v1/checkin/submit", (req, res): void => {
     return;
   }
 
-  const normIndex = parsed.data.indexNumber.trim().toUpperCase();
-  const rosterStudent = memoryStore.roster.find(
-    (r) => r.classId === session.classId && r.indexNumber.toUpperCase() === normIndex,
-  );
-
-  if (!rosterStudent) {
+  const [enrolment] = await db
+    .select({
+      rosterStudentId: attendanceRosterTable.id,
+      indexNumber: attendanceRosterTable.indexNumber,
+      verificationStatus: attendanceRosterTable.verificationStatus,
+      photoReleaseBasis: attendanceRosterTable.photoReleaseBasis,
+    })
+    .from(studentClassesTable)
+    .innerJoin(
+      attendanceClassesTable,
+      eq(studentClassesTable.classId, attendanceClassesTable.id),
+    )
+    .innerJoin(
+      attendanceRosterTable,
+      eq(studentClassesTable.rosterStudentId, attendanceRosterTable.id),
+    )
+    .where(
+      and(
+        eq(studentClassesTable.studentId, currentStudent.id),
+        eq(studentClassesTable.classId, session.classId),
+        eq(studentClassesTable.rosterStudentId, challenge.rosterStudentId),
+        isNull(studentClassesTable.removedAt),
+        matchesStudentDepartmentSql(currentStudent.department!),
+      ),
+    )
+    .limit(1);
+  if (!enrolment) {
     res.status(404).json({
       error: {
         code: "NOT_ENROLLED",
-        message: `Index number ${normIndex} is not enrolled on this class roster.`,
+        message: "You are no longer enrolled in this class.",
         retryable: false,
       },
     });
     return;
   }
 
-  // Check if student has active dispute
-  const hasLock = memoryStore.disputes.some(
-    (d) => d.status === "open" && d.accountLocked && d.studentIndex.toUpperCase() === normIndex,
-  );
-  if (rosterStudent.verificationStatus === "disputed" || hasLock) {
+  const [identityDispute] = await db
+    .select({ id: studentIdentityDisputesTable.id })
+    .from(studentIdentityDisputesTable)
+    .where(
+      and(
+        eq(studentIdentityDisputesTable.studentId, currentStudent.id),
+        eq(studentIdentityDisputesTable.status, "open"),
+      ),
+    )
+    .limit(1);
+  if (enrolment.verificationStatus === "disputed" || identityDispute) {
     res.status(403).json({
       error: {
         code: "IDENTITY_DISPUTED",
-        message: `Check-in locked for index ${normIndex} due to an active identity dispute.`,
+        message: "Check-in is locked due to an active identity dispute.",
         retryable: false,
       },
     });
     return;
   }
 
-  // 9 Verification checks pipeline:
+  if (!(await hasActiveBiometricConsent(currentStudent.id))) {
+    res.status(403).json({
+      error: {
+        code: "BIOMETRIC_CONSENT_REQUIRED",
+        message:
+          "Biometric consent is inactive. Ask your lecturer to record attendance manually.",
+        retryable: false,
+      },
+    });
+    return;
+  }
+
+  const providedFrames = parsed.data.photo_frames_base64;
+  const decodedFrames = providedFrames?.map(decodePhotoBase64) ?? [];
+  const framesValid =
+    providedFrames !== undefined &&
+    decodedFrames.length === 3 &&
+    decodedFrames.every((frame) => frame !== null);
+  const legacyPhotoBytes = parsed.data.photo_base64
+    ? decodePhotoBase64(parsed.data.photo_base64)
+    : null;
+  const photoEvidenceInvalid =
+    (providedFrames !== undefined && !framesValid) ||
+    (parsed.data.photo_base64 !== undefined && !legacyPhotoBytes);
+  const photoBytes = framesValid
+    ? Buffer.from(JSON.stringify(providedFrames), "utf8")
+    : legacyPhotoBytes;
+  if (photoBytes) {
+    try {
+      assertBiometricEncryptionConfigured();
+    } catch (error) {
+      if (!(error instanceof BiometricEncryptionConfigurationError)) throw error;
+      logger.error(
+        { err: error },
+        "Student check-in evidence encryption is not configured",
+      );
+      res.status(503).json({
+        error: {
+          code: "BIOMETRIC_ENCRYPTION_UNAVAILABLE",
+          message:
+            "Encrypted check-in evidence storage is unavailable. No attendance was recorded.",
+          retryable: true,
+        },
+      });
+      return;
+    }
+  }
+
+  let faceMatchOutcome:
+    | "matched"
+    | "mismatch"
+    | "no_template"
+    | "unsupported_template"
+    | "template_unavailable"
+    | "unavailable"
+    | "invalid_image"
+    | "no_face"
+    | "multiple_faces"
+    | "feature_extraction_failed"
+    | "missing_evidence" = "missing_evidence";
+  let faceMatchCosineSimilarity: number | null = null;
+  let motionSequence:
+    | "movement_observed"
+    | "movement_not_observed"
+    | "uncertain"
+    | "not_run" = "not_run";
+  let padModelPrediction:
+    | "real"
+    | "spoof"
+    | "uncertain"
+    | "unavailable"
+    | "not_run" = "not_run";
+  if (photoEvidenceInvalid) {
+    faceMatchOutcome = "invalid_image";
+  } else if (photoBytes) {
+    const [biometricProfile] = await db
+      .select()
+      .from(studentBiometricProfilesTable)
+      .where(eq(studentBiometricProfilesTable.studentId, currentStudent.id))
+      .limit(1);
+
+    if (
+      !biometricProfile?.encryptedTemplate ||
+      biometricProfile.status !== "active"
+    ) {
+      faceMatchOutcome = "no_template";
+    } else if (biometricProfile.modelVersion !== FACE_ENGINE_MODEL_VERSION) {
+      faceMatchOutcome = "unsupported_template";
+    } else {
+      let faceTemplate: number[] | null = null;
+      try {
+        faceTemplate = readFaceTemplate(
+          biometricProfile.encryptedTemplate,
+          biometricProfile.encryptionKeyVersion ?? "",
+          currentStudent.id,
+        );
+      } catch (error) {
+        logger.error(
+          { err: error, studentId: currentStudent.id },
+          "Could not decrypt stored student face template",
+        );
+        faceMatchOutcome = "template_unavailable";
+      }
+
+      if (faceTemplate) {
+        try {
+          const faceResult = await runStudentFaceEngine({
+            action: "match",
+            image: providedFrames?.[0] ?? parsed.data.photo_base64!,
+            frames: framesValid ? providedFrames : undefined,
+            livenessPrompt: challenge.livenessPrompt,
+            template: faceTemplate,
+          });
+          if ("error" in faceResult) {
+            faceMatchOutcome =
+              faceResult.error === "NO_FACE"
+                ? "no_face"
+                : faceResult.error === "MULTIPLE_FACES"
+                  ? "multiple_faces"
+                  : faceResult.error === "FEATURE_EXTRACTION_FAILED"
+                    ? "feature_extraction_failed"
+                    : "invalid_image";
+          } else if ("cosine_similarity" in faceResult) {
+            faceMatchCosineSimilarity = faceResult.cosine_similarity;
+            if (faceResult.pad_model_version !== PAD_MODEL_VERSION) {
+              throw new BiometricEngineUnavailableError(
+                "Presentation-attack model version mismatch.",
+              );
+            }
+            padModelPrediction = faceResult.pad_prediction;
+            motionSequence = faceResult.motion_sequence;
+            faceMatchOutcome =
+              faceResult.cosine_similarity >= FACE_MATCH_COSINE_THRESHOLD
+                ? "matched"
+                : "mismatch";
+          } else {
+            throw new Error("Face matching returned an invalid response.");
+          }
+        } catch (error) {
+          if (!(error instanceof BiometricEngineUnavailableError)) throw error;
+          logger.error(
+            { err: error, challengeId: challenge.id },
+            "Student check-in face engine unavailable",
+          );
+          faceMatchOutcome = "unavailable";
+          padModelPrediction = "unavailable";
+          motionSequence = "uncertain";
+        }
+      }
+    }
+  }
+
   const flags: string[] = [];
   if (parsed.data.mock_location) flags.push("MOCK_LOCATION");
   if (parsed.data.accuracy_m != null && parsed.data.accuracy_m > 250) flags.push("GEO_LOW_ACCURACY");
-  if (!parsed.data.liveness_completed) flags.push("LIVENESS_FAIL");
-  flags.push("FACE_MATCH_UNAVAILABLE");
+  flags.push("LIVENESS_UNVERIFIED");
+  flags.push("PAD_MODEL_UNVALIDATED");
+  if (motionSequence === "movement_not_observed") {
+    flags.push("LIVENESS_MOTION_NOT_OBSERVED");
+  }
+  if (motionSequence === "uncertain" || motionSequence === "not_run") {
+    flags.push("LIVENESS_MOTION_UNVERIFIED");
+  }
+  if (padModelPrediction === "spoof") flags.push("PAD_MODEL_PREDICTED_SPOOF");
+  if (padModelPrediction === "uncertain") flags.push("PAD_MODEL_UNCERTAIN");
+  if (padModelPrediction === "unavailable") flags.push("PAD_MODEL_UNAVAILABLE");
+  if (!parsed.data.liveness_completed) flags.push("CLIENT_LIVENESS_REJECTED");
+  if (faceMatchOutcome === "matched") flags.push("FACE_MATCH_PASSED");
+  if (faceMatchOutcome === "mismatch") flags.push("FACE_MATCH_MISMATCH");
+  if (
+    faceMatchOutcome === "no_template" ||
+    faceMatchOutcome === "unsupported_template" ||
+    faceMatchOutcome === "template_unavailable" ||
+    faceMatchOutcome === "unavailable"
+  ) {
+    flags.push("FACE_MATCH_UNAVAILABLE");
+  }
+  if (
+    faceMatchOutcome === "invalid_image" ||
+    faceMatchOutcome === "no_face" ||
+    faceMatchOutcome === "multiple_faces" ||
+    faceMatchOutcome === "feature_extraction_failed"
+  ) {
+    flags.push("FACE_EVIDENCE_INVALID");
+  }
+  if (faceMatchOutcome === "missing_evidence") {
+    flags.push("FACE_EVIDENCE_MISSING");
+  }
 
-  // Late arrival check (PDF §4.4 D5): mark 'late' if check-in is after lateAfterMinutes cutoff
   const isLate =
     session.lateAfterMinutes != null &&
     memoryStore.adminSettings.allowLateStatus &&
     Date.now() > session.startsAt.getTime() + session.lateAfterMinutes * 60_000;
   if (isLate) flags.push("LATE");
 
-  // Anomaly rule: Check if same device is marking multiple students in this session (PDF §4.4 Check 9)
-  const incomingDeviceId = (req.body.deviceId as string | undefined) || "device_android_default";
-  const recordsInThisSession = memoryStore.records.filter((r) => r.sessionId === session.id);
-  const isDuplicateDevice = recordsInThisSession.some(
-    (r) => r.rosterStudentId !== rosterStudent.id && (r as any).deviceUsed === incomingDeviceId && incomingDeviceId !== "device_android_default"
-  );
-  if (isDuplicateDevice) {
-    flags.push("DUPLICATE_DEVICE");
+  if (
+    challenge.deviceId &&
+    challenge.deviceId !== "device_android_default"
+  ) {
+    const [deviceUse] = await db
+      .select({ id: attendanceRecordsTable.id })
+      .from(attendanceRecordsTable)
+      .where(
+        and(
+          eq(attendanceRecordsTable.sessionId, session.id),
+          eq(attendanceRecordsTable.deviceId, challenge.deviceId),
+          ne(attendanceRecordsTable.rosterStudentId, enrolment.rosterStudentId),
+        ),
+      )
+      .limit(1);
+    if (deviceUse) flags.push("DUPLICATE_DEVICE");
   }
 
-  // Location radius check if session venue location is set
-  if (!session.locationSkipped && session.locationLat && parsed.data.latitude != null) {
-    const lat1 = parseFloat(session.locationLat);
-    const lng1 = parseFloat(session.locationLng || "0");
+  let distanceM: number | null = null;
+  if (
+    !session.locationSkipped &&
+    session.locationLat &&
+    parsed.data.latitude != null &&
+    parsed.data.longitude != null
+  ) {
+    const lat1 = Number(session.locationLat);
+    const lng1 = Number(session.locationLng ?? "0");
     const lat2 = parsed.data.latitude;
-    const lng2 = parsed.data.longitude || 0;
+    const lng2 = parsed.data.longitude;
     const dLat = (lat2 - lat1) * (Math.PI / 180);
     const dLng = (lng2 - lng1) * (Math.PI / 180);
     const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
-      Math.cos(lat1 * (Math.PI / 180)) * Math.cos(lat2 * (Math.PI / 180)) *
-      Math.sin(dLng / 2) * Math.sin(dLng / 2);
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    const distM = Math.round(6371e3 * c);
-    if (distM > session.radiusM) {
-      flags.push("GEO_OUTSIDE");
-    }
+      Math.sin(dLat / 2) ** 2 +
+      Math.cos(lat1 * (Math.PI / 180)) *
+        Math.cos(lat2 * (Math.PI / 180)) *
+        Math.sin(dLng / 2) ** 2;
+    distanceM = Math.round(6371e3 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
+    if (distanceM > session.radiusM) flags.push("GEO_OUTSIDE");
   }
 
-  // Duplicate check in this session
-  const existingRecord = memoryStore.records.find(
-    (r) => r.sessionId === session.id && r.rosterStudentId === rosterStudent.id,
-  );
-
-  const nonLateFlags = flags.filter(f => f !== "LATE");
-  const status: StoredRecord["status"] = nonLateFlags.length > 0 ? "needs_review" : isLate ? "late" : "present";
+  const incomingDeviceId = challenge.deviceId;
+  const status = resolveStudentCheckinStatus(flags, isLate);
   const now = new Date();
+  const result = await db.transaction(async (tx) => {
+    const [claimedChallenge] = await tx
+      .update(studentCheckinChallengesTable)
+      .set({ usedAt: now })
+      .where(
+        and(
+          eq(studentCheckinChallengesTable.id, challenge.id),
+          eq(studentCheckinChallengesTable.studentId, currentStudent.id),
+          eq(studentCheckinChallengesTable.nonceHash, challenge.nonceHash),
+          isNull(studentCheckinChallengesTable.usedAt),
+          gt(studentCheckinChallengesTable.expiresAt, now),
+        ),
+      )
+      .returning({ id: studentCheckinChallengesTable.id });
+    if (!claimedChallenge) return { kind: "challenge_unavailable" as const };
 
-  if (existingRecord) {
-    existingRecord.status = status;
-    existingRecord.markedAt = now;
-    existingRecord.flags = flags;
-    existingRecord.accuracyM = parsed.data.accuracy_m ?? null;
-    existingRecord.photoKey = parsed.data.photoKey;
-    (existingRecord as any).deviceUsed = incomingDeviceId;
-  } else {
-    memoryStore.records.push({
-      id: randomUUID(),
-      sessionId: session.id,
-      rosterStudentId: rosterStudent.id,
-      status,
-      markedAt: now,
-      flags,
-      note: `Flagged by mobile verification: ${flags.join(", ")}`,
-      faceScore: null,
-      distanceM: null,
-      accuracyM: parsed.data.accuracy_m ?? 20,
-      photoKey: parsed.data.photoKey,
-      deviceUsed: incomingDeviceId,
-      markedManually: false,
-      reviewedBy: null,
-      reviewedAt: null,
-      createdAt: now,
-    } as any);
+    const [currentSession] = await tx
+      .select({ status: attendanceSessionsTable.status })
+      .from(attendanceSessionsTable)
+      .where(eq(attendanceSessionsTable.id, session.id))
+      .for("update");
+    if (!currentSession || currentSession.status !== "open") {
+      return { kind: "session_closed" as const };
+    }
+
+    const [existingRecord] = await tx
+      .select()
+      .from(attendanceRecordsTable)
+      .where(
+        and(
+          eq(attendanceRecordsTable.sessionId, session.id),
+          eq(attendanceRecordsTable.rosterStudentId, enrolment.rosterStudentId),
+        ),
+      )
+      .limit(1)
+      .for("update");
+    if (existingRecord) {
+      return { kind: "recorded" as const, record: existingRecord, alreadyRecorded: true };
+    }
+
+    const [record] = await tx
+      .insert(attendanceRecordsTable)
+      .values({
+        id: randomUUID(),
+        sessionId: session.id,
+        rosterStudentId: enrolment.rosterStudentId,
+        status,
+        markedAt: now,
+        flags,
+        note: `Flagged by mobile verification: ${flags.join(", ")}`,
+        distanceM,
+        accuracyM:
+          parsed.data.accuracy_m == null
+            ? null
+            : Math.round(parsed.data.accuracy_m),
+        photoKey: parsed.data.photoKey,
+        deviceId: incomingDeviceId,
+        markedManually: false,
+      })
+      .onConflictDoNothing({
+        target: [
+          attendanceRecordsTable.sessionId,
+          attendanceRecordsTable.rosterStudentId,
+        ],
+      })
+      .returning();
+    if (!record) {
+      const [racedRecord] = await tx
+        .select()
+        .from(attendanceRecordsTable)
+        .where(
+          and(
+            eq(attendanceRecordsTable.sessionId, session.id),
+            eq(attendanceRecordsTable.rosterStudentId, enrolment.rosterStudentId),
+          ),
+        )
+        .limit(1);
+      if (!racedRecord) throw new Error("Attendance record could not be persisted.");
+      return { kind: "recorded" as const, record: racedRecord, alreadyRecorded: true };
+    }
+
+    await tx.insert(attendanceAuditTable).values({
+      actorUserId: currentStudent.id,
+      entityType: "attendance_record",
+      entityId: record.id,
+      action: "student_checkin",
+      details: {
+        sessionId: session.id,
+        status,
+        flags,
+        faceMatchOutcome,
+        faceMatchCosineSimilarity,
+        motionSequence,
+        padModelPrediction:
+          padModelPrediction === "not_run" ? null : padModelPrediction,
+        padModelVersion:
+          padModelPrediction === "not_run" ? null : PAD_MODEL_VERSION,
+        challengeId: challenge.id,
+        requestId: parsed.data.request_id ?? challenge.requestId,
+      },
+    });
+
+    if (photoBytes) {
+      const encryptedEvidence = encryptBiometricPayload(
+        photoBytes,
+        `checkin-evidence:${record.id}`,
+      );
+      await tx.insert(studentCheckinEvidenceTable).values({
+        studentId: currentStudent.id,
+        attendanceRecordId: record.id,
+        encryptedEvidence: encryptedEvidence.ciphertext,
+        encryptionKeyVersion: encryptedEvidence.keyVersion,
+        expiresAt: new Date(now.getTime() + FLAGGED_EVIDENCE_RETENTION_MS),
+      });
+    }
+
+    return { kind: "recorded" as const, record, alreadyRecorded: false };
+  });
+
+  if (result.kind === "session_closed") {
+    res.status(409).json({
+      error: {
+        code: "SESSION_CLOSED",
+        message: "This session has closed. New check-ins cannot be accepted.",
+        retryable: false,
+      },
+    });
+    return;
+  }
+  if (result.kind === "challenge_unavailable") {
+    const [existingRecord] = await db
+      .select()
+      .from(attendanceRecordsTable)
+      .where(
+        and(
+          eq(attendanceRecordsTable.sessionId, session.id),
+          eq(attendanceRecordsTable.rosterStudentId, enrolment.rosterStudentId),
+        ),
+      )
+      .limit(1);
+    if (existingRecord) {
+      respondWithCheckinRecord(res, existingRecord, true);
+      return;
+    }
+    res.status(400).json({
+      error: {
+        code: "CHALLENGE_EXPIRED",
+        message: "Check-in challenge expired or already used. Please scan the QR again.",
+        retryable: true,
+      },
+    });
+    return;
   }
 
-  if (status === "present") {
-    res.json({
-      status: "present",
-      message: `Marked present at ${now.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })}`,
-      marked_at: now.toISOString(),
-    });
-  } else if (status === "late") {
-    res.json({
-      status: "late",
-      message: `Marked late at ${now.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })} — attendance accepted but recorded as late arrival`,
-      marked_at: now.toISOString(),
-    });
-  } else {
-    res.json({
-      status: "needs_review",
-      message: "Attendance was received, but automated identity matching is unavailable. Your lecturer must review it.",
-      reasons: flags,
-      marked_at: now.toISOString(),
-    });
+  if (!result.alreadyRecorded) {
+    publishSessionLiveUpdate(session.id);
   }
+  respondWithCheckinRecord(res, result.record, result.alreadyRecorded);
 });
 
 // ---------------------------------------------------------------------------
@@ -819,21 +2600,23 @@ router.post("/v1/checkin/submit", (req, res): void => {
 
 const ManualCheckinBody = z.object({
   code: z.string().trim().min(1).max(24),
-  indexNumber: z.string().trim().min(3).max(32),
-  sessionId: z.string().optional(),
+  sessionId: z.string().uuid().optional(),
   note: z.string().trim().max(240).optional(),
-  latitude: z.number().optional().nullable(),
-  longitude: z.number().optional().nullable(),
-  accuracy_m: z.number().optional().nullable(),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  accuracy_m: z.number().nonnegative().optional().nullable(),
 });
 
-router.post("/v1/checkin/manual", (req, res): void => {
+router.post("/v1/checkin/manual", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+
   const parsed = ManualCheckinBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({
       error: {
         code: "INVALID_PAYLOAD",
-        message: parsed.error.issues[0]?.message ?? "Enter a valid session code and index number.",
+        message: parsed.error.issues[0]?.message ?? "Enter a valid session code.",
       },
     });
     return;
@@ -853,18 +2636,55 @@ router.post("/v1/checkin/manual", (req, res): void => {
 
   const cleanInput = rawCode.replace(/-/g, "");
   const rotateSec = memoryStore.adminSettings.rotatingCodeSeconds || 45;
-  const openSessions = memoryStore.sessions.filter(
-    (s) => s.status === "open" && (!parsed.data.sessionId || s.id === parsed.data.sessionId),
+  const eligibleSessions = await db
+    .select({
+      sessionId: attendanceSessionsTable.id,
+      classId: attendanceClassesTable.id,
+      courseCode: attendanceClassesTable.courseCode,
+      courseTitle: attendanceClassesTable.courseTitle,
+      codeMode: attendanceSessionsTable.codeMode,
+      topic: attendanceSessionsTable.topic,
+      venue: attendanceSessionsTable.venue,
+      startsAt: attendanceSessionsTable.startsAt,
+      endsAt: attendanceSessionsTable.endsAt,
+      lateAfterMinutes: attendanceSessionsTable.lateAfterMinutes,
+      radiusM: attendanceSessionsTable.radiusM,
+      locationLat: attendanceSessionsTable.locationLat,
+      locationLng: attendanceSessionsTable.locationLng,
+      locationSkipped: attendanceSessionsTable.locationSkipped,
+      rosterStudentId: attendanceRosterTable.id,
+      rosterFullName: attendanceRosterTable.fullName,
+      rosterIndexNumber: attendanceRosterTable.indexNumber,
+      verificationStatus: attendanceRosterTable.verificationStatus,
+    })
+    .from(studentClassesTable)
+    .innerJoin(
+      attendanceClassesTable,
+      eq(studentClassesTable.classId, attendanceClassesTable.id),
+    )
+    .innerJoin(
+      attendanceSessionsTable,
+      eq(attendanceSessionsTable.classId, attendanceClassesTable.id),
+    )
+    .innerJoin(
+      attendanceRosterTable,
+      eq(studentClassesTable.rosterStudentId, attendanceRosterTable.id),
+    )
+    .where(
+      and(
+        eq(studentClassesTable.studentId, currentStudent.id),
+        isNull(studentClassesTable.removedAt),
+        eq(attendanceSessionsTable.status, "open"),
+        eq(attendanceClassesTable.archived, false),
+        matchesStudentDepartmentSql(currentStudent.department!),
+      ),
+    );
+  const matchedSession = eligibleSessions.find(
+    (session) =>
+      (!parsed.data.sessionId || session.sessionId === parsed.data.sessionId) &&
+      isSessionCodeMode(session.codeMode) &&
+      verifySessionCode(session.sessionId, session.codeMode, cleanInput, rotateSec),
   );
-
-  let matchedSession = null;
-  for (const s of openSessions) {
-    if (verifySessionCode(s.id, s.codeMode, cleanInput, rotateSec)) {
-      matchedSession = s;
-      break;
-    }
-  }
-
   if (!matchedSession) {
     res.status(404).json({
       error: {
@@ -875,77 +2695,77 @@ router.post("/v1/checkin/manual", (req, res): void => {
     return;
   }
 
-  const normIndex = parsed.data.indexNumber.trim().toUpperCase();
-  const rosterStudent = memoryStore.roster.find(
-    (r) => r.classId === matchedSession.classId && r.indexNumber.toUpperCase() === normIndex,
-  );
-
-  if (!rosterStudent) {
-    res.status(404).json({
-      error: {
-        code: "NOT_ENROLLED",
-        message: `Index number ${normIndex} is not enrolled on this class roster.`,
-      },
-    });
-    return;
-  }
-
-  const hasLock = memoryStore.disputes.some(
-    (d) => d.status === "open" && d.accountLocked && d.studentIndex.toUpperCase() === normIndex,
-  );
-  if (rosterStudent.verificationStatus === "disputed" || hasLock) {
+  const [identityDispute] = await db
+    .select({ id: studentIdentityDisputesTable.id })
+    .from(studentIdentityDisputesTable)
+    .where(
+      and(
+        eq(studentIdentityDisputesTable.studentId, currentStudent.id),
+        eq(studentIdentityDisputesTable.status, "open"),
+      ),
+    )
+    .limit(1);
+  if (matchedSession.verificationStatus === "disputed" || identityDispute) {
     res.status(403).json({
       error: {
         code: "IDENTITY_DISPUTED",
-        message: `Check-in is locked for index ${normIndex} due to an active identity dispute.`,
+        message: "Check-in is locked due to an active identity dispute.",
       },
     });
     return;
   }
 
-  const classroom = memoryStore.classes.find((c) => c.id === matchedSession.classId);
-  const existingRecord = memoryStore.records.find(
-    (r) => r.sessionId === matchedSession.id && r.rosterStudentId === rosterStudent.id,
-  );
+  const [existingRecord] = await db
+    .select()
+    .from(attendanceRecordsTable)
+    .where(
+      and(
+        eq(attendanceRecordsTable.sessionId, matchedSession.sessionId),
+        eq(attendanceRecordsTable.rosterStudentId, matchedSession.rosterStudentId),
+      ),
+    )
+    .limit(1);
 
-  if (existingRecord && (existingRecord.status === "present" || existingRecord.status === "excused")) {
+  if (existingRecord) {
     res.json({
       success: true,
       alreadyCheckedIn: true,
       status: existingRecord.status,
-      courseCode: classroom?.courseCode ?? "Course",
-      courseTitle: classroom?.courseTitle ?? "Session",
+      courseCode: matchedSession.courseCode,
+      courseTitle: matchedSession.courseTitle,
       topic: matchedSession.topic,
       venue: matchedSession.venue,
-      studentName: rosterStudent.fullName,
-      indexNumber: rosterStudent.indexNumber,
+      studentName: matchedSession.rosterFullName,
+      indexNumber: matchedSession.rosterIndexNumber,
       flags: existingRecord.flags,
-      markedAt: (existingRecord.markedAt ?? new Date()).toISOString(),
-      message: `You are already marked ${existingRecord.status} for ${classroom?.courseCode ?? "this session"}.`,
+      markedAt: (existingRecord.markedAt ?? existingRecord.createdAt).toISOString(),
+      message: `You are already marked ${existingRecord.status} for ${matchedSession.courseCode}.`,
     });
     return;
   }
 
   const flags: string[] = [];
   let distanceM: number | null = null;
-  if (!matchedSession.locationSkipped && matchedSession.locationLat && parsed.data.latitude != null) {
-    const lat1 = parseFloat(matchedSession.locationLat);
-    const lng1 = parseFloat(matchedSession.locationLng || "0");
+  if (
+    !matchedSession.locationSkipped &&
+    matchedSession.locationLat &&
+    parsed.data.latitude != null &&
+    parsed.data.longitude != null
+  ) {
+    const lat1 = Number(matchedSession.locationLat);
+    const lng1 = Number(matchedSession.locationLng ?? "0");
     const lat2 = parsed.data.latitude;
-    const lng2 = parsed.data.longitude || 0;
+    const lng2 = parsed.data.longitude;
     const dLat = (lat2 - lat1) * (Math.PI / 180);
     const dLng = (lng2 - lng1) * (Math.PI / 180);
     const a =
-      Math.sin(dLat / 2) * Math.sin(dLat / 2) +
+      Math.sin(dLat / 2) ** 2 +
       Math.cos(lat1 * (Math.PI / 180)) *
         Math.cos(lat2 * (Math.PI / 180)) *
-        Math.sin(dLng / 2) *
-        Math.sin(dLng / 2);
+        Math.sin(dLng / 2) ** 2;
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     distanceM = Math.round(6371e3 * c);
-    if (distanceM > matchedSession.radiusM) {
-      flags.push("GEO_OUTSIDE");
-    }
+    if (distanceM > matchedSession.radiusM) flags.push("GEO_OUTSIDE");
   }
 
   if (
@@ -956,65 +2776,134 @@ router.post("/v1/checkin/manual", (req, res): void => {
     flags.push("LATE");
   }
 
-  const nonLateFlags = flags.filter(f => f !== "LATE");
-  const manualStatus: StoredRecord["status"] = nonLateFlags.length > 0 ? "needs_review" : flags.includes("LATE") ? "late" : "present";
+  const nonLateFlags = flags.filter((flag) => flag !== "LATE");
+  const manualStatus =
+    nonLateFlags.length > 0 ? "needs_review" : flags.includes("LATE") ? "late" : "present";
   const now = new Date();
   const baseNote = parsed.data.note?.trim()
     ? `Self-reported via session code (${parsed.data.note.trim()})`
     : "Self-reported via session code";
 
-  if (existingRecord) {
-    existingRecord.status = manualStatus;
-    existingRecord.markedAt = now;
-    existingRecord.flags = flags;
-    existingRecord.note = baseNote;
-    existingRecord.distanceM = distanceM;
-    existingRecord.accuracyM = parsed.data.accuracy_m ?? null;
-  } else {
-    memoryStore.records.push({
-      id: randomUUID(),
-      sessionId: matchedSession.id,
-      rosterStudentId: rosterStudent.id,
-      status: manualStatus,
-      markedAt: now,
-      flags,
-      note: baseNote,
-      faceScore: null,
-      distanceM,
-      accuracyM: parsed.data.accuracy_m ?? null,
-      photoKey: null,
-      markedManually: false,
-      reviewedBy: null,
-      reviewedAt: null,
-      createdAt: now,
+  const result = await db.transaction(async (tx) => {
+    const [currentSession] = await tx
+      .select({ status: attendanceSessionsTable.status })
+      .from(attendanceSessionsTable)
+      .where(eq(attendanceSessionsTable.id, matchedSession.sessionId))
+      .for("update");
+    if (!currentSession || currentSession.status !== "open") {
+      return { kind: "session_closed" as const };
+    }
+
+    const [record] = await tx
+      .insert(attendanceRecordsTable)
+      .values({
+        sessionId: matchedSession.sessionId,
+        rosterStudentId: matchedSession.rosterStudentId,
+        status: manualStatus,
+        markedAt: now,
+        flags,
+        note: baseNote,
+        distanceM,
+        accuracyM:
+          parsed.data.accuracy_m == null
+            ? null
+            : Math.round(parsed.data.accuracy_m),
+        markedManually: false,
+      })
+      .onConflictDoNothing({
+        target: [
+          attendanceRecordsTable.sessionId,
+          attendanceRecordsTable.rosterStudentId,
+        ],
+      })
+      .returning();
+    if (!record) {
+      const [racedRecord] = await tx
+        .select()
+        .from(attendanceRecordsTable)
+        .where(
+          and(
+            eq(attendanceRecordsTable.sessionId, matchedSession.sessionId),
+            eq(attendanceRecordsTable.rosterStudentId, matchedSession.rosterStudentId),
+          ),
+        )
+        .limit(1);
+      if (!racedRecord) throw new Error("Attendance record could not be persisted.");
+      return { kind: "already_recorded" as const, record: racedRecord };
+    }
+
+    await tx.insert(attendanceAuditTable).values({
+      actorUserId: currentStudent.id,
+      entityType: "attendance_record",
+      entityId: record.id,
+      action: "student_manual_checkin",
+      details: {
+        sessionId: matchedSession.sessionId,
+        status: manualStatus,
+        flags,
+      },
     });
+    return { kind: "recorded" as const };
+  });
+
+  if (result.kind === "session_closed") {
+    res.status(409).json({
+      error: {
+        code: "SESSION_CLOSED",
+        message: "This session has closed. New check-ins cannot be accepted.",
+      },
+    });
+    return;
+  }
+  if (result.kind === "already_recorded") {
+    res.json({
+      success: true,
+      alreadyCheckedIn: true,
+      status: result.record.status,
+      courseCode: matchedSession.courseCode,
+      courseTitle: matchedSession.courseTitle,
+      topic: matchedSession.topic,
+      venue: matchedSession.venue,
+      studentName: matchedSession.rosterFullName,
+      indexNumber: matchedSession.rosterIndexNumber,
+      flags: result.record.flags,
+      markedAt: (result.record.markedAt ?? result.record.createdAt).toISOString(),
+      message: `You are already marked ${result.record.status} for ${matchedSession.courseCode}.`,
+    });
+    return;
   }
 
   memoryStore.addSystemLog({
     level: "info",
     category: "checkin",
-    message: `Student ${rosterStudent.indexNumber} self-reported ${manualStatus} for ${classroom?.courseCode ?? matchedSession.id}`,
-    details: { sessionId: matchedSession.id, indexNumber: rosterStudent.indexNumber, status: manualStatus, flags },
+    message: `Student ${matchedSession.rosterIndexNumber} self-reported ${manualStatus} for ${matchedSession.courseCode}`,
+    details: {
+      sessionId: matchedSession.sessionId,
+      indexNumber: matchedSession.rosterIndexNumber,
+      status: manualStatus,
+      flags,
+    },
   });
 
+  publishSessionLiveUpdate(matchedSession.sessionId);
   res.json({
     success: true,
     alreadyCheckedIn: false,
     status: manualStatus,
-    courseCode: classroom?.courseCode ?? "Course",
-    courseTitle: classroom?.courseTitle ?? "Session",
+    courseCode: matchedSession.courseCode,
+    courseTitle: matchedSession.courseTitle,
     topic: matchedSession.topic,
     venue: matchedSession.venue,
-    studentName: rosterStudent.fullName,
-    indexNumber: rosterStudent.indexNumber,
+    studentName: matchedSession.rosterFullName,
+    indexNumber: matchedSession.rosterIndexNumber,
     flags,
     markedAt: now.toISOString(),
     message:
       manualStatus === "present"
         ? `Marked present at ${now.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })}.`
         : manualStatus === "late"
-        ? `Marked late arrival at ${now.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })} — recorded as late.`
-        : "Attendance recorded and sent to your lecturer for review.",
+          ? `Marked late arrival at ${now.toLocaleTimeString("en-GH", { hour: "2-digit", minute: "2-digit" })} — recorded as late.`
+          : "Attendance recorded and sent to your lecturer for review.",
   });
 });
 
@@ -1022,30 +2911,55 @@ router.post("/v1/checkin/manual", (req, res): void => {
 // S9: Student Attendance History (PDF §6.2)
 // ---------------------------------------------------------------------------
 
-router.get("/v1/me/attendance", (req, res): void => {
-  const indexQuery = (req.query.indexNumber as string | undefined)?.trim().toUpperCase() || "5231001";
-  const rosterEntries = memoryStore.roster.filter((r) => r.indexNumber.toUpperCase() === indexQuery);
-  const rosterIds = new Set(rosterEntries.map((r) => r.id));
-
-  const records = memoryStore.records
-    .filter((r) => rosterIds.has(r.rosterStudentId))
-    .map((r) => {
-      const session = memoryStore.sessions.find((s) => s.id === r.sessionId);
-      const classroom = session ? memoryStore.classes.find((c) => c.id === session.classId) : null;
-      return {
-        id: r.id,
-        courseCode: classroom?.courseCode ?? "Course",
-        courseTitle: classroom?.courseTitle ?? "Title",
-        topic: session?.topic ?? "Lecture Session",
-        date: session?.startsAt.toISOString() ?? r.createdAt.toISOString(),
-        status: r.status,
-        markedAt: r.markedAt ? r.markedAt.toISOString() : null,
-      };
+router.get("/v1/me/attendance", async (req, res): Promise<void> => {
+  const currentStudent = getAuthenticatedStudent(req, res);
+  if (!currentStudent) return;
+  const indexQuery = currentStudent.indexNumber.toUpperCase();
+  const rows = await db
+    .select({
+      id: attendanceRecordsTable.id,
+      status: attendanceRecordsTable.status,
+      markedAt: attendanceRecordsTable.markedAt,
+      startsAt: attendanceSessionsTable.startsAt,
+      topic: attendanceSessionsTable.topic,
+      courseCode: attendanceClassesTable.courseCode,
+      courseTitle: attendanceClassesTable.courseTitle,
     })
-    .sort((a, b) =>
-      new Date(b.markedAt ?? b.date).getTime() -
-      new Date(a.markedAt ?? a.date).getTime(),
+    .from(studentClassesTable)
+    .innerJoin(
+      attendanceRecordsTable,
+      eq(studentClassesTable.rosterStudentId, attendanceRecordsTable.rosterStudentId),
+    )
+    .innerJoin(
+      attendanceSessionsTable,
+      eq(attendanceRecordsTable.sessionId, attendanceSessionsTable.id),
+    )
+    .innerJoin(
+      attendanceClassesTable,
+      eq(attendanceSessionsTable.classId, attendanceClassesTable.id),
+    )
+    .where(
+      and(
+        eq(studentClassesTable.studentId, currentStudent.id),
+        isNull(studentClassesTable.removedAt),
+        matchesStudentDepartmentSql(currentStudent.department!),
+      ),
     );
+  const records = rows
+    .sort(
+      (a, b) =>
+        (b.markedAt ?? b.startsAt).getTime() -
+        (a.markedAt ?? a.startsAt).getTime(),
+    )
+    .map((record) => ({
+      id: record.id,
+      courseCode: record.courseCode,
+      courseTitle: record.courseTitle,
+      topic: record.topic || "Lecture Session",
+      date: record.startsAt.toISOString(),
+      status: record.status,
+      markedAt: record.markedAt?.toISOString() ?? null,
+    }));
 
   const totalSessions = records.length;
   const attendedCount = records.filter((r) => r.status === "present" || r.status === "late").length;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/student_models.dart';
 import '../services/api_service.dart';
@@ -21,7 +22,8 @@ class S9HistoryScreen extends StatefulWidget {
   State<S9HistoryScreen> createState() => _S9HistoryScreenState();
 }
 
-class _S9HistoryScreenState extends State<S9HistoryScreen> {
+class _S9HistoryScreenState extends State<S9HistoryScreen>
+    with WidgetsBindingObserver {
   int _percentage = 0;
   int _totalSessions = 0;
   int _attendedCount = 0;
@@ -30,6 +32,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen> {
   String _recordPeriod = 'All time';
   bool _isLoading = true;
   String? _loadError;
+  Timer? _refreshTimer;
 
   List<AttendanceHistoryRecord> get _filteredRecords {
     final now = DateTime.now();
@@ -49,16 +52,37 @@ class _S9HistoryScreenState extends State<S9HistoryScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadHistory();
+    _refreshTimer = Timer.periodic(
+      const Duration(seconds: 30),
+      (_) => _loadHistory(showLoading: false),
+    );
   }
 
-  void _loadHistory() async {
-    setState(() {
-      _isLoading = true;
-      _loadError = null;
-    });
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _refreshTimer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _loadHistory(showLoading: false);
+    }
+  }
+
+  Future<void> _loadHistory({bool showLoading = true}) async {
+    if (showLoading) {
+      setState(() {
+        _isLoading = true;
+        _loadError = null;
+      });
+    }
     try {
-      final data = await widget.api.getAttendanceHistory(widget.studentIndex);
+      final data = await widget.api.getAttendanceHistory();
       final rawList = data['records'] as List? ?? [];
       final records =
           rawList.map((r) => AttendanceHistoryRecord.fromJson(r)).toList();
@@ -78,10 +102,14 @@ class _S9HistoryScreenState extends State<S9HistoryScreen> {
             attended is int ? attended : (attended as double).round();
         _percentage = pct;
         _threshold = (data['thresholdPercentage'] ?? 75) as int;
-        _isLoading = false;
+        if (showLoading) _isLoading = false;
       });
     } catch (e) {
       if (!mounted) return;
+      if (!showLoading) {
+        debugPrint('Background attendance history refresh failed: $e');
+        return;
+      }
       setState(() {
         _isLoading = false;
         _loadError = e.toString().replaceAll('Exception: ', '');
@@ -124,13 +152,13 @@ class _S9HistoryScreenState extends State<S9HistoryScreen> {
                         title: 'Attendance history could not load',
                         message: _loadError!,
                         actionLabel: 'Try Again',
-                        onAction: _loadHistory,
+                        onAction: () => _loadHistory(),
                       ),
                     ),
                   )
                 : RefreshIndicator(
                     color: kAppGreen,
-                    onRefresh: () async => _loadHistory(),
+                    onRefresh: _loadHistory,
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(20, 12, 20, 110),
                       children: [
@@ -433,7 +461,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen> {
                   ),
       ),
       bottomNavigationBar: FloatingPillNav(
-        currentIndex: 3,
+        currentIndex: 2,
         onTap: widget.onTabChanged,
       ),
     );

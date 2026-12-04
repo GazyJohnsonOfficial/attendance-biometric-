@@ -6,6 +6,9 @@ import '../widgets/error_result.dart';
 import 'forgot_password_screen.dart';
 import 's2_register_screen.dart';
 import 's4_my_classes_screen.dart';
+import 'phone_setup_screen.dart';
+import 's3_face_capture_screen.dart';
+import 'department_setup_screen.dart';
 
 class S1LoginScreen extends StatefulWidget {
   final ApiService api;
@@ -20,7 +23,7 @@ class _S1LoginScreenState extends State<S1LoginScreen>
   final _indexController = TextEditingController();
   final _passwordController = TextEditingController();
   bool _obscurePassword = true;
-  bool _rememberMe = false;
+  bool _rememberMe = true;
   bool _isLoading = false;
   final LocalAuthentication _localAuth = LocalAuthentication();
   bool _canCheckBiometrics = false;
@@ -103,9 +106,39 @@ class _S1LoginScreenState extends State<S1LoginScreen>
     });
 
     try {
-      final user =
-          await widget.api.login(indexOrEmail: index, password: password);
+      final user = await widget.api.login(
+        indexOrEmail: index,
+        password: password,
+        rememberMe: _rememberMe,
+      );
       if (!mounted) return;
+      if (!user.departmentActive) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => DepartmentSetupScreen(api: widget.api, user: user),
+          ),
+        );
+        return;
+      }
+      if (user.phone?.trim().isNotEmpty != true) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => PhoneSetupScreen(api: widget.api, user: user),
+          ),
+        );
+        return;
+      }
+      if (!user.faceEnrolled && user.biometricConsentActive) {
+        Navigator.pushReplacement(
+          context,
+          MaterialPageRoute(
+            builder: (_) => S3FaceCaptureScreen(api: widget.api, user: user),
+          ),
+        );
+        return;
+      }
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(
@@ -161,7 +194,7 @@ class _S1LoginScreenState extends State<S1LoginScreen>
                         const SizedBox(height: 18),
                         Center(
                           child: Image.asset(
-                            'assets/images/attendiq_logo.png',
+                            'assets/images/rollcallgo_logo.png',
                             key: const ValueKey('login-logo'),
                             width: 42,
                             height: 50,
@@ -174,10 +207,6 @@ class _S1LoginScreenState extends State<S1LoginScreen>
                           subtitle:
                               'Sign in with your student account to continue.',
                         ),
-                        const SizedBox(height: 26),
-                        const AuthSocialButtons(),
-                        const SizedBox(height: 20),
-                        const AuthDivider(),
                         const SizedBox(height: 22),
                         AuthCard(
                           child: Column(
@@ -274,7 +303,8 @@ class _S1LoginScreenState extends State<S1LoginScreen>
                                         context,
                                         MaterialPageRoute(
                                             builder: (_) =>
-                                                const ForgotPasswordScreen()),
+                                                ForgotPasswordScreen(
+                                                    api: widget.api)),
                                       );
                                     },
                                     child: const Text(

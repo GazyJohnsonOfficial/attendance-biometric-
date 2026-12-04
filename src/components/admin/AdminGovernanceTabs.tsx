@@ -5,8 +5,8 @@ import {
   Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from 'recharts';
 import {
-  Bell, Check, CheckCircle2, Database, Download, FileText, History, Lock, Megaphone,
-  Save, Search, ShieldCheck, Trash2, Users, X,
+  Bell, Check, CheckCircle2, Database, Download, FileText, History, Lock, Megaphone, RefreshCw,
+  Save, Search, ShieldCheck, Users, X,
 } from 'lucide-react';
 import { customFetch } from '@/api-client-react/custom-fetch';
 import { downloadApiFile } from '@/lib/lecturerApi';
@@ -14,71 +14,125 @@ import { useToast } from '@/hooks/use-toast';
 
 type RequireReauthFn = (label: string, onVerified: (reauthToken: string) => void | Promise<void>) => void;
 
+type AggregateDepartmentRow = {
+  department: string;
+  classesCount: number;
+  sessionsHeld: number;
+  avgAttendancePct: number;
+  adoptionPct: number;
+  disputesOpen: number;
+  disputesResolved: number;
+};
+
+type AggregateReportData = {
+  generatedAt: string;
+  overallAvgAttendancePct: number;
+  totalSessionsHeld: number;
+  totalOpenDisputes: number;
+  totalResolvedDisputes: number;
+  byDepartment: AggregateDepartmentRow[];
+};
+
 export function AdminReportsTab({ requireReauth }: { requireReauth: RequireReauthFn }) {
   const { toast } = useToast();
   const reportsQuery = useQuery({
     queryKey: ['admin-reports'],
-    queryFn: () => customFetch<any>('/api/admin/reports'),
+    queryFn: () => customFetch<AggregateReportData>('/api/admin/reports'),
   });
 
   const data = reportsQuery.data;
   const rows = data?.byDepartment ?? [];
 
   const exportAggregatePdf = () => {
+    if (!data) return;
     const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
     doc.setFontSize(16);
     doc.text('Institutional Aggregate Attendance Report', 40, 50);
     doc.setFontSize(10);
-    doc.text(`Generated: ${new Date().toLocaleString()} · Aggregate totals only (No Student PII)`, 40, 70);
-    doc.text(
-      `Institution Average: ${data?.overallAvgAttendancePct ?? 0}% | Sessions Held: ${data?.totalSessionsHeld ?? 0} | Open Disputes: ${data?.totalOpenDisputes ?? 0}`,
-      40,
-      90,
+    doc.text(`Generated: ${new Date(data.generatedAt).toLocaleString()} · Aggregate totals only (No Student PII)`, 40, 70);
+    const summaryLines = doc.splitTextToSize(
+      `Institution Average: ${data.overallAvgAttendancePct}% | Sessions Held: ${data.totalSessionsHeld} | Open / Resolved Disputes: ${data.totalOpenDisputes} / ${data.totalResolvedDisputes}`,
+      doc.internal.pageSize.getWidth() - 80,
     );
+    doc.text(summaryLines, 40, 90);
 
-    let y = 130;
-    doc.setFont('helvetica', 'bold');
-    doc.text('Department', 40, y);
-    doc.text('Classes', 220, y);
-    doc.text('Sessions', 280, y);
-    doc.text('Avg %', 350, y);
-    doc.text('Adoption %', 410, y);
-    doc.text('Disputes (O/R)', 490, y);
-    doc.setFont('helvetica', 'normal');
+    const drawTableHeader = (y: number) => {
+      doc.setFont('helvetica', 'bold');
+      doc.text('Department', 40, y);
+      doc.text('Classes', 220, y);
+      doc.text('Sessions Held', 280, y);
+      doc.text('Avg %', 370, y);
+      doc.text('Adoption %', 420, y);
+      doc.text('Disputes (O/R)', 490, y);
+      doc.setFont('helvetica', 'normal');
+    };
+    let y = 110 + summaryLines.length * 12;
+    drawTableHeader(y);
     y += 18;
 
     for (const d of rows) {
+      if (y > doc.internal.pageSize.getHeight() - 40) {
+        doc.addPage();
+        y = 40;
+        drawTableHeader(y);
+        y += 18;
+      }
       doc.text(String(d.department).slice(0, 26), 40, y);
       doc.text(String(d.classesCount), 220, y);
       doc.text(String(d.sessionsHeld), 280, y);
-      doc.text(`${d.avgAttendancePct}%`, 350, y);
-      doc.text(`${d.adoptionPct}%`, 410, y);
+      doc.text(`${d.avgAttendancePct}%`, 370, y);
+      doc.text(`${d.adoptionPct}%`, 420, y);
       doc.text(`${d.disputesOpen} / ${d.disputesResolved}`, 490, y);
       y += 20;
     }
 
     doc.save('institutional-aggregate-report.pdf');
-    toast({ title: 'Aggregate PDF exported', description: 'Zero student names or personal photos included.' });
+    toast({ title: 'Aggregate PDF exported', description: 'Aggregate totals only; no student details are included.' });
   };
+
+  const retryButton = (
+    <button
+      type="button"
+      onClick={() => void reportsQuery.refetch()}
+      className="btn btn-outline ml-2 !px-3 !py-1.5 !text-xs"
+    >
+      Retry
+    </button>
+  );
 
   return (
     <div className="space-y-6" data-testid="section-admin-reports">
+      {reportsQuery.isLoading && !data && (
+        <div className="rounded-lg border bg-card px-4 py-3 text-sm text-muted-foreground" role="status">
+          Loading aggregate attendance reports…
+        </div>
+      )}
+      {reportsQuery.isError && !data && (
+        <div className="rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive" role="alert">
+          Could not load aggregate reports. {retryButton}
+        </div>
+      )}
+      {reportsQuery.isError && data && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+          The latest refresh failed. Showing the most recently loaded report. {retryButton}
+        </div>
+      )}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
         <div className="surface p-5">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Overall Attendance</div>
-          <div className="mt-2 font-serif text-3xl font-extrabold">{data?.overallAvgAttendancePct ?? 0}%</div>
+          <div className="mt-2 font-serif text-3xl font-extrabold">{data ? `${data.overallAvgAttendancePct}%` : '—'}</div>
         </div>
         <div className="surface p-5">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Sessions Held</div>
-          <div className="mt-2 font-serif text-3xl font-extrabold">{data?.totalSessionsHeld ?? 0}</div>
+          <div className="mt-2 font-serif text-3xl font-extrabold">{data?.totalSessionsHeld ?? '—'}</div>
         </div>
         <div className="surface p-5">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Open Disputes</div>
-          <div className="mt-2 font-serif text-3xl font-extrabold text-amber-700">{data?.totalOpenDisputes ?? 0}</div>
+          <div className="mt-2 font-serif text-3xl font-extrabold text-amber-700">{data?.totalOpenDisputes ?? '—'}</div>
         </div>
         <div className="surface p-5">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Resolved Disputes</div>
-          <div className="mt-2 font-serif text-3xl font-extrabold text-emerald-700">{data?.totalResolvedDisputes ?? 0}</div>
+          <div className="mt-2 font-serif text-3xl font-extrabold text-emerald-700">{data?.totalResolvedDisputes ?? '—'}</div>
         </div>
       </div>
 
@@ -86,11 +140,26 @@ export function AdminReportsTab({ requireReauth }: { requireReauth: RequireReaut
         <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
           <div>
             <h2 className="font-serif text-lg font-bold">Institution &amp; Department Usage, Adoption &amp; Attendance</h2>
-            <p className="text-xs text-muted-foreground">Aggregate metrics only. Exports require administrator re-authentication.</p>
+            <p className="text-xs text-muted-foreground">
+              Attendance is present, late, or excused check-ins divided by expected students in closed or finalized sessions.
+              Lecturer adoption is the share of verified, active lecturers with at least one active class.
+              Exports contain aggregate metrics only and require administrator re-authentication.
+            </p>
           </div>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
+              onClick={() => void reportsQuery.refetch()}
+              disabled={reportsQuery.isFetching}
+              className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
+              aria-label="Refresh aggregate reports"
+            >
+              <RefreshCw size={13} className={reportsQuery.isFetching ? 'animate-spin' : ''} />
+              Refresh
+            </button>
+            <button
+              type="button"
+              disabled={!data}
               onClick={() =>
                 requireReauth('Export Aggregate Excel Report (.xlsx)', async (reauthToken) => {
                   await downloadApiFile('/api/admin/reports/export?format=xlsx', 'institutional-aggregate-report.xlsx', {
@@ -99,13 +168,14 @@ export function AdminReportsTab({ requireReauth }: { requireReauth: RequireReaut
                   toast({ title: 'Excel report downloaded' });
                 })
               }
-              className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
+              className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0 disabled:opacity-50"
               data-testid="button-export-reports-xlsx"
             >
               <Download size={13} /> Excel (.xlsx)
             </button>
             <button
               type="button"
+              disabled={!data}
               onClick={() =>
                 requireReauth('Export Aggregate CSV Report', async (reauthToken) => {
                   await downloadApiFile('/api/admin/reports/export?format=csv', 'institutional-aggregate-report.csv', {
@@ -114,14 +184,15 @@ export function AdminReportsTab({ requireReauth }: { requireReauth: RequireReaut
                   toast({ title: 'CSV report downloaded' });
                 })
               }
-              className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
+              className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0 disabled:opacity-50"
             >
               <Download size={13} /> CSV
             </button>
             <button
               type="button"
+              disabled={!data}
               onClick={() => requireReauth('Export Aggregate PDF Report', exportAggregatePdf)}
-              className="btn btn-primary !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
+              className="btn btn-primary !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0 disabled:opacity-50"
               data-testid="button-export-reports-pdf"
             >
               <FileText size={13} /> PDF Report
@@ -130,18 +201,29 @@ export function AdminReportsTab({ requireReauth }: { requireReauth: RequireReaut
         </div>
 
         <div className="mt-5 h-72 w-full">
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={rows}>
-              <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
-              <XAxis dataKey="department" tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} />
-              <Tooltip />
-              <Legend />
-              <Bar dataKey="avgAttendancePct" name="Avg Attendance %" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="adoptionPct" name="Lecturer Adoption %" fill="#0d9488" radius={[4, 4, 0, 0]} />
-              <Bar dataKey="sessionsHeld" name="Sessions Held" fill="#f59e0b" radius={[4, 4, 0, 0]} />
-            </BarChart>
-          </ResponsiveContainer>
+          {!data ? (
+            <div className="grid h-full place-items-center text-sm text-muted-foreground">
+              {reportsQuery.isError ? 'Report chart is unavailable.' : 'Waiting for report data…'}
+            </div>
+          ) : rows.length === 0 ? (
+            <div className="grid h-full place-items-center text-sm text-muted-foreground">
+              No active departments are available for reporting.
+            </div>
+          ) : (
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={rows}>
+                <CartesianGrid strokeDasharray="3 3" opacity={0.3} />
+                <XAxis dataKey="department" tick={{ fontSize: 11 }} />
+                <YAxis yAxisId="percent" domain={[0, 100]} tick={{ fontSize: 11 }} tickFormatter={(value) => `${value}%`} />
+                <YAxis yAxisId="sessions" orientation="right" allowDecimals={false} tick={{ fontSize: 11 }} />
+                <Tooltip />
+                <Legend />
+                <Bar yAxisId="percent" dataKey="avgAttendancePct" name="Avg Attendance %" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
+                <Bar yAxisId="percent" dataKey="adoptionPct" name="Lecturer Adoption %" fill="#0d9488" radius={[4, 4, 0, 0]} />
+                <Bar yAxisId="sessions" dataKey="sessionsHeld" name="Sessions Held" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
         </div>
 
         <div className="mt-6 overflow-x-auto border-t pt-4">
@@ -150,14 +232,32 @@ export function AdminReportsTab({ requireReauth }: { requireReauth: RequireReaut
               <tr>
                 <th className="px-4 py-2.5">Department</th>
                 <th className="px-4 py-2.5">Classes</th>
-                <th className="px-4 py-2.5">Sessions</th>
+                <th className="px-4 py-2.5">Sessions Held</th>
                 <th className="px-4 py-2.5">Avg Attendance</th>
                 <th className="px-4 py-2.5">Lecturer Adoption</th>
                 <th className="px-4 py-2.5">Disputes (Open / Resolved)</th>
               </tr>
             </thead>
             <tbody className="divide-y tabular-nums">
-              {rows.map((d: any) => (
+              {reportsQuery.isLoading && !data ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground" role="status">
+                    Loading department summaries…
+                  </td>
+                </tr>
+              ) : reportsQuery.isError && !data ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-destructive" role="alert">
+                    Report rows are unavailable. {retryButton}
+                  </td>
+                </tr>
+              ) : rows.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="px-4 py-8 text-center text-muted-foreground">
+                    No active departments are available for reporting.
+                  </td>
+                </tr>
+              ) : rows.map((d) => (
                 <tr key={d.department}>
                   <td className="px-4 py-3 font-semibold">{d.department}</td>
                   <td className="px-4 py-3 font-mono">{d.classesCount}</td>
@@ -190,14 +290,17 @@ export function AdminSettingsTab({
   const settingsQuery = useQuery({
     queryKey: ['admin-settings'],
     queryFn: () => customFetch<any>('/api/admin/settings'),
+    retry: false,
   });
   const dataRequestsQuery = useQuery({
     queryKey: ['admin-data-requests'],
     queryFn: () => customFetch<any[]>('/api/admin/data-requests'),
+    retry: false,
   });
   const announcementsQuery = useQuery({
     queryKey: ['admin-announcements'],
     queryFn: () => customFetch<any[]>('/api/admin/announcements'),
+    retry: false,
   });
 
   const [form, setForm] = useState<any>(null);
@@ -248,19 +351,15 @@ export function AdminSettingsTab({
     },
   });
 
-  const purgeMutation = useMutation({
-    mutationFn: () => customFetch<any>('/api/admin/purge/run', { method: 'POST' }),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: ['admin-audit'] });
-      toast({ title: 'Photo retention purge completed & logged' });
-    },
-  });
-
   const dataReqDecisionMutation = useMutation({
-    mutationFn: ({ id, decision }: { id: string; decision: 'fulfilled' | 'rejected' }) =>
+    mutationFn: ({ id, decision, reauthToken }: {
+      id: string;
+      decision: 'fulfilled' | 'rejected';
+      reauthToken: string;
+    }) =>
       customFetch(`/api/admin/data-requests/${id}/decide`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Reauth': reauthToken },
         body: JSON.stringify({ decision }),
       }),
     onSuccess: () => {
@@ -268,25 +367,69 @@ export function AdminSettingsTab({
       qc.invalidateQueries({ queryKey: ['admin-audit'] });
       toast({ title: 'Privacy data request updated' });
     },
+    onError: (err) => {
+      toast({ title: 'Could not update privacy request', description: err instanceof Error ? err.message : '', variant: 'destructive' });
+    },
   });
 
   const sendAnnouncementMutation = useMutation({
-    mutationFn: (payload: { audience: 'all_lecturers' | 'all_students'; title: string; message: string }) =>
-      customFetch('/api/admin/announcements', {
+    mutationFn: ({ payload, reauthToken }: {
+      payload: { audience: 'all_lecturers' | 'all_students'; title: string; message: string };
+      reauthToken: string;
+    }) =>
+      customFetch<{
+        emailDeliveryStatus: string;
+        emailSentCount: number;
+        emailFailedCount: number;
+        emailDeliveryError?: string;
+      }>('/api/admin/announcements', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Reauth': reauthToken },
         body: JSON.stringify(payload),
       }),
-    onSuccess: () => {
+    onSuccess: (result) => {
       qc.invalidateQueries({ queryKey: ['admin-announcements'] });
       qc.invalidateQueries({ queryKey: ['admin-audit'] });
       setAnnTitle('');
       setAnnMessage('');
-      toast({ title: 'Announcement broadcast sent' });
+      toast({
+        title: 'Announcement posted in-app',
+        description:
+          result.emailDeliveryStatus === 'sent'
+            ? `Email sent to ${result.emailSentCount} recipients.`
+            : result.emailDeliveryError ??
+              `Email delivery status: ${result.emailDeliveryStatus} (${result.emailSentCount} sent, ${result.emailFailedCount} failed).`,
+      });
+    },
+    onError: (err) => {
+      toast({ title: 'Could not send announcement', description: err instanceof Error ? err.message : '', variant: 'destructive' });
     },
   });
 
-  if (!form) return <div className="p-8 text-xs text-muted-foreground">Loading policy configuration…</div>;
+  if (settingsQuery.isError && !form) {
+    return (
+      <div className="rounded-lg border border-destructive/30 bg-destructive/5 p-5 text-sm" role="alert">
+        <p className="font-semibold text-destructive">Could not load policy configuration.</p>
+        <p className="mt-1 text-muted-foreground">
+          Your administrator session may have expired, or the server may be unavailable.
+        </p>
+        <button
+          type="button"
+          onClick={() => void settingsQuery.refetch()}
+          className="btn btn-outline mt-3 !px-3 !py-1.5 !text-xs"
+        >
+          Retry
+        </button>
+      </div>
+    );
+  }
+  if (settingsQuery.isPending || !form) {
+    return (
+      <div className="p-8 text-xs text-muted-foreground" role="status">
+        Loading policy configuration…
+      </div>
+    );
+  }
 
   const handleSave = (e: FormEvent) => {
     e.preventDefault();
@@ -311,6 +454,7 @@ export function AdminSettingsTab({
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean),
+      allowPersonalStaffEmails: Boolean(form.allowPersonalStaffEmails),
       apiRateLimitPerMin: Number(form.apiRateLimitPerMin),
       ipAllowList: String(form.ipAllowListText)
         .split(',')
@@ -335,13 +479,21 @@ export function AdminSettingsTab({
 
   return (
     <div className="space-y-6" data-testid="section-admin-settings">
+      {settingsQuery.isError && (
+        <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" role="status">
+          The latest policy refresh failed. Showing the last loaded settings.{' '}
+          <button type="button" onClick={() => void settingsQuery.refetch()} className="underline">
+            Retry
+          </button>
+        </div>
+      )}
       <form onSubmit={handleSave} className="surface space-y-6 p-6">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-4">
           <div>
             <div className="eyebrow">Institutional Policy Engine</div>
             <h2 className="mt-1 font-serif text-lg font-bold">Defaults, Face Thresholds, Retention &amp; Templates</h2>
             <p className="text-xs text-muted-foreground">
-              Changes require re-authentication. Lowering any attendance, geofence, or face-match threshold triggers two-person approval.
+              Changes require re-authentication. Security-weakening changes (such as larger geofences, static codes, longer sessions, or lower thresholds) require a second administrator's approval.
             </p>
           </div>
           {isSuperAdmin && (
@@ -505,40 +657,48 @@ export function AdminSettingsTab({
           </label>
           <div className="flex items-end gap-2">
             <label className="block flex-1 text-xs font-semibold">
-              Purge schedule
+              Purge schedule (not active)
               <select
                 className="field mt-1.5"
                 value={form.purgeSchedule}
-                onChange={(e) => setForm({ ...form, purgeSchedule: e.target.value })}
-                disabled={!isSuperAdmin}
+                disabled
               >
                 <option value="weekly">Weekly</option>
                 <option value="monthly">Monthly</option>
                 <option value="end_of_semester">End of Semester</option>
               </select>
             </label>
-            {isSuperAdmin && (
-              <button
-                type="button"
-                onClick={() => purgeMutation.mutate()}
-                className="btn btn-outline !py-2 !text-xs whitespace-nowrap shrink-0"
-              >
-                <Trash2 size={13} /> Run Purge
-              </button>
-            )}
           </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2 lg:col-span-3">
+            Retention values are saved as policy only. Photo deletion is not connected yet, so no images are removed automatically or by this page.
+          </p>
         </div>
 
         {/* Staff Email Domains, Rate Limits & Versioned Consent / Privacy */}
         <div className="grid gap-4 border-t pt-5 sm:grid-cols-2">
           <label className="block text-xs font-semibold">
-            Allowed staff email domains (comma-separated)
+            Approved institutional email domains (comma-separated)
             <input
               className="field mt-1.5 font-mono"
               value={form.allowedStaffDomainsText}
               onChange={(e) => setForm({ ...form, allowedStaffDomainsText: e.target.value })}
               disabled={!isSuperAdmin}
             />
+          </label>
+          <label className="flex items-start gap-2 text-xs font-semibold">
+            <input
+              type="checkbox"
+              className="mt-1"
+              checked={Boolean(form.allowPersonalStaffEmails)}
+              onChange={(e) => setForm({ ...form, allowPersonalStaffEmails: e.target.checked })}
+              disabled={!isSuperAdmin}
+            />
+            <span>
+              Allow personal email addresses for lecturer signup
+              <span className="mt-1 block font-normal text-muted-foreground">
+                Email verification is still required. Turn this off to restrict signups to the approved domains above.
+              </span>
+            </span>
           </label>
           <label className="block text-xs font-semibold">
             API rate limit (requests / min)
@@ -629,9 +789,25 @@ export function AdminSettingsTab({
         <div className="surface overflow-hidden">
           <div className="border-b px-5 py-4">
             <h3 className="font-serif text-base font-bold">Data-Deletion &amp; Student Data-Access Requests</h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Actions update request status only; they do not export student data or erase records.
+            </p>
           </div>
           <div className="divide-y">
-            {(dataRequestsQuery.data ?? []).map((dr) => (
+            {dataRequestsQuery.isLoading ? (
+              <p className="px-5 py-4 text-xs text-muted-foreground" role="status">
+                Loading privacy requests…
+              </p>
+            ) : dataRequestsQuery.isError ? (
+              <div className="px-5 py-4 text-xs text-destructive" role="alert">
+                Could not load privacy requests.{' '}
+                <button type="button" onClick={() => void dataRequestsQuery.refetch()} className="underline">
+                  Retry
+                </button>
+              </div>
+            ) : (dataRequestsQuery.data ?? []).length === 0 ? (
+              <p className="px-5 py-4 text-xs text-muted-foreground">No privacy requests.</p>
+            ) : (dataRequestsQuery.data ?? []).map((dr) => (
               <div key={dr.id} className="flex items-center justify-between gap-3 px-5 py-4 text-xs">
                 <div>
                   <div className="font-semibold">
@@ -646,17 +822,27 @@ export function AdminSettingsTab({
                   <div className="flex gap-1.5">
                     <button
                       type="button"
-                      onClick={() => dataReqDecisionMutation.mutate({ id: dr.id, decision: 'fulfilled' })}
+                      onClick={() =>
+                        requireReauth('Review a student privacy request', (reauthToken) =>
+                          dataReqDecisionMutation.mutate({ id: dr.id, decision: 'fulfilled', reauthToken }),
+                        )
+                      }
                       className="btn btn-primary !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                      disabled={dataReqDecisionMutation.isPending}
                     >
-                      Fulfill
+                      Mark fulfilled
                     </button>
                     <button
                       type="button"
-                      onClick={() => dataReqDecisionMutation.mutate({ id: dr.id, decision: 'rejected' })}
+                      onClick={() =>
+                        requireReauth('Review a student privacy request', (reauthToken) =>
+                          dataReqDecisionMutation.mutate({ id: dr.id, decision: 'rejected', reauthToken }),
+                        )
+                      }
                       className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                      disabled={dataReqDecisionMutation.isPending}
                     >
-                      Reject
+                      Reject request
                     </button>
                   </div>
                 ) : (
@@ -672,18 +858,26 @@ export function AdminSettingsTab({
         <div className="surface p-5 space-y-4">
           <div className="border-b pb-3">
             <h3 className="flex items-center gap-2 font-serif text-base font-bold">
-              <Megaphone size={16} className="text-primary" /> Broadcast Announcements
+              <Megaphone size={16} className="text-primary" /> Institutional Announcement Log
             </h3>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Saved in the admin log only; email and push delivery are not connected.
+            </p>
           </div>
           <form
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
               if (!annTitle.trim() || !annMessage.trim()) return;
-              sendAnnouncementMutation.mutate({
-                audience: annAudience,
-                title: annTitle.trim(),
-                message: annMessage.trim(),
-              });
+              requireReauth('Save an institutional announcement', (reauthToken) =>
+                sendAnnouncementMutation.mutate({
+                  payload: {
+                    audience: annAudience,
+                    title: annTitle.trim(),
+                    message: annMessage.trim(),
+                  },
+                  reauthToken,
+                }),
+              );
             }}
             className="space-y-3"
           >
@@ -718,14 +912,28 @@ export function AdminSettingsTab({
               required
             />
             <div className="flex justify-end">
-              <button type="submit" className="btn btn-primary !text-xs whitespace-nowrap shrink-0">
-                <Bell size={13} /> Send Announcement
+              <button
+                type="submit"
+                className="btn btn-primary !text-xs whitespace-nowrap shrink-0"
+                disabled={!isSuperAdmin || sendAnnouncementMutation.isPending}
+              >
+                <Bell size={13} /> Save Announcement
               </button>
             </div>
           </form>
 
           <div className="divide-y border-t pt-3">
-            {(announcementsQuery.data ?? []).slice(0, 4).map((a) => (
+            {announcementsQuery.isLoading ? (
+              <p className="py-2.5 text-xs text-muted-foreground" role="status">
+                Loading announcements…
+              </p>
+            ) : announcementsQuery.isError ? (
+              <p className="py-2.5 text-xs text-destructive" role="alert">
+                Could not load announcement history.
+              </p>
+            ) : (announcementsQuery.data ?? []).length === 0 ? (
+              <p className="py-2.5 text-xs text-muted-foreground">No announcements yet.</p>
+            ) : (announcementsQuery.data ?? []).slice(0, 4).map((a) => (
               <div key={a.id} className="py-2.5 text-xs">
                 <div className="flex items-center justify-between font-semibold">
                   <span>{a.title}</span>
@@ -734,6 +942,14 @@ export function AdminSettingsTab({
                   </span>
                 </div>
                 <p className="mt-0.5 text-muted-foreground">{a.message}</p>
+                <p className="mt-1 text-[11px] text-muted-foreground">
+                  Email delivery: {a.emailDeliveryStatus ?? 'not recorded'}
+                  {typeof a.emailSentCount === 'number' && ` · ${a.emailSentCount} sent`}
+                  {typeof a.emailFailedCount === 'number' && ` · ${a.emailFailedCount} failed`}
+                </p>
+                {a.emailDeliveryError && (
+                  <p className="mt-1 text-[11px] text-destructive">{a.emailDeliveryError}</p>
+                )}
               </div>
             ))}
           </div>
@@ -745,9 +961,11 @@ export function AdminSettingsTab({
 
 export function AdminSecurityTab({
   isSuperAdmin,
+  adminEmail,
   requireReauth,
 }: {
   isSuperAdmin: boolean;
+  adminEmail: string;
   requireReauth: RequireReauthFn;
 }) {
   const { toast } = useToast();
@@ -755,7 +973,6 @@ export function AdminSecurityTab({
 
   const [auditSearch, setAuditSearch] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('');
-  const [coApproverEmail, setCoApproverEmail] = useState('co.admin@school.edu.gh');
 
   const securityQuery = useQuery({
     queryKey: ['admin-security-status'],
@@ -782,7 +999,7 @@ export function AdminSecurityTab({
       customFetch(`/api/admin/approvals/${id}/decide`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ decision, coApproverEmail }),
+        body: JSON.stringify({ decision }),
       }),
     onSuccess: (_data, vars) => {
       qc.invalidateQueries({ queryKey: ['admin-approvals'] });
@@ -840,7 +1057,7 @@ export function AdminSecurityTab({
         <div className="surface p-5">
           <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Active Admin Role</div>
           <div className="mt-2 font-serif text-xl font-bold">
-            {security?.currentRole === 'department_admin' ? 'Department Admin' : 'Super Admin'}
+            Super Admin
           </div>
           <div className="mt-1 text-xs text-muted-foreground">
             Scope: {security?.scopedDepartments ? security.scopedDepartments.join(', ') : 'All departments'}
@@ -893,14 +1110,10 @@ export function AdminSecurityTab({
               </h3>
               <p className="text-xs text-muted-foreground">Required for reassigning an index number or lowering security thresholds.</p>
             </div>
-            <input
-              className="field !py-1 !text-xs w-48 font-mono"
-              value={coApproverEmail}
-              onChange={(e) => setCoApproverEmail(e.target.value)}
-              aria-label="Co-approver administrator email"
-              title="Co-approver email"
-            />
           </div>
+          <p className="border-b px-5 py-3 text-xs text-muted-foreground">
+            Approval requires a second independent identity, which this single-admin system does not allow. You cannot approve your own request; you may reject it.
+          </p>
           <div className="divide-y">
             {approvals.length === 0 ? (
               <div className="p-6 text-xs text-muted-foreground">No two-person approvals queued.</div>
@@ -915,14 +1128,16 @@ export function AdminSecurityTab({
                   </div>
                   {a.status === 'pending' && isSuperAdmin ? (
                     <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() => decideApprovalMutation.mutate({ id: a.id, decision: 'approved' })}
-                        className="btn btn-primary !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
-                        data-testid={`button-approve-2pa-${a.id}`}
-                      >
-                        <Check size={12} /> Co-Approve
-                      </button>
+                      {a.requestedByEmail?.toLowerCase() !== adminEmail.toLowerCase() && (
+                        <button
+                          type="button"
+                          onClick={() => decideApprovalMutation.mutate({ id: a.id, decision: 'approved' })}
+                          className="btn btn-primary !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                          data-testid={`button-approve-2pa-${a.id}`}
+                        >
+                          <Check size={12} /> Co-Approve
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => decideApprovalMutation.mutate({ id: a.id, decision: 'rejected' })}

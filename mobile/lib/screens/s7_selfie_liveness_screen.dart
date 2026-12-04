@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:crypto/crypto.dart';
 import 'dart:math' as math;
@@ -7,11 +9,9 @@ import 'package:geolocator/geolocator.dart';
 import '../models/student_models.dart';
 import '../services/api_service.dart';
 import '../services/liveness_verifier.dart';
-import '../services/offline_queue_service.dart';
 import '../theme/app_design.dart';
 import '../widgets/error_result.dart';
 import 's8_result_screen.dart';
-import 's10_offline_queue_screen.dart';
 
 class S7SelfieLivenessScreen extends StatefulWidget {
   final ApiService api;
@@ -38,6 +38,8 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
   int _secondsLeft = 60;
   Timer? _timer;
   bool _isSubmitting = false;
+  bool _clientLivenessCompleted = false;
+  final List<Uint8List> _capturedFrames = [];
   CameraController? _cameraController;
   String? _cameraError;
   String? _captureMessage;
@@ -48,6 +50,7 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
   @override
   void initState() {
     super.initState();
+    _captureMessage = _captureInstruction;
     _startCountdown();
     _initializeCamera();
 
@@ -123,6 +126,8 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
 
   String get _promptText {
     switch (widget.challenge.livenessPrompt) {
+      case 'turn_head':
+        return 'Turn your head to either side';
       case 'blink_twice':
         return 'Blink, then capture with eyes closed';
       case 'turn_head_left':
@@ -133,6 +138,30 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
         return 'Smile naturally';
       default:
         return 'Look directly at camera';
+    }
+  }
+
+  String get _captureInstruction {
+    switch (_capturedFrames.length) {
+      case 0:
+        return 'Look straight ahead and capture the first frame.';
+      case 1:
+        return '$_promptText, then capture the second frame.';
+      default:
+        return 'Return to center and capture the final frame.';
+    }
+  }
+
+  String get _captureButtonLabel {
+    switch (_capturedFrames.length) {
+      case 0:
+        return 'Capture neutral frame';
+      case 1:
+        return 'Capture movement frame';
+      case 2:
+        return 'Capture return frame';
+      default:
+        return 'Submit frames';
     }
   }
 
@@ -163,6 +192,10 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
 
   Future<void> _captureAndSubmit() async {
     if (_isSubmitting) return;
+    if (_capturedFrames.length == 3) {
+      await _submitCapturedFrames();
+      return;
+    }
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) {
       setState(() => _captureMessage =
@@ -173,27 +206,30 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
     setState(() => _isSubmitting = true);
     try {
       final photo = await controller.takePicture();
-      final validation =
-          await verifyLivenessPhoto(photo, widget.challenge.livenessPrompt);
-      if (validation.supported && !validation.passed) {
+      final imageBytes = await photo.readAsBytes();
+      if (_capturedFrames.length == 1) {
+        final validation =
+            await verifyLivenessPhoto(photo, widget.challenge.livenessPrompt);
+        if (validation.supported && !validation.passed) {
+          setState(() {
+            _isSubmitting = false;
+            _captureMessage = validation.message;
+          });
+          return;
+        }
+        _clientLivenessCompleted = validation.passed;
+      }
+
+      _capturedFrames.add(imageBytes);
+      if (_capturedFrames.length < 3) {
         setState(() {
           _isSubmitting = false;
-          _captureMessage = validation.message;
+          _captureMessage = _captureInstruction;
         });
         return;
       }
 
-      final imageBytes = await photo.readAsBytes();
-      final photoKey = 'selfie_${sha256.convert(imageBytes)}';
-      if (!validation.supported) {
-        setState(() => _captureMessage = validation.message);
-      } else {
-        setState(() => _captureMessage = null);
-      }
-      await _submitVerification(
-        livenessCompleted: validation.passed,
-        photoKey: photoKey,
-      );
+      await _submitCapturedFrames();
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -204,9 +240,24 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
     }
   }
 
+  Future<void> _submitCapturedFrames() async {
+    final combinedBytes = BytesBuilder(copy: false);
+    for (final frame in _capturedFrames) {
+      combinedBytes.add(frame);
+    }
+    final photoKey =
+        'selfie_sequence_${sha256.convert(combinedBytes.takeBytes())}';
+    await _submitVerification(
+      livenessCompleted: _clientLivenessCompleted,
+      photoKey: photoKey,
+      photoFramesBase64: _capturedFrames.map(base64Encode).toList(),
+    );
+  }
+
   Future<void> _submitVerification({
     required bool livenessCompleted,
     required String photoKey,
+    required List<String> photoFramesBase64,
   }) async {
     late final Position pos;
     try {
@@ -232,13 +283,14 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
     try {
       final result = await widget.api.submitCheckin(
         challengeId: widget.challenge.challengeId,
-        indexNumber: widget.studentIndex,
+        nonce: widget.challenge.nonce,
         latitude: lat,
         longitude: lng,
         accuracyM: acc,
         mockLocation: isMock,
         livenessCompleted: livenessCompleted,
         photoKey: photoKey,
+        photoFramesBase64: photoFramesBase64,
       );
 
       if (!mounted) return;
@@ -254,29 +306,15 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
         ),
       );
     } on ApiNetworkException {
-      await OfflineQueueService.save(
-        courseCode: widget.challenge.courseCode,
-        code: widget.enteredCode,
-        indexNumber: widget.studentIndex,
-        latitude: lat,
-        longitude: lng,
-        accuracyM: acc,
-        mockLocation: isMock,
-        livenessCompleted: livenessCompleted,
-        photoKey: photoKey,
-      );
-
       if (!mounted) return;
-      Navigator.pushReplacement(
+      setState(() => _isSubmitting = false);
+      showAppErrorDialog(
         context,
-        MaterialPageRoute(
-          builder: (_) => S10OfflineQueueScreen(
-            api: widget.api,
-            courseCode: widget.challenge.courseCode,
-            code: widget.enteredCode,
-            indexNumber: widget.studentIndex,
-          ),
-        ),
+        title: 'Check-in was not confirmed',
+        message:
+            'The connection was lost before the server confirmed attendance. Nothing has been queued or marked present. Return to check-in and try again when you are online.',
+        actionLabel: 'Return to check-in',
+        onAction: () => Navigator.of(context).pop(),
       );
     } catch (e) {
       if (!mounted) return;
@@ -305,8 +343,8 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
           // Live front-camera preview. Unsupported browser liveness checks are
           // explicitly sent to lecturer review by the verifier fallback.
           Container(
-            decoration: BoxDecoration(
-              gradient: const LinearGradient(
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(
                 begin: Alignment.topCenter,
                 end: Alignment.bottomCenter,
                 colors: [
@@ -363,8 +401,8 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
             left: size.width * 0.06,
             right: size.width * 0.06,
             bottom: size.height * 0.14,
-            child: CustomPaint(
-              painter: const _Image3CornerBracketPainter(color: Colors.white),
+            child: const CustomPaint(
+              painter: _Image3CornerBracketPainter(color: Colors.white),
             ),
           ),
 
@@ -403,7 +441,7 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
                             color: Colors.white, size: 15),
                         const SizedBox(width: 6),
                         Text(
-                          '$_promptText · 0:${_secondsLeft.toString().padLeft(2, '0')}',
+                          '${_capturedFrames.length + 1}/3 · 0:${_secondsLeft.toString().padLeft(2, '0')}',
                           style: const TextStyle(
                               color: Colors.white,
                               fontSize: 12,
@@ -470,36 +508,50 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
             left: 0,
             right: 0,
             child: Center(
-              child: GestureDetector(
-                onTap: _isSubmitting || !cameraReady || _secondsLeft == 0
-                    ? null
-                    : _captureAndSubmit,
-                child: Container(
-                  width: 68,
-                  height: 68,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: kAppBlack,
-                    boxShadow: [
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: 0.45),
-                        blurRadius: 22,
-                        offset: const Offset(0, 6),
-                      ),
-                    ],
-                  ),
-                  child: _isSubmitting
-                      ? const Center(
-                          child: SizedBox(
-                            width: 26,
-                            height: 26,
-                            child: CircularProgressIndicator(
-                                color: Colors.white, strokeWidth: 2.5),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  GestureDetector(
+                    onTap: _isSubmitting || !cameraReady || _secondsLeft == 0
+                        ? null
+                        : _captureAndSubmit,
+                    child: Container(
+                      width: 68,
+                      height: 68,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: kAppBlack,
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.45),
+                            blurRadius: 22,
+                            offset: const Offset(0, 6),
                           ),
-                        )
-                      : const Icon(Icons.crop_free_rounded,
-                          color: Colors.white, size: 30),
-                ),
+                        ],
+                      ),
+                      child: _isSubmitting
+                          ? const Center(
+                              child: SizedBox(
+                                width: 26,
+                                height: 26,
+                                child: CircularProgressIndicator(
+                                    color: Colors.white, strokeWidth: 2.5),
+                              ),
+                            )
+                          : const Icon(Icons.crop_free_rounded,
+                              color: Colors.white, size: 30),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    _captureButtonLabel,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),

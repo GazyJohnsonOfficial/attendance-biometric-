@@ -27,20 +27,36 @@ import {
   attendanceRosterTable,
   attendanceSessionsTable,
   db,
+  pool,
 } from "@workspace/db";
 import requireLecturer from "../../middlewares/requireLecturer";
+import { BIOMETRIC_CONSENT_POLICY_VERSION } from "../../lib/biometricConsent";
+import { logger } from "../../lib/logger";
+import {
+  BiometricEncryptionConfigurationError,
+  BiometricEncryptionKeyUnavailableError,
+  decryptBiometricPayload,
+} from "../../lib/studentBiometricCrypto";
 import {
   findOwnedClass,
   getClassItem,
   getClassSessions,
+  lecturerCanAccessDepartment,
+  listOwnedClasses,
   getRosterResponse,
   writeAttendanceAudit,
 } from "../../lib/attendance";
 import { hasDatabaseConnection, memoryStore } from "../../lib/attendanceStore";
+import {
+  renderEmailTemplate,
+  sendNotificationEmails,
+} from "../../lib/studentEmail";
 
 const router: IRouter = Router();
 
 router.use(requireLecturer);
+
+const INDEX_NUMBER_PATTERN = /^[A-Za-z0-9]+(?:[-/][A-Za-z0-9]+)*$/;
 
 const SingleStudentBody = z.object({
   fullName: z.string().trim().min(2).max(100),
@@ -49,7 +65,10 @@ const SingleStudentBody = z.object({
     .trim()
     .min(2)
     .max(32)
-    .regex(/^[A-Za-z0-9]+$/, "Index number must use letters and numbers only."),
+    .regex(
+      INDEX_NUMBER_PATTERN,
+      "Index number must contain letters and numbers, with optional hyphens or slashes.",
+    ),
   email: z.string().trim().email().max(254),
   phone: z.string().trim().max(32).nullish(),
 });
@@ -77,25 +96,9 @@ const CopyClassBody = z.object({
 
 router.get("/classes", async (req, res): Promise<void> => {
   const includeArchived = req.query.includeArchived === "true";
-  const classrooms = !hasDatabaseConnection()
-    ? memoryStore.classes
-        .filter(
-          (c) =>
-            c.ownerUserId === req.userId! && (includeArchived || !c.archived),
-        )
-        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-    : await db
-        .select()
-        .from(attendanceClassesTable)
-        .where(
-          includeArchived
-            ? eq(attendanceClassesTable.ownerUserId, req.userId!)
-            : and(
-                eq(attendanceClassesTable.ownerUserId, req.userId!),
-                eq(attendanceClassesTable.archived, false),
-              ),
-        )
-        .orderBy(desc(attendanceClassesTable.createdAt));
+  const classrooms = (await listOwnedClasses(req.userId!, includeArchived)).sort(
+    (a, b) => b.createdAt.getTime() - a.createdAt.getTime(),
+  );
 
   const data = await Promise.all(classrooms.map((row) => getClassItem(row)));
   res.json(ListClassesResponse.parse(data));
@@ -105,6 +108,10 @@ router.post("/classes", async (req, res): Promise<void> => {
   const parsed = CreateClassBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  if (!lecturerCanAccessDepartment(req.userId!, parsed.data.department)) {
+    res.status(403).json({ error: "You can only create classes in your selected departments." });
     return;
   }
 
@@ -201,6 +208,13 @@ router.patch("/classes/:classId", async (req, res): Promise<void> => {
   const parsed = UpdateClassBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.message });
+    return;
+  }
+  if (
+    parsed.data.department &&
+    !lecturerCanAccessDepartment(req.userId!, parsed.data.department)
+  ) {
+    res.status(403).json({ error: "You can only assign classes to your selected departments." });
     return;
   }
 
@@ -500,11 +514,11 @@ router.get(
     });
 
     const workbook = new ExcelJS.Workbook();
-    workbook.creator = "Attendance Desk";
+    workbook.creator = "Rollcallgo";
     workbook.created = new Date();
 
     const rosterSheet = workbook.addWorksheet("Roster & Attendance");
-    rosterSheet.addRow([`${classroom.courseCode} — ${classroom.courseTitle}`]);
+    rosterSheet.addRow([classroom.courseTitle]);
     rosterSheet.getRow(1).font = { bold: true, size: 13 };
     rosterSheet.addRow([
       `Department: ${classroom.department}`,
@@ -643,7 +657,7 @@ router.get(
     });
 
     const buffer = await workbook.xlsx.writeBuffer();
-    const safeName = `${classroom.courseCode.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}-roster-attendance`;
+    const safeName = `${classroom.courseTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, "-")}-roster-attendance`;
     res.setHeader(
       "Content-Type",
       "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -805,29 +819,54 @@ router.post(
 
     const rosterResp = await getRosterResponse(classroom.id);
     const committedSet = new Set(rows.map((r) => r.indexNumber));
-    const committedInvitedCount = rosterResp.rows.filter(
+    const invitedRows = rosterResp.rows.filter(
       (r) => committedSet.has(r.indexNumber) && r.linkStatus === "invited",
-    ).length;
-    if (committedInvitedCount > 0) {
+    );
+    const emailDelivery = await sendNotificationEmails(
+      invitedRows.map((row) => ({
+        fullName: row.fullName,
+        email: row.email,
+      })),
+      `Complete your Rollcallgo registration for ${classroom.courseCode}`,
+      (recipient) =>
+        renderEmailTemplate(memoryStore.adminSettings.emailTemplateInvite, {
+          studentName: recipient.fullName,
+          courseCode: classroom.courseCode,
+          semester: classroom.semester,
+        }),
+    );
+    if (emailDelivery.status !== "no_recipients") {
       await writeAttendanceAudit(
         req.userId!,
         "roster",
         classroom.id,
-        "student_invite_email_sent",
+        "student_invite_email_delivery",
         {
           courseCode: classroom.courseCode,
-          recipientCount: committedInvitedCount,
-          template: memoryStore.adminSettings.emailTemplateInvite,
+          status: emailDelivery.status,
+          sent: emailDelivery.sent,
+          failed: emailDelivery.failed,
+          ...(emailDelivery.error ? { error: emailDelivery.error } : {}),
         },
       );
       memoryStore.addSystemLog({
-        level: "info",
+        level: emailDelivery.status === "sent" ? "info" : "warn",
         category: "notifications",
-        message: `Roster invitation emails queued for ${committedInvitedCount} student(s) in ${classroom.courseCode}`,
-        details: { classId: classroom.id, courseCode: classroom.courseCode, recipientCount: committedInvitedCount },
+        message:
+          emailDelivery.status === "sent"
+            ? `Roster invitation emails sent to ${emailDelivery.sent} student(s) in ${classroom.courseCode}`
+            : `Roster invitation email delivery ${emailDelivery.status} for ${classroom.courseCode}: ${emailDelivery.sent} sent, ${emailDelivery.failed} failed`,
+        details: {
+          classId: classroom.id,
+          courseCode: classroom.courseCode,
+          status: emailDelivery.status,
+          sent: emailDelivery.sent,
+          failed: emailDelivery.failed,
+          ...(emailDelivery.error ? { error: emailDelivery.error } : {}),
+        },
       });
     }
-    if (rows.length >= 4 && committedInvitedCount / rows.length > 0.6) {
+    if (rows.length >= 4 && invitedRows.length / rows.length > 0.6) {
       await writeAttendanceAudit(
         req.userId!,
         "class",
@@ -835,13 +874,13 @@ router.post(
         "roster_high_unmatched_alert",
         {
           courseCode: classroom.courseCode,
-          unmatchedCount: committedInvitedCount,
+          unmatchedCount: invitedRows.length,
           totalCount: rows.length,
         },
       );
     }
 
-    res.json(CommitRosterResponse.parse(rosterResp));
+    res.json(CommitRosterResponse.parse({ ...rosterResp, emailDelivery }));
   },
 );
 
@@ -927,27 +966,51 @@ router.post(
       "student_added",
       { indexNumber, fullName: parsed.data.fullName, courseCode: classroom.courseCode },
     );
+    const emailDelivery = await sendNotificationEmails(
+      [{ fullName: parsed.data.fullName, email }],
+      `Complete your Rollcallgo registration for ${classroom.courseCode}`,
+      () =>
+        renderEmailTemplate(memoryStore.adminSettings.emailTemplateInvite, {
+          studentName: parsed.data.fullName,
+          courseCode: classroom.courseCode,
+          semester: classroom.semester,
+        }),
+    );
     await writeAttendanceAudit(
       req.userId!,
       "roster",
       classroom.id,
-      "student_invite_email_sent",
+      "student_invite_email_delivery",
       {
         courseCode: classroom.courseCode,
         indexNumber,
-        recipientCount: 1,
-        email,
-        template: memoryStore.adminSettings.emailTemplateInvite,
+        status: emailDelivery.status,
+        sent: emailDelivery.sent,
+        failed: emailDelivery.failed,
+        ...(emailDelivery.error ? { error: emailDelivery.error } : {}),
       },
     );
     memoryStore.addSystemLog({
-      level: "info",
+      level: emailDelivery.status === "sent" ? "info" : "warn",
       category: "notifications",
-      message: `Invitation email sent to ${email} for ${classroom.courseCode}`,
-      details: { classId: classroom.id, indexNumber, email },
+      message:
+        emailDelivery.status === "sent"
+          ? `Roster invitation email sent for ${classroom.courseCode}`
+          : `Roster invitation email delivery ${emailDelivery.status} for ${classroom.courseCode}`,
+      details: {
+        classId: classroom.id,
+        indexNumber,
+        status: emailDelivery.status,
+        sent: emailDelivery.sent,
+        failed: emailDelivery.failed,
+        ...(emailDelivery.error ? { error: emailDelivery.error } : {}),
+      },
     });
     res.status(201).json(
-      GetClassRosterResponse.parse(await getRosterResponse(classroom.id)),
+      GetClassRosterResponse.parse({
+        ...(await getRosterResponse(classroom.id)),
+        emailDelivery,
+      }),
     );
   },
 );
@@ -1112,19 +1175,135 @@ router.get(
       return;
     }
     const roster = await getRosterResponse(classroom.id);
-    const releasedCount = roster.rows.filter(
-      (r) => r.photoReleaseBasis === "auto" || r.photoReleaseBasis === "approved",
-    ).length;
+    const faceEnrolledCount = roster.rows.filter((row) => row.faceEnrolled).length;
 
     await writeAttendanceAudit(
       req.userId!,
       "photo_release",
       classroom.id,
       "photo_view_logged",
-      { courseCode: classroom.courseCode, releasedCount },
+      { courseCode: classroom.courseCode, faceEnrolledCount },
     );
 
     res.json(GetClassRosterResponse.parse(roster));
+  },
+);
+
+router.get(
+  "/classes/:classId/students/:indexNumber/portrait",
+  async (req, res): Promise<void> => {
+    const params = StudentParams.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({ error: params.error.message });
+      return;
+    }
+    const classroom = await findOwnedClass(params.data.classId, req.userId!, true);
+    if (!classroom) {
+      res.status(404).json({ error: "Class not found." });
+      return;
+    }
+    if (!hasDatabaseConnection()) {
+      res.status(404).json({ error: "No biometric portrait is available." });
+      return;
+    }
+
+    const portraitResult: {
+      rows: Array<{
+        studentId: string;
+        encryptedPortrait: string | null;
+        keyVersion: string | null;
+        contentType: string | null;
+      }>;
+    } = await pool.query(
+      `SELECT sc.student_id AS "studentId",
+              bp.encrypted_portrait AS "encryptedPortrait",
+              bp.portrait_encryption_key_version AS "keyVersion",
+              bp.portrait_content_type AS "contentType"
+       FROM attendance_roster ar
+       JOIN student_class_enrolments sc
+         ON sc.roster_student_id = ar.id
+        AND sc.class_id = ar.class_id
+        AND sc.removed_at IS NULL
+       JOIN student_accounts student
+         ON student.id = sc.student_id
+        AND student.status = 'active'
+       JOIN student_biometric_profiles bp
+         ON bp.student_id = sc.student_id
+        AND bp.status = 'active'
+       JOIN student_consents consent
+         ON consent.student_id = sc.student_id
+        AND consent.policy_version = $3
+        AND consent.revoked_at IS NULL
+       WHERE ar.class_id = $1
+         AND ar.index_number = $2
+       LIMIT 1`,
+      [
+        classroom.id,
+        params.data.indexNumber.toUpperCase(),
+        BIOMETRIC_CONSENT_POLICY_VERSION,
+      ],
+    );
+    const portrait = portraitResult.rows[0];
+
+    if (
+      !portrait?.encryptedPortrait ||
+      !portrait.keyVersion ||
+      !portrait.contentType
+    ) {
+      res.status(404).json({ error: "No biometric portrait is available." });
+      return;
+    }
+    if (
+      !["image/jpeg", "image/png", "image/webp"].includes(
+        portrait.contentType,
+      )
+    ) {
+      logger.error(
+        { studentId: portrait.studentId, contentType: portrait.contentType },
+        "Student portrait has an unsupported content type",
+      );
+      res.status(500).json({ error: "The stored portrait format is invalid." });
+      return;
+    }
+
+    let image: Buffer;
+    try {
+      image = decryptBiometricPayload(
+        portrait.encryptedPortrait,
+        portrait.keyVersion,
+        `student-portrait:${portrait.studentId}`,
+      );
+    } catch (error) {
+      if (
+        error instanceof BiometricEncryptionConfigurationError ||
+        error instanceof BiometricEncryptionKeyUnavailableError
+      ) {
+        logger.error(
+          { err: error, studentId: portrait.studentId },
+          "Student portrait decryption is unavailable",
+        );
+        res.status(503).json({
+          error: "Portrait retrieval is temporarily unavailable.",
+        });
+        return;
+      }
+      throw error;
+    }
+
+    await writeAttendanceAudit(
+      req.userId!,
+      "biometric_portrait",
+      portrait.studentId,
+      "portrait_viewed",
+      {
+        classId: classroom.id,
+        indexNumber: params.data.indexNumber.toUpperCase(),
+      },
+    );
+    res.setHeader("Cache-Control", "private, no-store");
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Content-Type", portrait.contentType);
+    res.send(image);
   },
 );
 
@@ -1390,8 +1569,10 @@ function buildRosterPreview(
     if (row.fullName.length < 2 || row.fullName.length > 100) {
       issues.push("Student name must be between 2 and 100 characters.");
     }
-    if (row.indexNumber.length > 32 || !/^[A-Z0-9]+$/.test(row.indexNumber)) {
-      issues.push("Index number must use up to 32 letters and numbers.");
+    if (row.indexNumber.length > 32 || !INDEX_NUMBER_PATTERN.test(row.indexNumber)) {
+      issues.push(
+        "Index number must use up to 32 letters and numbers, with optional hyphens or slashes.",
+      );
     }
     if (
       row.email.length > 254 ||

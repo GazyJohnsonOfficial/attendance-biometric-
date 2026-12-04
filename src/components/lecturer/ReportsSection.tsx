@@ -40,7 +40,7 @@ export function ReportCardEnhanced({
       <section className="surface p-5">
         <div className="flex items-center justify-between">
           <div>
-            <div className="eyebrow">{item.courseCode}</div>
+            <div className="eyebrow">{item.programme}</div>
             <h2 className="mt-1 font-bold">{item.courseTitle}</h2>
           </div>
           <button
@@ -57,7 +57,7 @@ export function ReportCardEnhanced({
   }
 
   const data = report.data;
-  const safeName = item.courseCode.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
+  const safeName = item.courseTitle.toLowerCase().replace(/[^a-z0-9_-]+/g, '-');
 
   const triggerApiExport = async (format: 'xlsx' | 'csv') => {
     try {
@@ -78,7 +78,7 @@ export function ReportCardEnhanced({
       <div className="flex flex-wrap items-start justify-between gap-3 border-b px-5 py-4">
         <div>
           <div className="eyebrow">
-            {item.courseCode} · {item.programme}
+            {item.department} · {item.programme}
           </div>
           <h2 className="mt-1 font-bold">{item.courseTitle}</h2>
           <div className="mt-1 text-xs text-muted-foreground tabular-nums">
@@ -87,7 +87,7 @@ export function ReportCardEnhanced({
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {Boolean(data?.students.length) && (
+          {Boolean(data?.students.length && data.totalSessions > 0) && (
             <>
               <button
                 type="button"
@@ -138,7 +138,7 @@ export function ReportCardEnhanced({
               <div className="h-44 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={data.sessionTrend} margin={{ top: 8, right: 12, left: -20, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#e2dfd7" vertical={false} />
+                    <CartesianGrid strokeDasharray="3 3" stroke="#e8ebf2" vertical={false} />
                     <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} />
                     <YAxis domain={[0, 100]} tick={{ fontSize: 11, fill: '#64748b' }} axisLine={false} tickLine={false} unit="%" />
                     <Tooltip
@@ -146,12 +146,12 @@ export function ReportCardEnhanced({
                       labelFormatter={(label) => `Session: ${label}`}
                       contentStyle={{
                         borderRadius: '10px',
-                        border: '1px solid #e2dfd7',
+                        border: '1px solid #e8ebf2',
                         fontSize: '12px',
                       }}
                     />
                     <ReferenceLine y={threshold} stroke="#d97706" strokeDasharray="4 4" />
-                    <Bar dataKey="percentage" fill="#2c7a6b" radius={[5, 5, 0, 0]} maxBarSize={36} />
+                    <Bar dataKey="percentage" fill="#6558d9" radius={[5, 5, 0, 0]} maxBarSize={36} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>

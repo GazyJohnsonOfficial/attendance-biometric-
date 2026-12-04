@@ -127,6 +127,7 @@ export const attendanceRecordsTable = pgTable(
     distanceM: integer("distance_m"),
     accuracyM: integer("accuracy_m"),
     photoKey: text("photo_key"),
+    deviceId: text("device_id"),
     markedManually: boolean("marked_manually").notNull().default(false),
     reviewedBy: text("reviewed_by"),
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),

@@ -308,6 +308,221 @@ class AuthPillField extends StatelessWidget {
   }
 }
 
+class AuthDepartmentPicker extends StatelessWidget {
+  final List<String> departments;
+  final String? selectedDepartment;
+  final ValueChanged<String> onChanged;
+
+  const AuthDepartmentPicker({
+    super.key,
+    required this.departments,
+    required this.selectedDepartment,
+    required this.onChanged,
+  });
+
+  Future<void> _showDepartmentOptions(BuildContext context) async {
+    final selected = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        final maxHeight = MediaQuery.sizeOf(sheetContext).height * 0.72;
+        return SafeArea(
+          top: false,
+          child: Container(
+            constraints: BoxConstraints(maxHeight: maxHeight),
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 12),
+                Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD1D5DB),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 16, 16),
+                  child: Row(
+                    children: [
+                      const Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Choose department',
+                              style: TextStyle(
+                                color: kAuthTextDark,
+                                fontSize: 20,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            SizedBox(height: 4),
+                            Text(
+                              'Your classes will match this selection.',
+                              style: TextStyle(
+                                color: kAuthTextMuted,
+                                fontSize: 13,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Close',
+                        onPressed: () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close_rounded),
+                      ),
+                    ],
+                  ),
+                ),
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+                    itemCount: departments.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final department = departments[index];
+                      final isSelected = department == selectedDepartment;
+                      return Material(
+                        color:
+                            isSelected ? const Color(0xFFF3F4F6) : Colors.white,
+                        borderRadius: BorderRadius.circular(16),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(16),
+                          onTap: () => Navigator.pop(sheetContext, department),
+                          child: Container(
+                            constraints: const BoxConstraints(minHeight: 58),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(16),
+                              border: Border.all(
+                                color: isSelected
+                                    ? kAuthBlack
+                                    : const Color(0xFFE5E7EB),
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  Icons.account_balance_outlined,
+                                  size: 20,
+                                  color:
+                                      isSelected ? kAuthBlack : kAuthTextMuted,
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Text(
+                                    department,
+                                    style: TextStyle(
+                                      color: kAuthTextDark,
+                                      fontSize: 14.5,
+                                      fontWeight: isSelected
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                    ),
+                                  ),
+                                ),
+                                if (isSelected)
+                                  const Icon(
+                                    Icons.check_circle_rounded,
+                                    color: kAuthBlack,
+                                    size: 20,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+    if (selected != null) onChanged(selected);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 6),
+          child: Text(
+            'Department',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+              color: kAuthTextMuted,
+            ),
+          ),
+        ),
+        Material(
+          color: kAuthFieldBg,
+          borderRadius: BorderRadius.circular(30),
+          child: InkWell(
+            key: const ValueKey('department-picker'),
+            borderRadius: BorderRadius.circular(30),
+            onTap: () => _showDepartmentOptions(context),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 62),
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              decoration: BoxDecoration(
+                border: Border.all(color: kAuthBorder, width: 1.2),
+                borderRadius: BorderRadius.circular(30),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.account_balance_outlined,
+                    color: kAuthTextMuted,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Text(
+                      selectedDepartment ?? 'Select your department',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: selectedDepartment == null
+                            ? kAuthTextMuted
+                            : kAuthTextDark,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: kAuthTextMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
 class AuthPrimaryButton extends StatelessWidget {
   final String label;
   final VoidCallback? onPressed;
@@ -362,142 +577,6 @@ class AuthPrimaryButton extends StatelessWidget {
                 ],
               ),
       ),
-    );
-  }
-}
-
-class AuthSocialButtons extends StatelessWidget {
-  const AuthSocialButtons({super.key});
-
-  void _showComingSoon(BuildContext context, String provider) {
-    final messenger = ScaffoldMessenger.of(context);
-    messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        SnackBar(
-          content: Text('$provider sign-in is coming soon.'),
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: kAuthBlack,
-          duration: const Duration(seconds: 2),
-        ),
-      );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Expanded(
-          child: _AuthSocialButton(
-            label: 'Google',
-            icon: const _GoogleMark(),
-            onPressed: () => _showComingSoon(context, 'Google'),
-          ),
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: _AuthSocialButton(
-            label: 'Apple',
-            icon: const Icon(Icons.apple, size: 21, color: kAuthBlack),
-            onPressed: () => _showComingSoon(context, 'Apple'),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _AuthSocialButton extends StatelessWidget {
-  final String label;
-  final Widget icon;
-  final VoidCallback onPressed;
-
-  const _AuthSocialButton({
-    required this.label,
-    required this.icon,
-    required this.onPressed,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: kAuthCardWhite,
-      borderRadius: BorderRadius.circular(28),
-      child: InkWell(
-        onTap: onPressed,
-        borderRadius: BorderRadius.circular(28),
-        child: Container(
-          height: 54,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: kAuthBorder, width: 1.2),
-            boxShadow: kAuthButtonShadow,
-          ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              icon,
-              const SizedBox(width: 8),
-              Text(
-                label,
-                style: const TextStyle(
-                  color: kAuthTextDark,
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _GoogleMark extends StatelessWidget {
-  const _GoogleMark();
-
-  @override
-  Widget build(BuildContext context) {
-    return ShaderMask(
-      shaderCallback: (bounds) => const SweepGradient(
-        colors: [
-          Color(0xFF4285F4),
-          Color(0xFF34A853),
-          Color(0xFFFBBC05),
-          Color(0xFFEA4335),
-          Color(0xFF4285F4),
-        ],
-      ).createShader(bounds),
-      child: const Text(
-        'G',
-        style: TextStyle(
-          color: Colors.white,
-          fontSize: 20,
-          fontWeight: FontWeight.w700,
-        ),
-      ),
-    );
-  }
-}
-
-class AuthDivider extends StatelessWidget {
-  const AuthDivider({super.key});
-
-  @override
-  Widget build(BuildContext context) {
-    return const Row(
-      children: [
-        Expanded(child: Divider(color: kAuthBorder, height: 1)),
-        Padding(
-          padding: EdgeInsets.symmetric(horizontal: 12),
-          child: Text(
-            'or',
-            style: TextStyle(color: kAuthTextMuted, fontSize: 13),
-          ),
-        ),
-        Expanded(child: Divider(color: kAuthBorder, height: 1)),
-      ],
     );
   }
 }

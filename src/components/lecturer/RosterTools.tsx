@@ -4,12 +4,11 @@ import {
   getGetAttendanceOverviewQueryKey,
   getGetClassQueryKey,
   getGetClassRosterQueryKey,
-  useCommitRoster,
   usePreviewRoster,
 } from '@workspace/api-client-react';
 import type { RosterItem, RosterPreview, RosterRowInput } from '@workspace/api-client-react';
 import { AlertTriangle, Check, Download, LoaderCircle, RefreshCw, Trash2, UserPlus, X } from 'lucide-react';
-import { useAddStudent, useRemoveStudent, useUpdateStudent } from '@/lib/lecturerApi';
+import { useAddStudent, useCommitRoster, useRemoveStudent, useUpdateStudent } from '@/lib/lecturerApi';
 import { useToast } from '@/hooks/use-toast';
 
 function cellToText(value: unknown): string {
@@ -195,18 +194,29 @@ export function RosterImportModal({
       }));
     if (!valid.length) return;
     commit.mutate(
-      { classId, data: { rows: valid } },
+      { classId, rows: valid },
       {
         onSuccess: (res) => {
           qc.invalidateQueries({ queryKey: getGetClassRosterQueryKey(classId) });
           qc.invalidateQueries({ queryKey: getGetClassQueryKey(classId) });
           qc.invalidateQueries({ queryKey: getGetAttendanceOverviewQueryKey() });
           const invitedCount = res.rows.filter((r) => r.linkStatus === 'invited').length;
+          const delivery = res.emailDelivery;
+          const emailSummary =
+            delivery?.status === 'sent'
+              ? `${delivery.sent} invitation email(s) delivered.`
+              : delivery?.status === 'partial'
+                ? `${delivery.sent} invitation email(s) delivered; ${delivery.failed} failed.`
+                : delivery?.status === 'not_configured'
+                  ? 'SMTP is not configured; no invitation emails were sent.'
+                  : delivery?.status === 'failed'
+                    ? `Invitation email delivery failed for ${delivery.failed} student(s).`
+                    : '';
           toast({
             title: 'Roster saved',
             description:
               invitedCount > 0
-                ? `${res.rosterCount} students saved · Invitation emails queued for ${invitedCount} invited student(s).`
+                ? `${res.rosterCount} students saved · ${emailSummary || 'No invitation email was required.'}`
                 : `${res.rosterCount} students saved on the roster.`,
           });
           onClose();
@@ -525,13 +535,21 @@ export function SingleStudentModal({
           },
         },
         {
-          onSuccess: () => {
+          onSuccess: (res) => {
             qc.invalidateQueries({ queryKey: getGetClassRosterQueryKey(classId) });
             qc.invalidateQueries({ queryKey: getGetClassQueryKey(classId) });
             qc.invalidateQueries({ queryKey: getGetAttendanceOverviewQueryKey() });
+            const delivery = res.emailDelivery;
             toast({
               title: 'Student added to roster',
-              description: `Invitation email sent to ${email.trim().toLowerCase()}.`,
+              description:
+                delivery?.status === 'sent'
+                  ? `Invitation email delivered to ${email.trim().toLowerCase()}.`
+                  : delivery?.status === 'not_configured'
+                    ? 'Student saved, but SMTP is not configured; no invitation email was sent.'
+                    : delivery?.status === 'failed'
+                      ? 'Student saved, but the invitation email failed to send.'
+                      : 'Student saved to the class roster.',
             });
             onClose();
           },
@@ -578,11 +596,14 @@ export function SingleStudentModal({
               className="field mt-1.5 font-mono"
               value={indexNumber}
               onChange={(e) => setIndexNumber(e.target.value)}
-              placeholder="5231008"
+              placeholder="CS/2026/001"
               disabled={isEditing}
               required
               data-testid="input-student-index"
             />
+            <span className="mt-1 block text-[11px] font-normal text-muted-foreground">
+              Letters and numbers; hyphens and slashes are allowed.
+            </span>
           </label>
           <label className="block text-xs font-semibold">
             Student email

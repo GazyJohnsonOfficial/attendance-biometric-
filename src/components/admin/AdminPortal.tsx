@@ -3,16 +3,16 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
 } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Link, useLocation } from 'wouter';
+import { useLocation } from 'wouter';
 import {
   Activity,
   AlertTriangle,
-  ArrowLeft,
   BarChart3,
   BookOpen,
   Building2,
@@ -44,8 +44,12 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { customFetch, setAuthTokenGetter } from '@/api-client-react/custom-fetch';
-import { lecturerKeys, logoutUnified } from '@/lib/lecturerApi';
+import { ApiError, customFetch, setAuthTokenGetter } from '@/api-client-react/custom-fetch';
+import {
+  lecturerKeys,
+  lecturerRegistrationDepartmentsKey,
+  logoutUnified,
+} from '@/lib/lecturerApi';
 import { useToast } from '@/hooks/use-toast';
 import { AdminReauthModal, useAdminReauth } from './AdminReauthModal';
 import { AdminReferenceTab } from './AdminReferenceTab';
@@ -56,17 +60,32 @@ export interface AdminUser {
   id: string;
   fullName: string;
   email: string;
-  role: 'super_admin' | 'department_admin';
+  role: 'super_admin';
   departments?: string[];
 }
 
+interface AdminSystemLog {
+  id: string;
+  timestamp: string;
+  level: 'info' | 'warn' | 'error' | 'auth';
+  category: string;
+  message: string;
+  details: Record<string, unknown>;
+}
+
+export const SUPER_ADMIN_USER_ID = 'admin_super_1';
+export const SUPER_ADMIN_EMAIL = 'admin@school.edu.gh';
+
 interface AdminAuthValue {
+  isAdminAuthReady: boolean;
   isAdminSignedIn: boolean;
+  adminAuthError: string | null;
   adminUser: AdminUser | null;
   adminToken: string | null;
   sessionTimeoutMinutes: number;
   adminSignIn: (user: AdminUser, token: string, timeoutMinutes?: number) => void;
   adminSignOut: () => void;
+  retryAdminSession: () => void;
 }
 
 export interface DepartmentReferenceItem {
@@ -82,12 +101,15 @@ export interface DepartmentReferenceItem {
 }
 
 const AdminAuthContext = createContext<AdminAuthValue>({
+  isAdminAuthReady: false,
   isAdminSignedIn: false,
+  adminAuthError: null,
   adminUser: null,
   adminToken: null,
   sessionTimeoutMinutes: 30,
   adminSignIn: () => {},
   adminSignOut: () => {},
+  retryAdminSession: () => {},
 });
 
 export function useAdminAuth() {
@@ -102,17 +124,124 @@ export function setMemoryAuthToken(token: string | null) {
 }
 
 export function AdminAuthProvider({ children }: { children: ReactNode }) {
+  const [isAdminAuthReady, setIsAdminAuthReady] = useState(false);
   const [isAdminSignedIn, setIsAdminSignedIn] = useState(false);
+  const [adminAuthError, setAdminAuthError] = useState<string | null>(null);
   const [adminUser, setAdminUser] = useState<AdminUser | null>(null);
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [sessionTimeoutMinutes, setSessionTimeoutMinutes] = useState(30);
+  const [restoreAttempt, setRestoreAttempt] = useState(0);
+  const authGeneration = useRef(0);
 
   const adminSignOut = useCallback(() => {
     void logoutUnified();
+    authGeneration.current += 1;
     setMemoryAuthToken(null);
+    window.localStorage.removeItem('rollcallgo-admin-session');
+    setAdminAuthError(null);
     setAdminToken(null);
     setAdminUser(null);
     setIsAdminSignedIn(false);
+    setIsAdminAuthReady(true);
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const generation = authGeneration.current;
+    const clearStoredSession = () => {
+      window.localStorage.removeItem('rollcallgo-admin-session');
+      setMemoryAuthToken(null);
+      setAdminToken(null);
+      setAdminUser(null);
+      setIsAdminSignedIn(false);
+    };
+
+    setIsAdminAuthReady(false);
+    setAdminAuthError(null);
+    const stored = window.localStorage.getItem('rollcallgo-admin-session');
+    if (!stored) {
+      clearStoredSession();
+      setIsAdminAuthReady(true);
+      return () => {
+        active = false;
+      };
+    }
+
+    try {
+      const parsed = JSON.parse(stored) as {
+        token: string;
+        user: { id: string; fullName: string; email: string; role: string; departments?: string[] };
+        sessionTimeoutMinutes?: number;
+      };
+      if (
+        typeof parsed.token !== 'string' ||
+        !parsed.token ||
+        !parsed.user ||
+        typeof parsed.user.email !== 'string' ||
+        parsed.user.role !== 'super_admin' ||
+        parsed.user.id !== SUPER_ADMIN_USER_ID ||
+        parsed.user.email.toLowerCase() !== SUPER_ADMIN_EMAIL
+      ) {
+        clearStoredSession();
+        setIsAdminAuthReady(true);
+        return () => {
+          active = false;
+        };
+      }
+
+      setMemoryAuthToken(parsed.token);
+      setAdminToken(parsed.token);
+      if (parsed.sessionTimeoutMinutes) setSessionTimeoutMinutes(parsed.sessionTimeoutMinutes);
+      void customFetch<{
+        user: { id: string; fullName: string; email: string; role: string; departments?: string[] };
+      }>('/api/auth/me')
+        .then((response) => {
+          if (!active || generation !== authGeneration.current) return;
+          if (
+            response.user.role !== 'super_admin' ||
+            response.user.id !== SUPER_ADMIN_USER_ID ||
+            response.user.email.toLowerCase() !== SUPER_ADMIN_EMAIL
+          ) {
+            clearStoredSession();
+            return;
+          }
+          const verifiedAdmin: AdminUser = { ...response.user, role: 'super_admin' };
+          setAdminUser(verifiedAdmin);
+          setAdminAuthError(null);
+          setIsAdminSignedIn(true);
+          window.localStorage.setItem('rollcallgo-admin-session', JSON.stringify({
+            token: parsed.token,
+            user: verifiedAdmin,
+            sessionTimeoutMinutes: parsed.sessionTimeoutMinutes,
+          }));
+        })
+        .catch((error: unknown) => {
+          if (!active || generation !== authGeneration.current) return;
+          if (error instanceof ApiError && error.status === 401) {
+            clearStoredSession();
+            return;
+          }
+          setAdminAuthError(
+            'We could not verify your administrator session. Check your connection and try again.',
+          );
+        })
+        .finally(() => {
+          if (active && generation === authGeneration.current) {
+            setIsAdminAuthReady(true);
+          }
+        });
+    } catch {
+      clearStoredSession();
+      setIsAdminAuthReady(true);
+    }
+
+    return () => {
+      active = false;
+    };
+  }, [restoreAttempt]);
+
+  const retryAdminSession = useCallback(() => {
+    setRestoreAttempt((attempt) => attempt + 1);
   }, []);
 
   // Automatic short-session logout timer
@@ -129,17 +258,28 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
     <AdminAuthContext.Provider
       value={{
         isAdminSignedIn,
+        isAdminAuthReady,
+        adminAuthError,
         adminUser,
         adminToken,
         sessionTimeoutMinutes,
         adminSignIn: (u, token, timeoutMinutes) => {
+          authGeneration.current += 1;
           setMemoryAuthToken(token);
           setAdminToken(token);
           setAdminUser(u);
+          setAdminAuthError(null);
           if (timeoutMinutes) setSessionTimeoutMinutes(timeoutMinutes);
+          window.localStorage.setItem('rollcallgo-admin-session', JSON.stringify({
+            token,
+            user: u,
+            sessionTimeoutMinutes: timeoutMinutes ?? 30,
+          }));
           setIsAdminSignedIn(true);
+          setIsAdminAuthReady(true);
         },
         adminSignOut,
+        retryAdminSession,
       }}
     >
       {children}
@@ -148,37 +288,64 @@ export function AdminAuthProvider({ children }: { children: ReactNode }) {
 }
 
 export function AdminGuard({ children }: { children: ReactNode }) {
-  const { isAdminSignedIn } = useAdminAuth();
+  const {
+    isAdminAuthReady,
+    isAdminSignedIn,
+    adminAuthError,
+    retryAdminSession,
+  } = useAdminAuth();
   const [, setLocation] = useLocation();
+
+  useEffect(() => {
+    if (isAdminAuthReady && !isAdminSignedIn && !adminAuthError) {
+      setLocation('/sign-in');
+    }
+  }, [isAdminAuthReady, isAdminSignedIn, adminAuthError, setLocation]);
+
   if (!isAdminSignedIn) {
     return (
-      <div className="flex min-h-[100dvh] items-center justify-center bg-background px-4">
-        <div className="w-full max-w-sm rounded-2xl border bg-card p-6 text-center shadow-sm">
-          <div className="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-primary/10 text-primary">
-            <ShieldCheck size={22} />
-          </div>
-          <h2 className="mt-3 font-serif text-lg font-bold">Administrator sign-in required</h2>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Sign in with your administrator credentials or use the shared Sign In page to open the Admin Portal.
-          </p>
-          <div className="mt-5 flex flex-col gap-2">
-            <button
-              type="button"
-              className="btn btn-primary w-full"
-              onClick={() => setLocation('/admin/login')}
-              data-testid="button-goto-admin-login"
-            >
-              Open Admin Sign In
-            </button>
-            <button
-              type="button"
-              className="btn btn-outline w-full"
-              onClick={() => setLocation('/sign-in')}
-              data-testid="button-goto-shared-signin"
-            >
-              Use Shared Staff Sign In
-            </button>
-          </div>
+      <div className="flex min-h-[100dvh] items-center justify-center bg-[#f7f8fb] px-4">
+        <div className="w-full max-w-sm rounded-2xl border border-[#e5e8ef] bg-white p-7 text-center shadow-sm">
+          {!isAdminAuthReady ? (
+            <>
+              <div className="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-[#f0b640]/15 text-[#9a6b0a]">
+                <RefreshCw size={20} className="animate-spin" />
+              </div>
+              <h2 className="mt-4 text-base font-bold text-[#252b37]">Checking your session</h2>
+              <p className="mt-1 text-sm text-[#697386]">Please wait while we securely restore your administrator access.</p>
+            </>
+          ) : adminAuthError ? (
+            <>
+              <div className="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-red-50 text-red-600">
+                <AlertTriangle size={21} />
+              </div>
+              <h2 className="mt-4 text-base font-bold text-[#252b37]">Could not verify your session</h2>
+              <p className="mt-2 text-sm leading-6 text-[#697386]" role="alert">{adminAuthError}</p>
+              <button
+                type="button"
+                className="btn btn-primary mt-5 w-full"
+                onClick={retryAdminSession}
+                data-testid="button-retry-admin-session"
+              >
+                Try again
+              </button>
+              <button
+                type="button"
+                className="mt-3 text-sm font-semibold text-[#252b37] underline-offset-4 hover:underline"
+                onClick={() => setLocation('/sign-in')}
+              >
+                Go to sign in
+              </button>
+            </>
+          ) : (
+            <>
+              <div className="mx-auto grid h-11 w-11 place-items-center rounded-xl bg-[#f0b640]/15 text-[#9a6b0a]">
+                <RefreshCw size={20} className="animate-spin" />
+              </div>
+              <h2 className="mt-4 text-base font-bold text-[#252b37]">Opening Rollcallgo</h2>
+              <p className="mt-1 text-sm text-[#697386]">Taking you to administrator sign-in.</p>
+            </>
+          )}
         </div>
       </div>
     );
@@ -194,6 +361,7 @@ export function AdminPortal() {
   const { pendingReauth, closeReauth, requireReauth } = useAdminReauth();
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [activeTab, setActiveTab] = useState<
     | 'overview'
     | 'departments'
@@ -239,7 +407,8 @@ export function AdminPortal() {
 
   const systemLogsQuery = useQuery({
     queryKey: ['admin-system-logs'],
-    queryFn: () => customFetch<any[]>('/api/admin/system-logs'),
+    queryFn: () => customFetch<AdminSystemLog[]>('/api/admin/system-logs'),
+    refetchInterval: activeTab === 'logs' ? 5000 : false,
   });
 
   const invalidateDepartmentQueries = () => {
@@ -248,6 +417,7 @@ export function AdminPortal() {
     qc.invalidateQueries({ queryKey: ['admin-audit'] });
     qc.invalidateQueries({ queryKey: ['admin-lecturers'] });
     qc.invalidateQueries({ queryKey: lecturerKeys.lists('departments') });
+    qc.invalidateQueries({ queryKey: lecturerRegistrationDepartmentsKey });
   };
 
   const createDepartmentMutation = useMutation({
@@ -313,7 +483,8 @@ export function AdminPortal() {
 
   const overview = overviewQuery.data;
   const departments = departmentsQuery.data ?? [];
-  const systemLogs = (systemLogsQuery.data ?? []).filter(
+  const allSystemLogs = systemLogsQuery.data ?? [];
+  const systemLogs = allSystemLogs.filter(
     (l) => logLevelFilter === 'all' || l.level === logLevelFilter,
   );
 
@@ -375,7 +546,7 @@ export function AdminPortal() {
   const tabTitles: Record<typeof activeTab, string> = {
     overview: 'System Oversight Dashboard',
     departments: 'Department Management',
-    reference: 'Reference Data Management',
+    reference: 'Academic Catalog',
     lecturers: 'Lecturer Management & Activity',
     disputes: 'Identity Disputes & Support Queue',
     integrity: 'Attendance Integrity & Anomalies',
@@ -386,28 +557,27 @@ export function AdminPortal() {
   };
 
   return (
-    <div className="min-h-[100dvh] bg-background text-foreground flex">
+    <div className="min-h-[100dvh] bg-[#f5f7fb] text-[#1f2937] flex">
       {/* Admin Sidebar */}
       <aside
-        className={`fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#111c24] px-4 py-5 text-white shadow-xl transition-transform md:translate-x-0 ${
+        className={`admin-sidebar fixed inset-y-0 left-0 z-40 flex flex-col border-r border-[#e8ebf2] bg-[#f8f9fc] px-3 py-4 shadow-xl transition-[width,transform] duration-300 ease-in-out md:translate-x-0 md:shadow-none ${
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
-        }`}
+        } ${sidebarCollapsed ? 'md:w-[76px]' : 'md:w-[256px]'} w-[256px]`}
       >
-        <div className="flex items-center justify-between px-2 pb-5 border-b border-white/10">
-          <div className="flex items-center gap-2.5">
-            <div className="grid h-8 w-8 place-items-center rounded-lg bg-primary text-primary-foreground font-bold">
-              <ShieldCheck size={18} />
-            </div>
-            <div>
-              <strong className="block text-sm tracking-tight">Admin Portal</strong>
-              <span className="text-[10px] text-emerald-400 font-mono uppercase tracking-widest">
-                {isSuperAdmin ? 'Super Admin' : 'Dept Admin · Scoped'}
-              </span>
-            </div>
+        <div className="flex items-center justify-between pb-4 md:justify-center">
+          <div className={`flex items-center ${sidebarCollapsed ? 'md:justify-center' : 'gap-2.5'}`}>
+            <img
+              src="/rollcallgo-logo.png"
+              alt="Rollcallgo"
+              className={`h-10 w-auto max-w-[42px] object-contain ${sidebarCollapsed ? 'md:max-w-[42px]' : ''}`}
+            />
+            <span className={`admin-brand-name text-sm font-bold text-[#252b37] ${sidebarCollapsed ? 'md:hidden' : ''}`}>
+              Rollcallgo
+            </span>
           </div>
           <button
             type="button"
-            className="rounded p-1 text-white/60 hover:bg-white/10 md:hidden"
+            className="rounded-lg p-1 text-[#697386] hover:bg-[#eceff5] md:hidden"
             onClick={() => setSidebarOpen(false)}
             aria-label="Close admin sidebar"
           >
@@ -415,12 +585,12 @@ export function AdminPortal() {
           </button>
         </div>
 
-        <div className="eyebrow mt-6 px-3 !text-white/40">Campus Management</div>
-        <nav className="mt-2 space-y-1 overflow-y-auto flex-1">
+        <div className="mt-2 border-t border-[#edf0f5] pt-3" />
+        <nav className="space-y-1.5 overflow-y-auto flex-1">
           {[
             { key: 'overview', label: 'System Overview', icon: Activity },
             { key: 'departments', label: `Departments (${departments.length})`, icon: Building2 },
-            { key: 'reference', label: 'Reference Data', icon: BookOpen },
+            { key: 'reference', label: 'Academic Catalog', icon: BookOpen },
             { key: 'lecturers', label: 'Lecturer Management', icon: Users },
             { key: 'disputes', label: 'Disputes & Support', icon: ShieldAlert },
             { key: 'integrity', label: 'Attendance Integrity', icon: Cpu },
@@ -434,44 +604,51 @@ export function AdminPortal() {
               <button
                 key={key}
                 type="button"
+                title={label}
                 onClick={() => {
                   setActiveTab(key as typeof activeTab);
                   setSidebarOpen(false);
                 }}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
-                  active ? 'bg-primary text-primary-foreground shadow-sm' : 'text-white/70 hover:bg-white/5 hover:text-white'
-                }`}
+                className={`admin-nav-button flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                  active
+                    ? 'bg-gradient-to-br from-[#6558d9] to-[#8b7cf6] text-white shadow-[0_8px_18px_rgba(101,88,217,.18)]'
+                    : 'text-[#8b93a3] hover:bg-[#eef1f7] hover:text-[#6558d9]'
+                } ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : 'md:w-full md:justify-start md:px-3'}`}
                 data-testid={`admin-nav-${key}`}
               >
-                <Icon size={16} /> {label}
+                <Icon size={17} />
+                <span className={`admin-nav-label ${sidebarCollapsed ? 'md:hidden' : ''}`}>{label}</span>
               </button>
             );
           })}
         </nav>
 
-        <div className="mt-auto border-t border-white/10 pt-4">
+        <div className="mt-auto border-t border-[#edf0f5] pt-3">
           <div className="flex items-center justify-between">
-            <div className="min-w-0">
-              <div className="truncate text-xs font-bold text-white">{adminUser?.fullName}</div>
-              <div className="font-mono text-[10px] text-white/50 truncate">{adminUser?.email}</div>
+            <div className={`admin-user-details min-w-0 ${sidebarCollapsed ? 'md:hidden' : ''}`}>
+              <div className="truncate text-xs font-bold text-[#252b37]">{adminUser?.fullName}</div>
+              <div className="font-mono text-[10px] text-[#98a0ae] truncate">{adminUser?.email}</div>
             </div>
+            <div className={`h-9 w-9 place-items-center rounded-full bg-[#e8ebf5] text-xs font-bold text-[#6558d9] ${sidebarCollapsed ? 'md:grid' : 'hidden md:grid'}`}>
+              {(adminUser?.fullName ?? 'A').charAt(0)}
+            </div>
+          </div>
+          <div className="admin-return-link mt-3">
             <button
               type="button"
-              className="rounded-lg p-2 text-white/60 hover:bg-white/10 hover:text-white cursor-pointer"
+              className={`flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-[#8b93a3] transition hover:bg-[#eef1f7] hover:text-[#252b37] ${
+                sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0' : ''
+              }`}
               onClick={() => {
                 adminSignOut();
-                setLocation('/admin/login');
+                setLocation('/sign-in');
               }}
-              title="Sign out of admin"
+              title="Logout"
               data-testid="button-admin-signout"
             >
               <LogOut size={16} />
+              <span className={sidebarCollapsed ? 'md:hidden' : ''}>Logout</span>
             </button>
-          </div>
-          <div className="mt-3">
-            <Link href="/app" className="inline-flex items-center gap-1.5 text-[11px] text-accent hover:underline">
-              <ArrowLeft size={13} /> Return to Lecturer Workspace
-            </Link>
           </div>
         </div>
       </aside>
@@ -486,92 +663,91 @@ export function AdminPortal() {
       )}
 
       {/* Main Content Area */}
-      <div className="flex-1 md:pl-64 flex flex-col min-h-[100dvh] w-full">
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b bg-background/95 px-4 sm:px-8 backdrop-blur-md">
+      <div
+        className={`admin-main flex-1 flex flex-col min-h-[100dvh] w-full transition-[padding] duration-300 ${
+          sidebarCollapsed ? 'md:pl-[76px]' : 'md:pl-[256px]'
+        }`}
+      >
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#edf0f5] bg-white/95 px-4 sm:px-8 backdrop-blur-md">
           <div className="flex items-center gap-3">
             <button
               type="button"
-              className="rounded-lg p-2 hover:bg-muted md:hidden"
-              onClick={() => setSidebarOpen(true)}
+              className="rounded-lg p-2 hover:bg-muted"
+              onClick={() => {
+                if (window.matchMedia('(max-width: 767px)').matches) {
+                  setSidebarOpen((open) => !open);
+                } else {
+                  setSidebarCollapsed((collapsed) => !collapsed);
+                }
+              }}
               aria-label="Open admin navigation"
             >
               <Menu size={18} />
             </button>
-            <span className="font-serif text-base sm:text-lg font-bold">{tabTitles[activeTab]}</span>
-          </div>
-          <div className="flex items-center gap-3 text-xs font-mono text-muted-foreground tabular-nums">
-            <span>
-              {isSuperAdmin
-                ? 'All Departments'
-                : `Scoped: ${adminUser?.departments?.join(', ') || 'Department'}`}
+            <span className="font-serif text-base sm:text-lg font-bold text-[#252b37]">
+              {activeTab === 'overview' ? 'Dashboard' : tabTitles[activeTab]}
             </span>
-            <span>·</span>
-            <span>Auto-lock {sessionTimeoutMinutes}m</span>
+          </div>
+          <div className="flex items-center gap-2.5 text-xs text-[#697386]">
+            <span className="hidden sm:inline">
+              Administrator
+            </span>
+            <div className="h-9 w-9 rounded-full bg-gradient-to-br from-[#f3c9a8] to-[#9e6546] p-[2px]">
+              <div className="grid h-full w-full place-items-center rounded-full bg-white text-xs font-bold text-[#6558d9]">
+                {(adminUser?.fullName ?? 'A').charAt(0)}
+              </div>
+            </div>
+            <span className="hidden font-semibold text-[#252b37] lg:inline">{adminUser?.fullName}</span>
           </div>
         </header>
 
-        <main className="p-4 sm:p-8 space-y-8 flex-1">
+        <main className="p-4 sm:p-6 lg:p-8 space-y-6 flex-1">
           {/* TAB 1: SYSTEM OVERSIGHT */}
           {activeTab === 'overview' && (
             <div className="space-y-6" data-testid="section-admin-overview">
-              {/* 8 Key Oversight Counts */}
-              <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4 tabular-nums">
-                <div className="surface p-5">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Lecturers</div>
-                  <div className="mt-2 font-serif text-3xl font-extrabold">{overview?.totalLecturers ?? 0}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">Active institutional staff</div>
-                </div>
-                <div className="surface p-5">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Registered Students</div>
-                  <div className="mt-2 font-serif text-3xl font-extrabold">{overview?.registeredStudents ?? 0}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">{overview?.totalStudents ?? 0} on active rosters</div>
-                </div>
-                <div className="surface p-5">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Classes &amp; Sessions Today</div>
-                  <div className="mt-2 font-serif text-3xl font-extrabold text-primary">
-                    {overview?.sessionsToday ?? 0}
+              <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 tabular-nums">
+                {[
+                  {
+                    label: 'Total Departments',
+                    value: departments.length,
+                    icon: Building2,
+                    gradient: 'from-[#21aeb7] to-[#54c0cc]',
+                  },
+                  {
+                    label: 'Total Lecturers',
+                    value: overview?.totalLecturers ?? 0,
+                    icon: Users,
+                    gradient: 'from-[#4d73d8] to-[#72a0ed]',
+                  },
+                  {
+                    label: 'Sessions Today',
+                    value: overview?.sessionsToday ?? 0,
+                    icon: Activity,
+                    gradient: 'from-[#3292a8] to-[#61b6b9]',
+                  },
+                  {
+                    label: 'Check-ins Today',
+                    value: overview?.checkInsToday ?? 0,
+                    icon: BarChart3,
+                    gradient: 'from-[#687fd0] to-[#93aaf0]',
+                  },
+                ].map(({ label, value, icon: Icon, gradient }) => (
+                  <div
+                    key={label}
+                    className={`group relative min-h-[112px] overflow-hidden rounded-2xl bg-gradient-to-br ${gradient} px-5 py-5 text-white shadow-[0_12px_30px_rgba(80,104,160,.16)]`}
+                  >
+                    <div className="absolute right-[-18px] top-[-26px] h-24 w-24 rounded-full bg-white/10 transition-transform duration-500 group-hover:scale-125" />
+                    <div className="relative flex h-full items-center gap-4">
+                      <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl border border-white/20 bg-white/15">
+                        <Icon size={24} strokeWidth={1.8} />
+                      </div>
+                      <div>
+                        <div className="text-sm font-medium text-white/85">{label}</div>
+                        <div className="mt-1 text-3xl font-extrabold tracking-tight">{value}</div>
+                      </div>
+                    </div>
                   </div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {overview?.totalClasses ?? 0} classes · {overview?.openSessions ?? 0} live now
-                  </div>
-                </div>
-                <div className="surface p-5">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Check-ins Today</div>
-                  <div className="mt-2 font-serif text-3xl font-extrabold">{overview?.checkInsToday ?? 0}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    Needs-review rate: <span className="font-mono font-bold">{overview?.needsReviewRate ?? 0}%</span> ({overview?.reviewQueueCount ?? 0})
-                  </div>
-                </div>
-                <div className="surface p-5">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Open Disputes</div>
-                  <div className="mt-2 font-serif text-3xl font-extrabold text-amber-700">
-                    {overview?.openDisputesCount ?? 0}
-                  </div>
-                  <div className="mt-1 text-xs text-muted-foreground">Cases awaiting in-person check</div>
-                </div>
-                <div className="surface p-5">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Open / Unfinalised Flags</div>
-                  <div className="mt-2 font-serif text-3xl font-extrabold text-rose-700">
-                    {(overview?.openSessionFlags?.length ?? 0) + (overview?.unfinalisedLecturerFlags?.length ?? 0)}
-                  </div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {overview?.openSessionFlags?.length ?? 0} sessions · {overview?.unfinalisedLecturerFlags?.length ?? 0} lecturers
-                  </div>
-                </div>
-                <div className="surface p-5">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Total Sessions Held</div>
-                  <div className="mt-2 font-serif text-3xl font-extrabold">{overview?.totalSessions ?? 0}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {overview?.geofenceViolationCount ?? 0} geofence review flags
-                  </div>
-                </div>
-                <div className="surface p-5">
-                  <div className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">System Health</div>
-                  <div className="mt-2 font-serif text-3xl font-extrabold text-emerald-700">
-                    {overview?.systemHealth ?? '99.98%'}
-                  </div>
-                  <div className="mt-1 text-xs text-muted-foreground">API &amp; Verification Operational</div>
-                </div>
+                ))}
               </div>
 
               {/* Oversight Sub-navigation */}
@@ -591,10 +767,10 @@ export function AdminPortal() {
                     key={item.key}
                     type="button"
                     onClick={() => setOversightView(item.key as typeof oversightView)}
-                    className={`rounded-lg border px-3 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                    className={`rounded-full border px-3 py-2 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
                       oversightView === item.key
-                        ? 'border-primary bg-primary text-primary-foreground'
-                        : 'bg-card text-muted-foreground hover:text-foreground'
+                        ? 'border-[#6558d9] bg-[#6558d9] text-white shadow-[0_6px_16px_rgba(101,88,217,.16)]'
+                        : 'border-[#e8ebf2] bg-white text-[#7a8292] hover:border-[#d9ddeb] hover:text-[#4f5870]'
                     }`}
                   >
                     {item.label}
@@ -604,8 +780,8 @@ export function AdminPortal() {
 
               {oversightView === 'breakdown' && (
                 <div className="space-y-6">
-                  <div className="surface p-6">
-                    <h3 className="font-serif text-base font-bold">Department Usage, Attendance &amp; Adoption</h3>
+                  <div className="rounded-2xl border border-[#edf0f5] bg-white p-6 shadow-[0_10px_30px_rgba(45,55,72,.06)]">
+                    <h3 className="font-serif text-base font-bold text-[#252b37]">Department Usage, Attendance &amp; Adoption</h3>
                     <p className="mt-0.5 text-xs text-muted-foreground">
                       Active classes, sessions held, average attendance, and lecturer adoption by department.
                     </p>
@@ -1143,7 +1319,7 @@ export function AdminPortal() {
           {activeTab === 'disputes' && <AdminDisputesTab requireReauth={requireReauth} />}
 
           {/* TAB 6: ATTENDANCE INTEGRITY */}
-          {activeTab === 'integrity' && <AdminIntegrityTab />}
+          {activeTab === 'integrity' && <AdminIntegrityTab requireReauth={requireReauth} />}
 
           {/* TAB 7: AGGREGATE REPORTS */}
           {activeTab === 'reports' && <AdminReportsTab requireReauth={requireReauth} />}
@@ -1155,7 +1331,11 @@ export function AdminPortal() {
 
           {/* TAB 9: SECURITY, 2PA & APPEND-ONLY AUDIT LOG */}
           {activeTab === 'security' && (
-            <AdminSecurityTab isSuperAdmin={isSuperAdmin} requireReauth={requireReauth} />
+            <AdminSecurityTab
+              isSuperAdmin={isSuperAdmin}
+              adminEmail={adminUser?.email ?? ''}
+              requireReauth={requireReauth}
+            />
           )}
 
           {/* TAB 10: SERVER SYSTEM LOGS */}
@@ -1167,7 +1347,7 @@ export function AdminPortal() {
                     <Terminal size={18} className="text-primary" /> Server Activity &amp; Error Logs
                   </h2>
                   <p className="text-xs text-muted-foreground">
-                    Real-time server logs including failed login attempts, 2FA events, and API errors.
+                    Application events and API server errors. Refreshes every 5 seconds and retains the latest 200 entries.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1185,14 +1365,40 @@ export function AdminPortal() {
                   <button
                     type="button"
                     onClick={() => systemLogsQuery.refetch()}
+                    disabled={systemLogsQuery.isFetching}
                     className="btn btn-outline !px-3 !py-1.5 !text-xs whitespace-nowrap shrink-0"
                   >
-                    <RefreshCw size={13} /> Refresh
+                    <RefreshCw size={13} className={systemLogsQuery.isFetching ? 'animate-spin' : ''} />
+                    {systemLogsQuery.isFetching ? 'Refreshing…' : 'Refresh'}
                   </button>
                 </div>
               </div>
               <div className="divide-y font-mono text-xs">
-                {systemLogs.map((log: any) => (
+                {systemLogsQuery.isPending ? (
+                  <div className="p-5 text-muted-foreground" role="status">Loading system logs…</div>
+                ) : systemLogsQuery.isError ? (
+                  <div className="space-y-2 p-5 text-sm" role="alert">
+                    <p className="font-semibold text-destructive">Could not load system logs.</p>
+                    <p className="text-muted-foreground">
+                      {systemLogsQuery.error instanceof Error
+                        ? systemLogsQuery.error.message
+                        : 'Check your connection and try again.'}
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => systemLogsQuery.refetch()}
+                      className="btn btn-outline !px-3 !py-1.5 !text-xs"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : systemLogs.length === 0 ? (
+                  <div className="p-5 text-muted-foreground" role="status">
+                    {allSystemLogs.length === 0
+                      ? 'No server logs have been recorded yet.'
+                      : 'No entries match this level. Choose All levels to see the other logs.'}
+                  </div>
+                ) : systemLogs.map((log) => (
                   <div key={log.id} className="p-4 sm:p-5 hover:bg-muted/20 transition">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
@@ -1216,6 +1422,13 @@ export function AdminPortal() {
                       </time>
                     </div>
                     <div className="mt-1.5 font-sans text-xs font-semibold text-foreground">{log.message}</div>
+                    {log.category === 'api' && (
+                      <div className="mt-1 font-mono text-[11px] text-muted-foreground">
+                        {String(log.details.method ?? '')} {String(log.details.path ?? '')}
+                        {log.details.statusCode ? ` · HTTP ${log.details.statusCode}` : ''}
+                        {log.details.errorName ? ` · ${String(log.details.errorName)}` : ''}
+                      </div>
+                    )}
                   </div>
                 ))}
               </div>

@@ -7,6 +7,10 @@ const { Pool } = pg;
 let pool: any;
 let db: any;
 
+if (process.env.NODE_ENV === "production" && !process.env.DATABASE_URL) {
+  throw new Error("DATABASE_URL is required in production.");
+}
+
 try {
   if (process.env.DATABASE_URL) {
     pool = new Pool({ connectionString: process.env.DATABASE_URL });
@@ -53,6 +57,9 @@ try {
     };
   }
 } catch (err) {
+  if (process.env.NODE_ENV === "production") {
+    throw err;
+  }
   console.warn("[AI Studio] Failed to initialize DB, using fallback:", err);
   db = {};
   pool = {};
@@ -60,3 +67,4 @@ try {
 
 export { pool, db };
 export * from "./schema";
+export { studentPushTokensTable } from "./schema/studentIdentity";

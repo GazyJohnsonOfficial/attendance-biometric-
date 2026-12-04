@@ -125,6 +125,38 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/RosterResponse"
+  /classes/{classId}/students/{indexNumber}/portrait:
+    parameters:
+      - name: classId
+        in: path
+        required: true
+        schema:
+          type: string
+          format: uuid
+      - name: indexNumber
+        in: path
+        required: true
+        schema:
+          type: string
+    get:
+      operationId: getClassStudentPortrait
+      tags: [attendance]
+      summary: Retrieve a linked student's biometric portrait
+      description: Returns an encrypted-at-rest portrait only to the lecturer who owns this class while the student enrollment and biometric consent are active. Portrait access is audit-logged.
+      responses:
+        "200":
+          description: Biometric portrait image
+          content:
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/png:
+              schema: { type: string, format: binary }
+            image/webp:
+              schema: { type: string, format: binary }
+        "404":
+          description: Class or available portrait not found
+        "503":
+          description: Portrait decryption is temporarily unavailable
   /classes/{classId}/roster/preview:
     parameters:
       - name: classId
@@ -402,7 +434,7 @@ components:
         rosterCount: { type: integer }
         sessionsThisWeek: { type: integer }
         reviewCount: { type: integer }
-        attendanceRate: { type: number }
+        attendanceRate: { type: [number, "null"] }
         attendanceByWeek:
           type: array
           items: { $ref: "#/components/schemas/AttendanceWeek" }
@@ -461,7 +493,7 @@ components:
         rosterCount: { type: integer }
         registeredCount: { type: integer }
         faceEnrolledCount: { type: integer }
-        averageAttendance: { type: number }
+        averageAttendance: { type: [number, "null"] }
         lastSessionAt: { type: ["string", "null"], format: date-time }
         createdAt: { type: string, format: date-time }
     ClassDetail:
@@ -538,6 +570,14 @@ components:
         phone: { type: ["string", "null"] }
         linkStatus: { type: string, enum: [invited, matched, needs_approval, conflict] }
         faceEnrolled: { type: boolean }
+    EmailDelivery:
+      type: object
+      required: [status, sent, failed]
+      properties:
+        status: { type: string, enum: [sent, partial, failed, not_configured, no_recipients] }
+        sent: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        error: { type: string }
     RosterResponse:
       type: object
       required: [rows, rosterCount, registeredCount, faceEnrolledCount]
@@ -548,6 +588,7 @@ components:
         rosterCount: { type: integer }
         registeredCount: { type: integer }
         faceEnrolledCount: { type: integer }
+        emailDelivery: { $ref: "#/components/schemas/EmailDelivery" }
     SessionInput:
       type: object
       required: [topic, startsAt, endsAt, venue, expectedStudents, codeMode, openImmediately]

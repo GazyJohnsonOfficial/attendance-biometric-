@@ -1,5 +1,11 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../services/api_service.dart';
+import 'department_setup_screen.dart';
+import 'phone_setup_screen.dart';
+import 's3_face_capture_screen.dart';
+import 's4_my_classes_screen.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -15,6 +21,7 @@ class _SplashScreenState extends State<SplashScreen>
   late final Animation<double> _fadeIn;
   late final Animation<double> _heroSlide;
   late final Animation<double> _bottomSlide;
+  String? _restoreError;
 
   @override
   void initState() {
@@ -46,6 +53,41 @@ class _SplashScreenState extends State<SplashScreen>
     );
 
     _enterController.forward();
+    _restoreAccount();
+  }
+
+  Future<void> _restoreAccount() async {
+    try {
+      final api = Provider.of<ApiService>(context, listen: false);
+      final user = await api.restoreSession();
+      if (!mounted || user == null) return;
+
+      final Widget nextScreen;
+      if (!user.departmentActive) {
+        nextScreen = DepartmentSetupScreen(api: api, user: user);
+      } else if (user.phone?.trim().isNotEmpty != true) {
+        nextScreen = PhoneSetupScreen(api: api, user: user);
+      } else if (!user.faceEnrolled && user.biometricConsentActive) {
+        nextScreen = S3FaceCaptureScreen(api: api, user: user);
+      } else {
+        nextScreen = S4MyClassesScreen(
+          api: api,
+          studentIndex: user.indexNumber,
+          user: user,
+        );
+      }
+
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(builder: (_) => nextScreen),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _restoreError =
+            'Your saved sign-in could not be restored. Sign in again to continue.';
+      });
+      debugPrint('Student session restore failed: $error');
+    }
   }
 
   @override
@@ -86,7 +128,8 @@ class _SplashScreenState extends State<SplashScreen>
                   padding: const EdgeInsets.fromLTRB(24, 14, 24, 18),
                   child: ConstrainedBox(
                     constraints: BoxConstraints(
-                      minHeight: (constraints.maxHeight - 32).clamp(0.0, double.infinity),
+                      minHeight: (constraints.maxHeight - 32)
+                          .clamp(0.0, double.infinity),
                     ),
                     child: Column(
                       mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -97,7 +140,8 @@ class _SplashScreenState extends State<SplashScreen>
                           opacity: _fadeIn,
                           child: Center(
                             child: Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 7),
                               decoration: BoxDecoration(
                                 color: slateSurface.withValues(alpha: 0.9),
                                 borderRadius: BorderRadius.circular(24),
@@ -106,7 +150,8 @@ class _SplashScreenState extends State<SplashScreen>
                               child: const Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
-                                  Icon(Icons.shield_outlined, color: Color(0xFFCBD5E1), size: 14),
+                                  Icon(Icons.shield_outlined,
+                                      color: Color(0xFFCBD5E1), size: 14),
                                   SizedBox(width: 7),
                                   Text(
                                     'UNIVERSITY BIOMETRIC ATTENDANCE',
@@ -142,7 +187,9 @@ class _SplashScreenState extends State<SplashScreen>
                               AnimatedBuilder(
                                 animation: _pulseController,
                                 builder: (context, _) {
-                                  final floatY = math.sin(_pulseController.value * math.pi) * 3;
+                                  final floatY = math.sin(
+                                          _pulseController.value * math.pi) *
+                                      3;
                                   return Transform.translate(
                                     offset: Offset(0, floatY),
                                     child: SizedBox(
@@ -159,7 +206,7 @@ class _SplashScreenState extends State<SplashScreen>
                               ),
                               const SizedBox(height: 16),
                               const Text(
-                                'AttendIQ',
+                                'Rollcallgo',
                                 textAlign: TextAlign.center,
                                 style: TextStyle(
                                   color: Colors.white,
@@ -181,6 +228,17 @@ class _SplashScreenState extends State<SplashScreen>
                                   ),
                                 ),
                               ),
+                              if (_restoreError != null) ...[
+                                const SizedBox(height: 12),
+                                Text(
+                                  _restoreError!,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(
+                                    color: Color(0xFFFCA5A5),
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ],
                             ],
                           ),
                         ),
@@ -202,7 +260,8 @@ class _SplashScreenState extends State<SplashScreen>
                           child: Column(
                             children: [
                               Container(
-                                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 14, vertical: 12),
                                 decoration: BoxDecoration(
                                   color: slateSurface.withValues(alpha: 0.85),
                                   borderRadius: BorderRadius.circular(20),
@@ -212,20 +271,25 @@ class _SplashScreenState extends State<SplashScreen>
                                   children: [
                                     _GuaranteeRow(
                                       icon: Icons.phonelink_lock_rounded,
-                                      title: 'Hardware-Bound Account',
-                                      detail: 'Private device key prevents proxy logins',
+                                      title: 'Registered Device',
+                                      detail:
+                                          'A phone is linked to your verified student account',
                                     ),
-                                    Divider(height: 14, color: Color(0xFF1E293B)),
+                                    Divider(
+                                        height: 14, color: Color(0xFF1E293B)),
                                     _GuaranteeRow(
                                       icon: Icons.face_retouching_natural,
-                                      title: 'Live Face & Liveness Check',
-                                      detail: 'Pose prompts verify real presence in class',
+                                      title: 'Face Match & Lecturer Review',
+                                      detail:
+                                          'Server matching is active; liveness still needs review',
                                     ),
-                                    Divider(height: 14, color: Color(0xFF1E293B)),
+                                    Divider(
+                                        height: 14, color: Color(0xFF1E293B)),
                                     _GuaranteeRow(
                                       icon: Icons.qr_code_scanner_rounded,
                                       title: 'Rotating Projector Codes',
-                                      detail: 'Live 45-second codes & offline fallback queue',
+                                      detail:
+                                          'Use a signed student-app QR or session code',
                                     ),
                                   ],
                                 ),
@@ -237,20 +301,23 @@ class _SplashScreenState extends State<SplashScreen>
                                 onTap: _startOnboarding,
                                 child: Container(
                                   height: 58,
-                                  padding: const EdgeInsets.fromLTRB(24, 6, 7, 6),
+                                  padding:
+                                      const EdgeInsets.fromLTRB(24, 6, 7, 6),
                                   decoration: BoxDecoration(
                                     color: Colors.white,
                                     borderRadius: BorderRadius.circular(32),
                                     boxShadow: [
                                       BoxShadow(
-                                        color: Colors.black.withValues(alpha: 0.35),
+                                        color: Colors.black
+                                            .withValues(alpha: 0.35),
                                         blurRadius: 24,
                                         offset: const Offset(0, 10),
                                       ),
                                     ],
                                   ),
                                   child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
                                       const Text(
                                         'Get started',
@@ -473,7 +540,8 @@ class _BiometricEmblemPainter extends CustomPainter {
 
     // Smile / verified arc
     canvas.drawArc(
-      Rect.fromCenter(center: Offset(center.dx, center.dy + 5), width: 16, height: 10),
+      Rect.fromCenter(
+          center: Offset(center.dx, center.dy + 5), width: 16, height: 10),
       0.15 * math.pi,
       0.7 * math.pi,
       false,
@@ -485,16 +553,19 @@ class _BiometricEmblemPainter extends CustomPainter {
     final scanPaint = Paint()
       ..color = Colors.white.withValues(alpha: 0.45)
       ..strokeWidth = 1.6;
-    canvas.drawLine(Offset(left + 4, scanY), Offset(right - 4, scanY), scanPaint);
+    canvas.drawLine(
+        Offset(left + 4, scanY), Offset(right - 4, scanY), scanPaint);
   }
 
   @override
-  bool shouldRepaint(_BiometricEmblemPainter oldDelegate) => oldDelegate.pulse != pulse;
+  bool shouldRepaint(_BiometricEmblemPainter oldDelegate) =>
+      oldDelegate.pulse != pulse;
 }
 
 class _BiometricBackdropPainter extends CustomPainter {
   final Animation<double> animation;
-  _BiometricBackdropPainter({required this.animation}) : super(repaint: animation);
+  _BiometricBackdropPainter({required this.animation})
+      : super(repaint: animation);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -508,7 +579,8 @@ class _BiometricBackdropPainter extends CustomPainter {
           const Color(0xFF1E293B).withValues(alpha: 0.55),
           const Color(0xFF0B1120).withValues(alpha: 0.0),
         ],
-      ).createShader(Rect.fromCircle(center: center, radius: size.width * 0.72));
+      ).createShader(
+          Rect.fromCircle(center: center, radius: size.width * 0.72));
     canvas.drawCircle(center, size.width * 0.72, glowPaint);
 
     // Subtle concentric biometric rings

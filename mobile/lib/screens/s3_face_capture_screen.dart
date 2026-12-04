@@ -43,8 +43,8 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
       'hint': 'Keep your eyes visible without sunglasses or hats.',
     },
     {
-      'title': 'Capture with eyes closed',
-      'hint': 'Close both eyes briefly for the final liveness prompt.',
+      'title': 'Follow the final capture prompt',
+      'hint': 'Close both eyes briefly before the final selfie capture.',
     },
   ];
 
@@ -148,7 +148,6 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
         throw Exception('The captured portrait was empty. Please try again.');
       }
       final response = await widget.api.registerFacePortrait(
-        indexNumber: widget.user.indexNumber,
         photoBase64: base64Encode(photoBytes),
       );
       if (!mounted) return;
@@ -157,7 +156,11 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
         indexNumber: widget.user.indexNumber,
         fullName: widget.user.fullName,
         email: widget.user.email,
+        department: widget.user.department,
+        departmentActive: widget.user.departmentActive,
+        phone: widget.user.phone,
         faceEnrolled: true,
+        biometricConsentActive: widget.user.biometricConsentActive,
         boundDeviceId: widget.user.boundDeviceId,
       );
       ScaffoldMessenger.of(context).showSnackBar(
@@ -380,12 +383,16 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        'Step $_currentStep of 4: ${stepInfo['title']!}',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
+                      Flexible(
+                        child: Text(
+                          'Step $_currentStep of 4: ${stepInfo['title']!}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                          ),
                         ),
                       ),
                     ],
@@ -527,7 +534,7 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'Identity matching is not configured; portrait submission requires campus review.',
+                  'Your face template is encrypted for server-side check-in matching. Check-ins still require lecturer review until server-side liveness is verified.',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: Colors.white.withValues(alpha: 0.5),

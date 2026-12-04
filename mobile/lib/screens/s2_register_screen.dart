@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../services/api_service.dart';
 import '../widgets/auth_ui.dart';
 import '../widgets/error_result.dart';
+import 'phone_setup_screen.dart';
 import 's3_face_capture_screen.dart';
 import 's12_dispute_claim_screen.dart';
 
@@ -18,16 +19,22 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
   final _nameController = TextEditingController();
   final _indexController = TextEditingController();
   final _emailController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _otpController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
 
   bool _otpSent = false;
+  bool _phoneStepShown = false;
   String? _previewOtpHint;
   bool _consentGiven = false;
   bool _obscurePassword = true;
   bool _obscureConfirm = true;
   bool _isLoading = false;
+  bool _isLoadingDepartments = true;
+  String? _departmentsError;
+  String? _selectedDepartment;
+  List<String> _departments = [];
 
   late final AnimationController _animController;
   late final Animation<double> _fadeIn;
@@ -48,6 +55,7 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
         CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic));
 
     _animController.forward();
+    _loadDepartments();
   }
 
   @override
@@ -56,23 +64,87 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
     _nameController.dispose();
     _indexController.dispose();
     _emailController.dispose();
+    _phoneController.dispose();
     _otpController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     super.dispose();
   }
 
-  void _sendOtp() async {
+  Future<void> _loadDepartments() async {
+    setState(() {
+      _isLoadingDepartments = true;
+      _departmentsError = null;
+    });
+    try {
+      final departments = await widget.api.getStudentDepartments();
+      if (!mounted) return;
+      setState(() {
+        _departments = departments;
+        if (_selectedDepartment != null &&
+            !departments.contains(_selectedDepartment)) {
+          _selectedDepartment = null;
+        }
+        if (departments.isEmpty) {
+          _departmentsError =
+              'No active departments are available. Contact student services.';
+        }
+        _isLoadingDepartments = false;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _departments = [];
+        _departmentsError = error.toString().replaceAll('Exception: ', '');
+        _isLoadingDepartments = false;
+      });
+    }
+  }
+
+  bool _validateRegistrationDetails() {
     final name = _nameController.text.trim();
     final index = _indexController.text.trim();
     final email = _emailController.text.trim();
 
+    if (_selectedDepartment == null) {
+      showAppErrorDialog(
+        context,
+        title: 'Department required',
+        message: 'Select your department before continuing.',
+      );
+      return false;
+    }
     if (name.isEmpty || index.isEmpty || email.isEmpty) {
       showAppErrorDialog(
         context,
         title: 'Registration could not continue',
         message:
             'Please enter your full name, index number, and university email.',
+      );
+      return false;
+    }
+    return true;
+  }
+
+  void _continueToPhone() {
+    if (!_validateRegistrationDetails()) return;
+    setState(() => _phoneStepShown = true);
+  }
+
+  void _sendOtp() async {
+    if (!_validateRegistrationDetails()) return;
+    final name = _nameController.text.trim();
+    final index = _indexController.text.trim();
+    final email = _emailController.text.trim();
+    final phone = _phoneController.text.trim().replaceAll(
+          RegExp(r'[\s().-]'),
+          '',
+        );
+    if (!RegExp(r'^\+?\d{7,15}$').hasMatch(phone)) {
+      showAppErrorDialog(
+        context,
+        title: 'Phone number needed',
+        message: 'Enter a valid phone number with 7 to 15 digits.',
       );
       return;
     }
@@ -82,8 +154,13 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
     });
 
     try {
-      final res = await widget.api
-          .registerStart(fullName: name, indexNumber: index, email: email);
+      final res = await widget.api.registerStart(
+        fullName: name,
+        indexNumber: index,
+        email: email,
+        department: _selectedDepartment!,
+        phone: phone,
+      );
       if (!mounted) return;
       setState(() {
         _otpSent = true;
@@ -176,11 +253,12 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
       );
 
       if (!mounted) return;
+      final nextScreen = user.phone?.trim().isNotEmpty == true
+          ? S3FaceCaptureScreen(api: widget.api, user: user)
+          : PhoneSetupScreen(api: widget.api, user: user);
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(
-          builder: (_) => S3FaceCaptureScreen(api: widget.api, user: user),
-        ),
+        MaterialPageRoute(builder: (_) => nextScreen),
       );
     } catch (e) {
       if (!mounted) return;
@@ -211,7 +289,12 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
                   AuthTopBar(
                     onBack: () {
                       if (_otpSent) {
-                        setState(() => _otpSent = false);
+                        setState(() {
+                          _otpSent = false;
+                          _phoneStepShown = true;
+                        });
+                      } else if (_phoneStepShown) {
+                        setState(() => _phoneStepShown = false);
                       } else {
                         Navigator.of(context).maybePop();
                       }
@@ -219,56 +302,125 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
                   ),
                   const SizedBox(height: 18),
                   AuthHeader(
-                    title: _otpSent ? 'Verify & Secure' : 'Create your account',
+                    title: _otpSent
+                        ? 'Verify & Secure'
+                        : _phoneStepShown
+                            ? 'Add your phone number'
+                            : 'Create your account',
                     subtitle: _otpSent
                         ? 'Enter the 6-digit code sent to ${_emailController.text.trim()}, set your password, and accept consent.'
-                        : 'Provide your details to create your student account.',
+                        : _phoneStepShown
+                            ? 'Add your phone number before we email your verification code.'
+                            : 'Choose your department and enter your details. You can register before joining a class; only matching classes in your department will appear.',
                   ),
                   const SizedBox(height: 20),
                   AuthStepBar(
-                    currentStep: _otpSent ? 2 : 1,
-                    labels: const ['Details', 'Verify & Key', 'Face Scan'],
+                    currentStep: _otpSent
+                        ? 3
+                        : _phoneStepShown
+                            ? 2
+                            : 1,
+                    labels: const ['Details', 'Phone', 'Verify', 'Face Scan'],
                   ),
                   const SizedBox(height: 20),
                   AuthCard(
                     child: !_otpSent
-                        ? Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              AuthLabeledField(
-                                label: 'Full Name',
-                                controller: _nameController,
-                                hintText: 'e.g. Ama Boateng',
-                                prefixIcon: Icons.person_outline_rounded,
-                                textInputAction: TextInputAction.next,
-                              ),
-                              const SizedBox(height: 14),
-                              AuthLabeledField(
-                                label: 'Student Index Number',
-                                controller: _indexController,
-                                hintText: 'e.g. 5231001',
-                                prefixIcon: Icons.badge_outlined,
-                                keyboardType: TextInputType.number,
-                                textInputAction: TextInputAction.next,
-                              ),
-                              const SizedBox(height: 14),
-                              AuthLabeledField(
-                                label: 'Email Address',
-                                controller: _emailController,
-                                hintText: 'e.g. ama.boateng@university.edu',
-                                prefixIcon: Icons.mail_outline_rounded,
-                                keyboardType: TextInputType.emailAddress,
-                                textInputAction: TextInputAction.done,
-                                onSubmitted: (_) => _sendOtp(),
-                              ),
-                              const SizedBox(height: 22),
-                              AuthPrimaryButton(
-                                label: 'Send 6-Digit Code',
-                                isLoading: _isLoading,
-                                onPressed: _sendOtp,
-                              ),
-                            ],
-                          )
+                        ? (_phoneStepShown
+                            ? Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  AuthLabeledField(
+                                    label: 'Phone Number',
+                                    controller: _phoneController,
+                                    hintText: 'e.g. +233 24 123 4567',
+                                    prefixIcon: Icons.phone_outlined,
+                                    keyboardType: TextInputType.phone,
+                                    textInputAction: TextInputAction.done,
+                                    onSubmitted: (_) => _sendOtp(),
+                                  ),
+                                  const SizedBox(height: 14),
+                                  Text(
+                                    'We will email a 6-digit code to ${_emailController.text.trim()}. Check Spam/Junk if it does not arrive.',
+                                    style: const TextStyle(
+                                      color: kAuthTextMuted,
+                                      fontSize: 12,
+                                      height: 1.45,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 22),
+                                  AuthPrimaryButton(
+                                    label: 'Send 6-Digit Code',
+                                    isLoading: _isLoading,
+                                    onPressed: _sendOtp,
+                                  ),
+                                ],
+                              )
+                            : Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  AuthLabeledField(
+                                    label: 'Full Name',
+                                    controller: _nameController,
+                                    hintText: 'e.g. Ama Boateng',
+                                    prefixIcon: Icons.person_outline_rounded,
+                                    textInputAction: TextInputAction.next,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  AuthLabeledField(
+                                    label: 'Student Index Number',
+                                    controller: _indexController,
+                                    hintText: 'e.g. 5231001',
+                                    prefixIcon: Icons.badge_outlined,
+                                    keyboardType: TextInputType.text,
+                                    textInputAction: TextInputAction.next,
+                                  ),
+                                  const SizedBox(height: 14),
+                                  if (_isLoadingDepartments)
+                                    const LinearProgressIndicator()
+                                  else if (_departmentsError != null)
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          _departmentsError!,
+                                          style: const TextStyle(
+                                            color: Colors.red,
+                                            fontSize: 12,
+                                          ),
+                                        ),
+                                        TextButton(
+                                          onPressed: _loadDepartments,
+                                          child: const Text('Retry loading'),
+                                        ),
+                                      ],
+                                    )
+                                  else
+                                    AuthDepartmentPicker(
+                                      departments: _departments,
+                                      selectedDepartment: _selectedDepartment,
+                                      onChanged: (department) => setState(
+                                        () => _selectedDepartment = department,
+                                      ),
+                                    ),
+                                  const SizedBox(height: 14),
+                                  AuthLabeledField(
+                                    label: 'Email Address',
+                                    controller: _emailController,
+                                    hintText: 'e.g. ama.boateng@university.edu',
+                                    prefixIcon: Icons.mail_outline_rounded,
+                                    keyboardType: TextInputType.emailAddress,
+                                    textInputAction: TextInputAction.done,
+                                    onSubmitted: (_) => _continueToPhone(),
+                                  ),
+                                  const SizedBox(height: 22),
+                                  AuthPrimaryButton(
+                                    label: 'Continue',
+                                    isLoading: _isLoading,
+                                    onPressed: _continueToPhone,
+                                  ),
+                                ],
+                              ))
                         : Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -281,12 +433,14 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
                                     borderRadius: BorderRadius.circular(14),
                                     border: Border.all(color: kAuthBorder),
                                   ),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
+                                  child: Wrap(
+                                    alignment: WrapAlignment.center,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    spacing: 8,
                                     children: [
                                       const Icon(Icons.key_rounded,
                                           size: 16, color: kAuthBlack),
-                                      const SizedBox(width: 8),
                                       Text(
                                         'Verification code: $_previewOtpHint',
                                         style: const TextStyle(
@@ -300,15 +454,16 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
                                 ),
                                 const SizedBox(height: 14),
                               ],
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
+                              Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
                                 children: [
                                   TextButton.icon(
                                     onPressed: _isLoading
                                         ? null
                                         : () => setState(() {
                                               _otpSent = false;
+                                              _phoneStepShown = false;
                                             }),
                                     icon: const Icon(Icons.edit_outlined,
                                         size: 15, color: kAuthTextMuted),
@@ -338,6 +493,17 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
                                 prefixIcon: Icons.security_rounded,
                                 keyboardType: TextInputType.number,
                                 textInputAction: TextInputAction.next,
+                              ),
+                              const Padding(
+                                padding: EdgeInsets.only(top: 8),
+                                child: Text(
+                                  'No code yet? Check your Spam/Junk folder, then resend it.',
+                                  style: TextStyle(
+                                    color: kAuthTextMuted,
+                                    fontSize: 12,
+                                    height: 1.4,
+                                  ),
+                                ),
                               ),
                               const SizedBox(height: 14),
                               AuthLabeledField(
@@ -417,7 +583,7 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
                                       const SizedBox(width: 10),
                                       const Expanded(
                                         child: Text(
-                                          'I consent to biometric face verification under Ghana Act 843. Lecturers of classes I join will view my registration portrait, and this account will bind to this phone.',
+                                          'I consent to encrypted face-template creation, encrypted storage of my registration portrait, and self-hosted face matching. Lecturers of classes linked to my student account can view my portrait while biometric consent is active. Revoking consent deletes my portrait and face template. Flagged check-in photos are encrypted and deleted after 30 days. Biometric matching does not prove liveness or approve attendance; check-ins may still require lecturer review.',
                                           style: TextStyle(
                                             fontSize: 12,
                                             color: kAuthTextMuted,
@@ -431,7 +597,7 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
                               ),
                               const SizedBox(height: 20),
                               AuthPrimaryButton(
-                                label: 'Continue to Face Capture',
+                                label: 'Create Account',
                                 isLoading: _isLoading,
                                 onPressed: _completeRegistration,
                               ),
@@ -439,8 +605,10 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
                           ),
                   ),
                   const SizedBox(height: 28),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 4,
                     children: [
                       const Text(
                         'Already have an account? ',

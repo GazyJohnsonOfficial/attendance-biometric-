@@ -16,7 +16,7 @@ export const GetAttendanceOverviewResponse = zod.object({
   "rosterCount": zod.int(),
   "sessionsThisWeek": zod.int(),
   "reviewCount": zod.int(),
-  "attendanceRate": zod.number(),
+  "attendanceRate": zod.number().nullable(),
   "attendanceByWeek": zod.array(zod.object({
   "week": zod.string(),
   "attended": zod.int(),
@@ -79,6 +79,13 @@ const SessionItemSchema = zod.object({
   "createdAt": zod.coerce.date()
 });
 
+const EmailDeliverySchema = zod.object({
+  "status": zod.enum(['sent', 'partial', 'failed', 'not_configured', 'no_recipients']),
+  "sent": zod.int(),
+  "failed": zod.int(),
+  "error": zod.string().optional()
+});
+
 const ClassItemSchema = zod.object({
   "id": zod.string(),
   "department": zod.string(),
@@ -93,7 +100,7 @@ const ClassItemSchema = zod.object({
   "registeredCount": zod.int(),
   "faceEnrolledCount": zod.int(),
   "toConfirmCount": zod.int().optional(),
-  "averageAttendance": zod.number(),
+  "averageAttendance": zod.number().nullable(),
   "lastSessionAt": zod.coerce.date().nullable(),
   "createdAt": zod.coerce.date()
 });
@@ -199,7 +206,8 @@ export const GetClassRosterResponse = zod.object({
   "rows": zod.array(RosterRowSchema),
   "rosterCount": zod.int(),
   "registeredCount": zod.int(),
-  "faceEnrolledCount": zod.int()
+  "faceEnrolledCount": zod.int(),
+  "emailDelivery": EmailDeliverySchema.optional()
 });
 
 export const PreviewRosterParams = zod.object({
@@ -261,7 +269,8 @@ export const CommitRosterResponse = zod.object({
   "rows": zod.array(RosterRowSchema),
   "rosterCount": zod.int(),
   "registeredCount": zod.int(),
-  "faceEnrolledCount": zod.int()
+  "faceEnrolledCount": zod.int(),
+  "emailDelivery": EmailDeliverySchema.optional()
 });
 
 export const ListClassSessionsParams = zod.object({
