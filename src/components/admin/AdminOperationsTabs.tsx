@@ -5,7 +5,6 @@ import {
   Smartphone, UserCheck, UserX, X, Camera, GitMerge,
 } from 'lucide-react';
 import { customFetch } from '@/api-client-react/custom-fetch';
-import { getStudentPhotoUrl } from '@/lib/studentPhotos';
 import { useToast } from '@/hooks/use-toast';
 import type { DepartmentReferenceItem } from './AdminPortal';
 
@@ -778,21 +777,17 @@ export function AdminDisputesTab({ requireReauth }: { requireReauth: RequireReau
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold text-muted-foreground">Registration Reference Portrait</div>
                 <div className="overflow-hidden rounded-xl border bg-muted aspect-[4/3]">
-                  <img
-                    src={getStudentPhotoUrl(casePhotos.registrationPhotoKey) ?? ''}
-                    alt="Registration portrait"
-                    className="h-full w-full object-cover"
-                  />
+                  <div className="grid h-full place-items-center text-sm text-muted-foreground">
+                    No photo stored
+                  </div>
                 </div>
               </div>
               <div className="space-y-1.5">
                 <div className="text-xs font-semibold text-muted-foreground">Flagged Session Check-in Capture</div>
                 <div className="overflow-hidden rounded-xl border bg-muted aspect-[4/3]">
-                  <img
-                    src={getStudentPhotoUrl(casePhotos.checkinPhotoKey) ?? ''}
-                    alt="Session check-in capture"
-                    className="h-full w-full object-cover"
-                  />
+                  <div className="grid h-full place-items-center text-sm text-muted-foreground">
+                    No photo stored
+                  </div>
                 </div>
               </div>
             </div>
