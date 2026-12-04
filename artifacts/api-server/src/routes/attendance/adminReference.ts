@@ -4,11 +4,14 @@ import { Router, type IRouter, type Request } from "express";
 import { z } from "zod";
 import {
   memoryStore,
+  type StoredAcademicConfig,
   type StoredCourse,
   type StoredDepartment,
   type StoredLocation,
   type StoredProgramme,
+  type StoredReferenceRequest,
 } from "../../lib/attendanceStore";
+import { persistReferenceCatalogChanges } from "../../lib/referenceCatalog";
 import { requireAdmin } from "../../lib/authUtils";
 
 const router: IRouter = Router();
@@ -87,7 +90,7 @@ router.get("/admin/reference/departments", (_req, res): void => {
   res.json(items);
 });
 
-router.post("/admin/reference/departments", (req, res): void => {
+router.post("/admin/reference/departments", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can add departments." });
     return;
@@ -119,6 +122,7 @@ router.post("/admin/reference/departments", (req, res): void => {
 
   const now = new Date();
   const created: StoredDepartment = { id: randomUUID(), name, code, active: true, createdAt: now, updatedAt: now };
+  await persistReferenceCatalogChanges({ departments: [created] });
   memoryStore.departmentRecords.push(created);
   memoryStore.syncActiveDepartmentNames();
   memoryStore.persistSnapshot();
@@ -130,7 +134,7 @@ router.post("/admin/reference/departments", (req, res): void => {
   res.status(201).json(buildDepartmentResponse(created));
 });
 
-router.patch("/admin/reference/departments/:departmentId", (req, res): void => {
+router.patch("/admin/reference/departments/:departmentId", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can modify departments." });
     return;
@@ -147,22 +151,16 @@ router.patch("/admin/reference/departments/:departmentId", (req, res): void => {
   }
 
   const before = { name: dept.name, code: dept.code, active: dept.active };
+  const updated = { ...dept };
+  let renamedFrom: string | null = null;
   if (parsed.data.name !== undefined) {
     const nextName = parsed.data.name.trim();
     if (memoryStore.departmentRecords.some((d) => d.id !== dept.id && d.name.toLowerCase() === nextName.toLowerCase())) {
       res.status(409).json({ error: `Department "${nextName}" already exists.` });
       return;
     }
-    const oldLower = dept.name.toLowerCase();
-    if (nextName !== dept.name) {
-      for (const cls of memoryStore.classes) if (cls.department.toLowerCase() === oldLower) cls.department = nextName;
-      for (const p of memoryStore.programmeRecords) if (p.departmentId === dept.id) p.departmentName = nextName;
-      for (const c of memoryStore.courseRecords) if (c.departmentId === dept.id) c.departmentName = nextName;
-      for (const l of memoryStore.lecturerProfiles) {
-        l.departments = l.departments.map((d) => (d.toLowerCase() === oldLower ? nextName : d));
-      }
-      dept.name = nextName;
-    }
+    if (nextName !== dept.name) renamedFrom = dept.name;
+    updated.name = nextName;
   }
   if (parsed.data.code !== undefined) {
     const nextCode = parsed.data.code.trim().toUpperCase();
@@ -170,10 +168,59 @@ router.patch("/admin/reference/departments/:departmentId", (req, res): void => {
       res.status(409).json({ error: `Department code "${nextCode}" is already in use.` });
       return;
     }
-    dept.code = nextCode;
+    updated.code = nextCode;
   }
-  if (parsed.data.active !== undefined) dept.active = parsed.data.active;
-  dept.updatedAt = new Date();
+  if (parsed.data.active !== undefined) updated.active = parsed.data.active;
+  updated.updatedAt = new Date();
+
+  const nextProgrammes = renamedFrom
+    ? memoryStore.programmeRecords
+        .filter((programme) => programme.departmentId === dept.id)
+        .map((programme) => ({ ...programme, departmentName: updated.name }))
+    : [];
+  const nextCourses = renamedFrom
+    ? memoryStore.courseRecords
+        .filter((course) => course.departmentId === dept.id)
+        .map((course) => ({ ...course, departmentName: updated.name }))
+    : [];
+  const nextLecturerDepartments = renamedFrom
+    ? memoryStore.lecturerProfiles
+        .filter((lecturer) => lecturer.departments.some((name) => name.toLowerCase() === renamedFrom!.toLowerCase()))
+        .map((lecturer) => ({
+          userId: lecturer.userId,
+          departments: lecturer.departments.map((name) =>
+            name.toLowerCase() === renamedFrom!.toLowerCase() ? updated.name : name,
+          ),
+        }))
+    : [];
+  await persistReferenceCatalogChanges({
+    departments: [updated],
+    programmes: nextProgrammes,
+    courses: nextCourses,
+    lecturerDepartments: nextLecturerDepartments,
+    classDepartmentRename: renamedFrom ? { from: renamedFrom, to: updated.name } : undefined,
+  });
+
+  Object.assign(dept, updated);
+  for (const programme of nextProgrammes) {
+    const stored = memoryStore.programmeRecords.find((item) => item.id === programme.id);
+    if (stored) Object.assign(stored, programme);
+  }
+  for (const course of nextCourses) {
+    const stored = memoryStore.courseRecords.find((item) => item.id === course.id);
+    if (stored) Object.assign(stored, course);
+  }
+  for (const lecturer of nextLecturerDepartments) {
+    const stored = memoryStore.lecturerProfiles.find((item) => item.userId === lecturer.userId);
+    if (stored) stored.departments = lecturer.departments;
+  }
+  if (renamedFrom) {
+    for (const course of memoryStore.classes) {
+      if (course.department.toLowerCase() === renamedFrom.toLowerCase()) {
+        course.department = updated.name;
+      }
+    }
+  }
   memoryStore.syncActiveDepartmentNames();
   memoryStore.syncActiveCourseNames();
 
@@ -184,9 +231,9 @@ router.patch("/admin/reference/departments/:departmentId", (req, res): void => {
         : "department_deactivated"
       : "department_updated";
   auditRefAction(req, "reference_department", dept.id, action, before, {
-    name: dept.name,
-    code: dept.code,
-    active: dept.active,
+    name: updated.name,
+    code: updated.code,
+    active: updated.active,
   });
   memoryStore.persistSnapshot();
   res.json(buildDepartmentResponse(dept));
@@ -229,7 +276,7 @@ router.get("/admin/reference/programmes", (_req, res): void => {
   res.json(items);
 });
 
-router.post("/admin/reference/programmes", (req, res): void => {
+router.post("/admin/reference/programmes", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can manage programmes." });
     return;
@@ -268,6 +315,7 @@ router.post("/admin/reference/programmes", (req, res): void => {
     createdAt: now,
     updatedAt: now,
   };
+  await persistReferenceCatalogChanges({ programmes: [created] });
   memoryStore.programmeRecords.push(created);
   memoryStore.syncActiveProgrammeNames();
   memoryStore.persistSnapshot();
@@ -280,7 +328,7 @@ router.post("/admin/reference/programmes", (req, res): void => {
   res.status(201).json(buildProgrammeResponse(created));
 });
 
-router.patch("/admin/reference/programmes/:programmeId", (req, res): void => {
+router.patch("/admin/reference/programmes/:programmeId", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can modify programmes." });
     return;
@@ -296,41 +344,62 @@ router.patch("/admin/reference/programmes/:programmeId", (req, res): void => {
     return;
   }
   const before = { name: prog.name, code: prog.code, departmentName: prog.departmentName, active: prog.active };
+  const updated = { ...prog };
+  let renamedFrom: string | null = null;
   if (parsed.data.name !== undefined) {
     const nextName = parsed.data.name.trim();
     if (memoryStore.programmeRecords.some((p) => p.id !== prog.id && p.name.toLowerCase() === nextName.toLowerCase())) {
       res.status(409).json({ error: `Programme "${nextName}" already exists.` });
       return;
     }
-    const oldName = prog.name;
-    prog.name = nextName;
-    for (const c of memoryStore.courseRecords) {
-      c.programmeNames = c.programmeNames.map((n) => (n === oldName ? nextName : n));
-    }
-    for (const cls of memoryStore.classes) {
-      if (cls.programme === oldName) cls.programme = nextName;
-    }
+    if (nextName !== prog.name) renamedFrom = prog.name;
+    updated.name = nextName;
   }
-  if (parsed.data.code !== undefined) prog.code = parsed.data.code.trim().toUpperCase();
+  if (parsed.data.code !== undefined) updated.code = parsed.data.code.trim().toUpperCase();
   if (parsed.data.departmentId !== undefined) {
     const dept = memoryStore.departmentRecords.find((d) => d.id === parsed.data.departmentId);
     if (!dept) {
       res.status(404).json({ error: "Department not found." });
       return;
     }
-    prog.departmentId = dept.id;
-    prog.departmentName = dept.name;
+    updated.departmentId = dept.id;
+    updated.departmentName = dept.name;
   }
-  if (parsed.data.active !== undefined) prog.active = parsed.data.active;
-  prog.updatedAt = new Date();
+  if (parsed.data.active !== undefined) updated.active = parsed.data.active;
+  updated.updatedAt = new Date();
+  const nextCourses = renamedFrom
+    ? memoryStore.courseRecords
+        .filter((course) => course.programmeNames.includes(renamedFrom!))
+        .map((course) => ({
+          ...course,
+          programmeNames: course.programmeNames.map((name) =>
+            name === renamedFrom ? updated.name : name,
+          ),
+        }))
+    : [];
+  await persistReferenceCatalogChanges({
+    programmes: [updated],
+    courses: nextCourses,
+    classProgrammeRename: renamedFrom ? { from: renamedFrom, to: updated.name } : undefined,
+  });
+  Object.assign(prog, updated);
+  for (const course of nextCourses) {
+    const stored = memoryStore.courseRecords.find((item) => item.id === course.id);
+    if (stored) Object.assign(stored, course);
+  }
+  if (renamedFrom) {
+    for (const cls of memoryStore.classes) {
+      if (cls.programme === renamedFrom) cls.programme = updated.name;
+    }
+  }
   memoryStore.syncActiveProgrammeNames();
   memoryStore.syncActiveCourseNames();
   memoryStore.persistSnapshot();
   auditRefAction(req, "reference_programme", prog.id, "programme_updated", before, {
-    name: prog.name,
-    code: prog.code,
-    departmentName: prog.departmentName,
-    active: prog.active,
+    name: updated.name,
+    code: updated.code,
+    departmentName: updated.departmentName,
+    active: updated.active,
   });
   res.json(buildProgrammeResponse(prog));
 });
@@ -377,7 +446,7 @@ router.get("/admin/reference/courses", (_req, res): void => {
   res.json(items);
 });
 
-router.post("/admin/reference/courses", (req, res): void => {
+router.post("/admin/reference/courses", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can add courses." });
     return;
@@ -416,6 +485,7 @@ router.post("/admin/reference/courses", (req, res): void => {
     createdAt: now,
     updatedAt: now,
   };
+  await persistReferenceCatalogChanges({ courses: [created] });
   memoryStore.courseRecords.push(created);
   memoryStore.syncActiveCourseNames();
   memoryStore.persistSnapshot();
@@ -428,7 +498,7 @@ router.post("/admin/reference/courses", (req, res): void => {
   res.status(201).json(buildCourseResponse(created));
 });
 
-router.patch("/admin/reference/courses/:courseId", (req, res): void => {
+router.patch("/admin/reference/courses/:courseId", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can edit courses." });
     return;
@@ -450,23 +520,24 @@ router.patch("/admin/reference/courses/:courseId", (req, res): void => {
     active: course.active,
     programmeNames: course.programmeNames,
   };
+  const updated = { ...course };
   if (parsed.data.code !== undefined) {
     const nextCode = parsed.data.code.trim().toUpperCase();
     if (memoryStore.courseRecords.some((c) => c.id !== course.id && c.code.toLowerCase() === nextCode.toLowerCase())) {
       res.status(409).json({ error: `Course code "${nextCode}" already exists.` });
       return;
     }
-    course.code = nextCode;
+    updated.code = nextCode;
   }
-  if (parsed.data.title !== undefined) course.title = parsed.data.title.trim();
+  if (parsed.data.title !== undefined) updated.title = parsed.data.title.trim();
   if (parsed.data.departmentId !== undefined) {
     const dept = memoryStore.departmentRecords.find((d) => d.id === parsed.data.departmentId);
     if (!dept) {
       res.status(404).json({ error: "Department not found." });
       return;
     }
-    course.departmentId = dept.id;
-    course.departmentName = dept.name;
+    updated.departmentId = dept.id;
+    updated.departmentName = dept.name;
   }
   if (parsed.data.programmeIds !== undefined) {
     const progs = memoryStore.programmeRecords.filter((p) => parsed.data.programmeIds!.includes(p.id));
@@ -474,20 +545,22 @@ router.patch("/admin/reference/courses/:courseId", (req, res): void => {
       res.status(400).json({ error: "Select at least one valid programme." });
       return;
     }
-    course.programmeIds = progs.map((p) => p.id);
-    course.programmeNames = progs.map((p) => p.name);
+    updated.programmeIds = progs.map((p) => p.id);
+    updated.programmeNames = progs.map((p) => p.name);
   }
-  if (parsed.data.level !== undefined) course.level = parsed.data.level;
-  if (parsed.data.active !== undefined) course.active = parsed.data.active;
-  course.updatedAt = new Date();
+  if (parsed.data.level !== undefined) updated.level = parsed.data.level;
+  if (parsed.data.active !== undefined) updated.active = parsed.data.active;
+  updated.updatedAt = new Date();
+  await persistReferenceCatalogChanges({ courses: [updated] });
+  Object.assign(course, updated);
   memoryStore.syncActiveCourseNames();
   memoryStore.persistSnapshot();
   auditRefAction(req, "reference_course", course.id, "course_updated", before, {
-    code: course.code,
-    title: course.title,
-    level: course.level,
-    active: course.active,
-    programmeNames: course.programmeNames,
+    code: updated.code,
+    title: updated.title,
+    level: updated.level,
+    active: updated.active,
+    programmeNames: updated.programmeNames,
   });
   res.json(buildCourseResponse(course));
 });
@@ -504,7 +577,7 @@ router.get("/admin/reference/academic", (_req, res): void => {
   res.json(memoryStore.academicConfig);
 });
 
-router.post("/admin/reference/academic", (req, res): void => {
+router.post("/admin/reference/academic", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can update academic term lists." });
     return;
@@ -516,13 +589,15 @@ router.post("/admin/reference/academic", (req, res): void => {
   }
   const before = { ...memoryStore.academicConfig };
   const years = Array.from(new Set([...parsed.data.academicYears, parsed.data.currentAcademicYear]));
-  memoryStore.academicConfig = {
+  const updated: StoredAcademicConfig = {
     levels: Array.from(new Set(parsed.data.levels)).sort((a, b) => a - b),
     semesters: Array.from(new Set(parsed.data.semesters)),
     currentAcademicYear: parsed.data.currentAcademicYear,
     academicYears: years,
     updatedAt: new Date().toISOString(),
   };
+  await persistReferenceCatalogChanges({ academicConfig: updated });
+  memoryStore.academicConfig = updated;
   auditRefAction(
     req,
     "reference_academic",
@@ -566,7 +641,7 @@ router.get("/admin/reference/locations", (_req, res): void => {
   res.json(items);
 });
 
-router.post("/admin/reference/locations", (req, res): void => {
+router.post("/admin/reference/locations", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can add locations." });
     return;
@@ -590,6 +665,7 @@ router.post("/admin/reference/locations", (req, res): void => {
     createdAt: now,
     updatedAt: now,
   };
+  await persistReferenceCatalogChanges({ locations: [created] });
   memoryStore.locationRecords.push(created);
   memoryStore.syncActiveLocationNames();
   memoryStore.persistSnapshot();
@@ -600,7 +676,7 @@ router.post("/admin/reference/locations", (req, res): void => {
   res.status(201).json(buildLocationResponse(created));
 });
 
-router.patch("/admin/reference/locations/:locationId", (req, res): void => {
+router.patch("/admin/reference/locations/:locationId", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can edit locations." });
     return;
@@ -616,23 +692,26 @@ router.patch("/admin/reference/locations/:locationId", (req, res): void => {
     return;
   }
   const before = { name: loc.name, building: loc.building, active: loc.active };
+  const updated = { ...loc };
   if (parsed.data.name !== undefined) {
     const nextName = parsed.data.name.trim();
     if (memoryStore.locationRecords.some((l) => l.id !== loc.id && l.name.toLowerCase() === nextName.toLowerCase())) {
       res.status(409).json({ error: `Location "${nextName}" already exists.` });
       return;
     }
-    loc.name = nextName;
+    updated.name = nextName;
   }
-  if (parsed.data.building !== undefined) loc.building = parsed.data.building.trim();
-  if (parsed.data.active !== undefined) loc.active = parsed.data.active;
-  loc.updatedAt = new Date();
+  if (parsed.data.building !== undefined) updated.building = parsed.data.building.trim();
+  if (parsed.data.active !== undefined) updated.active = parsed.data.active;
+  updated.updatedAt = new Date();
+  await persistReferenceCatalogChanges({ locations: [updated] });
+  Object.assign(loc, updated);
   memoryStore.syncActiveLocationNames();
   memoryStore.persistSnapshot();
   auditRefAction(req, "reference_location", loc.id, "location_updated", before, {
-    name: loc.name,
-    building: loc.building,
-    active: loc.active,
+    name: updated.name,
+    building: updated.building,
+    active: updated.active,
   });
   res.json(buildLocationResponse(loc));
 });
@@ -857,7 +936,16 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
         errors.push(`Row ${row.rowNumber}: department code "${code}" is already in use.`);
         continue;
       }
-      memoryStore.departmentRecords.push({ id: randomUUID(), name, code, active: true, createdAt: now, updatedAt: now });
+      const department: StoredDepartment = {
+        id: randomUUID(),
+        name,
+        code,
+        active: true,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await persistReferenceCatalogChanges({ departments: [department] });
+      memoryStore.departmentRecords.push(department);
       added += 1;
     } else if (parsed.data.target === "programmes") {
       const [nameRaw, codeValue, deptNameValue] = cols;
@@ -882,7 +970,7 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
         errors.push(`Row ${row.rowNumber}: programme code must be 2–20 characters.`);
         continue;
       }
-      memoryStore.programmeRecords.push({
+      const programme: StoredProgramme = {
         id: randomUUID(),
         name,
         code,
@@ -891,7 +979,9 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
         active: true,
         createdAt: now,
         updatedAt: now,
-      });
+      };
+      await persistReferenceCatalogChanges({ programmes: [programme] });
+      memoryStore.programmeRecords.push(programme);
       added += 1;
     } else if (parsed.data.target === "courses") {
       const [codeValue, titleValue, deptNameValue, progNamesValue, levelRaw] = cols;
@@ -953,7 +1043,7 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
         );
         continue;
       }
-      memoryStore.courseRecords.push({
+      const course: StoredCourse = {
         id: randomUUID(),
         code,
         title,
@@ -965,7 +1055,9 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
         active: true,
         createdAt: now,
         updatedAt: now,
-      });
+      };
+      await persistReferenceCatalogChanges({ courses: [course] });
+      memoryStore.courseRecords.push(course);
       added += 1;
     } else if (parsed.data.target === "academic") {
       const [levelsValue, semestersValue, currentYearValue, yearsValue] = cols;
@@ -984,13 +1076,15 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
         continue;
       }
       const years = Array.from(new Set([...config.data.academicYears, config.data.currentAcademicYear]));
-      memoryStore.academicConfig = {
+      const academicConfig: StoredAcademicConfig = {
         levels: Array.from(new Set(config.data.levels)).sort((a, b) => a - b),
         semesters: Array.from(new Set(config.data.semesters)),
         currentAcademicYear: config.data.currentAcademicYear,
         academicYears: years,
         updatedAt: new Date().toISOString(),
       };
+      await persistReferenceCatalogChanges({ academicConfig });
+      memoryStore.academicConfig = academicConfig;
       added += 1;
     } else if (parsed.data.target === "locations") {
       const [nameValue, buildingValue = ""] = cols;
@@ -1008,14 +1102,16 @@ router.post("/admin/reference/import", async (req, res): Promise<void> => {
         skipped += 1;
         continue;
       }
-      memoryStore.locationRecords.push({
+      const location: StoredLocation = {
         id: randomUUID(),
         name,
         building,
         active: true,
         createdAt: now,
         updatedAt: now,
-      });
+      };
+      await persistReferenceCatalogChanges({ locations: [location] });
+      memoryStore.locationRecords.push(location);
       added += 1;
     }
   }
@@ -1058,7 +1154,7 @@ router.get("/admin/reference/requests", (_req, res): void => {
   res.json(items);
 });
 
-router.post("/admin/reference/requests/:requestId/resolve", (req, res): void => {
+router.post("/admin/reference/requests/:requestId/resolve", async (req, res): Promise<void> => {
   if (!isSuperAdmin(req)) {
     res.status(403).json({ error: "Only super administrators can approve or reject reference requests." });
     return;
@@ -1079,10 +1175,8 @@ router.post("/admin/reference/requests/:requestId/resolve", (req, res): void => 
   }
 
   const now = new Date();
-  reqItem.status = parsed.data.decision;
-  reqItem.adminNote = parsed.data.adminNote;
-  reqItem.resolvedAt = now;
-
+  let createdCourse: StoredCourse | undefined;
+  let createdLocation: StoredLocation | undefined;
   if (parsed.data.decision === "approved") {
     if (reqItem.type === "course" && reqItem.courseCode && reqItem.courseTitle) {
       const dept =
@@ -1093,8 +1187,12 @@ router.post("/admin/reference/requests/:requestId/resolve", (req, res): void => 
         memoryStore.programmeRecords.find(
           (p) => p.name.toLowerCase() === (reqItem.programmeName ?? "").toLowerCase(),
         ) ?? memoryStore.programmeRecords[0];
+        if (!dept) {
+          res.status(409).json({ error: "Add a department before approving a course request." });
+          return;
+        }
       if (!memoryStore.courseRecords.some((c) => c.code.toLowerCase() === reqItem.courseCode!.toLowerCase())) {
-        memoryStore.courseRecords.push({
+          createdCourse = {
           id: randomUUID(),
           code: reqItem.courseCode.toUpperCase(),
           title: reqItem.courseTitle,
@@ -1106,8 +1204,7 @@ router.post("/admin/reference/requests/:requestId/resolve", (req, res): void => 
           active: true,
           createdAt: now,
           updatedAt: now,
-        });
-        memoryStore.syncActiveCourseNames();
+        };
       }
     } else if (reqItem.type === "location" && reqItem.locationName) {
       if (
@@ -1115,18 +1212,38 @@ router.post("/admin/reference/requests/:requestId/resolve", (req, res): void => 
           (l) => l.name.toLowerCase() === reqItem.locationName!.toLowerCase(),
         )
       ) {
-        memoryStore.locationRecords.push({
+        createdLocation = {
           id: randomUUID(),
           name: reqItem.locationName,
           building: reqItem.building ?? "",
           active: true,
           createdAt: now,
           updatedAt: now,
-        });
-        memoryStore.syncActiveLocationNames();
+        };
       }
     }
   }
+
+  const updatedRequest: StoredReferenceRequest = {
+    ...reqItem,
+    status: parsed.data.decision,
+    resolvedAt: now,
+  };
+  if (parsed.data.adminNote !== undefined) {
+    updatedRequest.adminNote = parsed.data.adminNote;
+  }
+
+  await persistReferenceCatalogChanges({
+    courses: createdCourse ? [createdCourse] : undefined,
+    locations: createdLocation ? [createdLocation] : undefined,
+    referenceRequest: updatedRequest,
+  });
+  if (createdCourse) memoryStore.courseRecords.push(createdCourse);
+  if (createdLocation) memoryStore.locationRecords.push(createdLocation);
+  if (createdCourse) memoryStore.syncActiveCourseNames();
+  if (createdLocation) memoryStore.syncActiveLocationNames();
+  Object.assign(reqItem, updatedRequest);
+  memoryStore.persistSnapshot();
 
   auditRefAction(
     req,

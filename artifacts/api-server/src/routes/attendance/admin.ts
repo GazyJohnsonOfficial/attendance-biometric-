@@ -23,7 +23,18 @@ import {
   memoryStore,
   type StoredAnnouncement,
 } from "../../lib/attendanceStore";
-import { getAdminDepartmentScope, requireAdmin, verifyReauthHeader } from "../../lib/authUtils";
+import {
+  updateLecturerAccount,
+  updateLecturerPassword,
+} from "../../lib/lecturerAccounts";
+import { persistAdminPolicyState } from "../../lib/approvalQueues";
+import { UpdateAdminSettingsBodySchema as UpdateSettingsBody } from "../../lib/adminSettingsSchema";
+import {
+  getAdminDepartmentScope,
+  requireAdmin,
+  revokeAllUserSessions,
+  verifyReauthHeader,
+} from "../../lib/authUtils";
 
 const router: IRouter = Router();
 router.use("/admin", requireAdmin);
@@ -72,12 +83,16 @@ function requireReauth(req: Request, res: import("express").Response): boolean {
   return true;
 }
 
-function persistPolicySnapshot(
+async function persistPolicySnapshot(
   res: import("express").Response,
   failureMessage: string,
-): boolean {
+): Promise<boolean> {
   try {
     memoryStore.persistSnapshotOrThrow();
+    await persistAdminPolicyState(
+      memoryStore.adminSettings,
+      memoryStore.pendingApprovals,
+    );
     return true;
   } catch (error) {
     console.error("Failed to persist administrator policy state:", error);
@@ -327,7 +342,7 @@ const UpdateLecturerStatusBody = z.object({
   reason: z.string().trim().max(240).optional(),
 });
 
-router.post("/admin/lecturers/:userId/status", (req, res): void => {
+router.post("/admin/lecturers/:userId/status", async (req, res): Promise<void> => {
   const parsed = UpdateLecturerStatusBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
@@ -351,25 +366,28 @@ router.post("/admin/lecturers/:userId/status", (req, res): void => {
   }
 
   const before = { reviewStatus: profile.reviewStatus };
-  profile.reviewStatus = parsed.data.reviewStatus;
-
   if (parsed.data.reviewStatus === "suspended" || parsed.data.reviewStatus === "removed") {
-    for (const [tokenId, sess] of memoryStore.authSessions.entries()) {
-      if (sess.userId === profile.userId) memoryStore.authSessions.delete(tokenId);
-    }
+    await revokeAllUserSessions(profile.userId);
+  }
+  const updated = await updateLecturerAccount(profile.userId, {
+    reviewStatus: parsed.data.reviewStatus,
+  });
+  if (!updated) {
+    res.status(404).json({ error: "Lecturer profile not found." });
+    return;
   }
 
   recordAudit(req, "lecturer", profile.userId, `lecturer_status_${parsed.data.reviewStatus}`, {
     reason: parsed.data.reason,
     before,
-    after: { reviewStatus: profile.reviewStatus },
+    after: { reviewStatus: updated.reviewStatus },
     details: { staffId: profile.staffId, email: profile.email },
   });
 
-  res.json({ success: true, lecturer: profile });
+  res.json({ success: true, lecturer: updated });
 });
 
-router.post("/admin/lecturers/:userId/reset-signin", (req, res): void => {
+router.post("/admin/lecturers/:userId/reset-signin", async (req, res): Promise<void> => {
   if (!requireReauth(req, res)) return;
   const profile = memoryStore.lecturerProfiles.find((p) => p.userId === req.params.userId);
   if (!profile) {
@@ -382,11 +400,13 @@ router.post("/admin/lecturers/:userId/reset-signin", (req, res): void => {
     return;
   }
 
-  memoryStore.lecturerPasswordHashes.delete(profile.email.toLowerCase());
-  memoryStore.loginAttempts.delete(profile.email.toLowerCase());
-  for (const [tokenId, sess] of memoryStore.authSessions.entries()) {
-    if (sess.userId === profile.userId) memoryStore.authSessions.delete(tokenId);
+  await revokeAllUserSessions(profile.userId);
+  const passwordUpdated = await updateLecturerPassword(profile.email, null);
+  if (!passwordUpdated) {
+    res.status(404).json({ error: "Lecturer profile not found." });
+    return;
   }
+  memoryStore.loginAttempts.delete(profile.email.toLowerCase());
 
   recordAudit(req, "lecturer", profile.userId, "lecturer_signin_reset", {
     details: { staffId: profile.staffId, email: profile.email },
@@ -406,7 +426,7 @@ const EditLecturerDeptsBody = z.object({
   departments: z.array(z.string().trim().min(2).max(120)).min(1),
 });
 
-router.patch("/admin/lecturers/:userId/departments", (req, res): void => {
+router.patch("/admin/lecturers/:userId/departments", async (req, res): Promise<void> => {
   const parsed = EditLecturerDeptsBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
@@ -418,13 +438,18 @@ router.patch("/admin/lecturers/:userId/departments", (req, res): void => {
     return;
   }
   const before = { departments: [...profile.departments] };
-  profile.departments = Array.from(new Set(parsed.data.departments));
+  const departments = Array.from(new Set(parsed.data.departments));
+  const updated = await updateLecturerAccount(profile.userId, { departments });
+  if (!updated) {
+    res.status(404).json({ error: "Lecturer profile not found." });
+    return;
+  }
   recordAudit(req, "lecturer", profile.userId, "lecturer_departments_updated", {
     before,
-    after: { departments: profile.departments },
+    after: { departments: updated.departments },
     details: { staffId: profile.staffId },
   });
-  res.json({ success: true, lecturer: profile });
+  res.json({ success: true, lecturer: updated });
 });
 
 // ---------- 4. IDENTITY DISPUTES & SUPPORT (NO GLOBAL STUDENT SEARCH) ----------
@@ -1150,44 +1175,11 @@ router.get("/admin/integrity", async (req, res): Promise<void> => {
 });
 
 // ---------- 6. SETTINGS, POLICY, DATA REQUESTS & ANNOUNCEMENTS ----------
-const UpdateSettingsBody = z.object({
-  attendanceThresholdPct: z.number().min(50).max(100),
-  defaultRadiusM: z.number().min(20).max(500),
-  maxRadiusM: z.number().min(50).max(1000),
-  rotatingCodeSeconds: z.number().min(15).max(300),
-  strictGeofence: z.boolean(),
-  allowStaticCodes: z.boolean(),
-  sessionGraceBeforeMin: z.number().min(0).max(60),
-  sessionGraceAfterMin: z.number().min(0).max(60),
-  allowLateStatus: z.boolean(),
-  lateAfterMinutesDefault: z.number().min(1).max(120),
-  faceAutoPassMin: z.number().min(0.4).max(0.99),
-  faceMiddleBandMin: z.number().min(0.2).max(0.9),
-  middleBandPolicy: z.enum(["lecturer_review", "require_recapture", "flag_only"]),
-  registrationPhotoRetentionDays: z.number().min(30).max(1825),
-  attendancePhotoRetentionDays: z.number().min(7).max(730),
-  purgeSchedule: z.enum(["weekly", "monthly", "end_of_semester"]),
-  allowedStaffDomains: z.array(z.string().trim().min(3)).min(1),
-  allowPersonalStaffEmails: z.boolean(),
-  apiRateLimitPerMin: z.number().min(20).max(2000),
-  ipAllowList: z.array(z.string().trim()),
-  failedLoginLockoutAttempts: z.number().min(3).max(20),
-  sessionTimeoutMinutes: z.number().min(5).max(240),
-  twoFactorRequiredForAdmins: z.boolean(),
-  privacyPolicyVersion: z.string().trim().min(1).max(24),
-  privacyPolicyText: z.string().trim().min(10).max(4000),
-  consentNoticeText: z.string().trim().min(10).max(2000),
-  requireReconsentOnUpdate: z.boolean(),
-  emailTemplateInvite: z.string().trim().min(5).max(2000),
-  pushTemplateSessionOpen: z.string().trim().min(5).max(1000),
-  reason: z.string().trim().max(300).optional(),
-});
-
 router.get("/admin/settings", (_req, res): void => {
   res.json(memoryStore.adminSettings);
 });
 
-router.post("/admin/settings", (req, res): void => {
+router.post("/admin/settings", async (req, res): Promise<void> => {
   if (req.authSession?.role !== "super_admin") {
     res.status(403).json({ error: "Only super administrators can modify policy settings." });
     return;
@@ -1260,11 +1252,12 @@ router.post("/admin/settings", (req, res): void => {
         strictGeofence: nextSettings.strictGeofence,
       },
     });
-    if (!persistPolicySnapshot(res, "The approval request could not be saved. No policy changes were applied.")) {
+    if (!await persistPolicySnapshot(res, "The approval request could not be saved. No policy changes were applied.")) {
       memoryStore.pendingApprovals = memoryStore.pendingApprovals.filter((item) => item.id !== approval.id);
       memoryStore.audits = memoryStore.audits.filter(
         (audit) => audit.entityId !== approval.id || audit.action !== "threshold_change_pending_approval",
       );
+      memoryStore.persistSnapshot();
       return;
     }
     res.status(202).json({
@@ -1285,9 +1278,10 @@ router.post("/admin/settings", (req, res): void => {
     before,
     after: nextSettings,
   });
-  if (!persistPolicySnapshot(res, "Policy settings could not be saved. The previous settings remain in effect.")) {
+  if (!await persistPolicySnapshot(res, "Policy settings could not be saved. The previous settings remain in effect.")) {
     memoryStore.adminSettings = before;
     memoryStore.audits = memoryStore.audits.filter((item) => item.id !== audit.id);
+    memoryStore.persistSnapshot();
     return;
   }
 
@@ -1722,7 +1716,7 @@ router.get("/admin/approvals", (_req, res): void => {
   );
 });
 
-router.post("/admin/approvals/:approvalId/decide", (req, res): void => {
+router.post("/admin/approvals/:approvalId/decide", async (req, res): Promise<void> => {
   if (req.authSession?.role !== "super_admin") {
     res.status(403).json({ error: "Only super administrators can decide two-person approvals." });
     return;
@@ -1801,11 +1795,12 @@ router.post("/admin/approvals/:approvalId/decide", (req, res): void => {
     });
   }
 
-  if (!persistPolicySnapshot(res, "The approval decision could not be saved. No changes were applied.")) {
+  if (!await persistPolicySnapshot(res, "The approval decision could not be saved. No changes were applied.")) {
     Object.assign(approval, previousApproval);
     memoryStore.adminSettings = previousSettings;
     if (dispute && previousDispute) Object.assign(dispute, previousDispute);
     memoryStore.audits.splice(0, memoryStore.audits.length - previousAuditCount);
+    memoryStore.persistSnapshot();
     return;
   }
 

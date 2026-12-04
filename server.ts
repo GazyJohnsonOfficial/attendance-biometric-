@@ -6,6 +6,11 @@ import path from "path";
 import { fileURLToPath } from "url";
 import apiRouter from "./artifacts/api-server/src/routes/index.js";
 import { resolveRequestSession } from "./artifacts/api-server/src/lib/authUtils.js";
+import { initializeAdminSettings } from "./artifacts/api-server/src/lib/adminSettings.js";
+import { initializeApprovalQueues } from "./artifacts/api-server/src/lib/approvalQueues.js";
+import { initializeAuthSessions } from "./artifacts/api-server/src/lib/authSessions.js";
+import { initializeLecturerAccounts } from "./artifacts/api-server/src/lib/lecturerAccounts.js";
+import { initializeReferenceCatalog } from "./artifacts/api-server/src/lib/referenceCatalog.js";
 import {
   captureApiServerErrors,
   handleApiServerError,
@@ -63,6 +68,12 @@ async function startServer() {
       res.sendFile(path.resolve(distPath, "index.html"));
     });
   }
+
+  await initializeLecturerAccounts();
+  await initializeReferenceCatalog();
+  await initializeAdminSettings();
+  await initializeApprovalQueues();
+  await initializeAuthSessions();
 
   app.listen(port, "0.0.0.0", () => {
     console.log(`Server running on http://0.0.0.0:${port}`);

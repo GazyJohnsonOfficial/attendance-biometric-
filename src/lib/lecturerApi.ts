@@ -383,6 +383,13 @@ export function useLearnedAcademic() {
   });
 }
 
+export interface ReferenceRequestSubmissionResult {
+  emailDeliveryStatus: 'sent' | 'partial' | 'failed' | 'not_configured';
+  emailSentCount: number;
+  emailFailedCount: number;
+  emailDeliveryError?: string;
+}
+
 export function useSubmitReferenceRequest() {
   return useMutation({
     meta: { suppressActionErrorToast: true },
@@ -397,7 +404,7 @@ export function useSubmitReferenceRequest() {
       building?: string;
       note?: string;
     }) =>
-      customFetch('/api/lists/requests', {
+      customFetch<ReferenceRequestSubmissionResult>('/api/lists/requests', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

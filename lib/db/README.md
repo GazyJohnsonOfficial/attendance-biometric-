@@ -16,8 +16,10 @@ The API allows an in-memory database fallback only outside production. A
 production process must have a valid `DATABASE_URL` and must stop rather than
 start with non-persistent storage. It also requires a stable
 `AUTH_SESSION_SECRET` and `SESSION_SECRET` of at least 32 bytes; keep them
-consistent across API instances so student sessions and lecturer-generated
-attendance codes remain verifiable.
+consistent across API instances so admin, lecturer, and student sessions and
+lecturer-generated attendance codes remain verifiable. Configure
+`AUTH_SESSION_SECRET` locally whenever `DATABASE_URL` is set so persisted
+sessions remain valid across restarts.
 
 Student registration sends verification codes through SMTP when configured with
 `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, and `SMTP_PASS`. Local
@@ -28,6 +30,13 @@ mode in production.
 Set a stable `SESSION_SECRET` locally and in each server environment so
 lecturer-generated rotating attendance codes remain verifiable by the student
 API. Do not rely on the process-random development fallback across restarts.
+
+Administrator policy approvals and lecturer course/location requests are stored
+in PostgreSQL. If the local attendance snapshot contains these queues, apply the
+new migration and run
+`pnpm --filter @workspace/api-server import-local-approval-queues` with the
+verified `DATABASE_URL` before starting the updated app. Student dispute and
+device/photo queues remain outside this migration.
 
 ## Self-hosted student face matching
 

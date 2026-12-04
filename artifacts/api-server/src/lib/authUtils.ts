@@ -9,7 +9,16 @@ import {
 import { and, eq, isNull } from "drizzle-orm";
 import type { Request, RequestHandler, Response } from "express";
 import { db, studentAccountsTable, studentSessionsTable } from "@workspace/db";
-import { memoryStore, type StoredAuthSession } from "./attendanceStore";
+import {
+  hasDatabaseConnection,
+  memoryStore,
+  type StoredAuthSession,
+} from "./attendanceStore";
+import {
+  deleteAuthSessionRecord,
+  deleteUserAuthSessionRecords,
+  persistAuthSessionRecord,
+} from "./authSessions";
 
 export interface AuthenticatedStudent {
   id: string;
@@ -40,10 +49,12 @@ const AUTH_SESSION_COOKIE_OPTIONS = {
 };
 
 if (
-  process.env.NODE_ENV === "production" &&
+  (process.env.NODE_ENV === "production" || process.env.DATABASE_URL) &&
   (!CONFIGURED_SESSION_SECRET || Buffer.byteLength(CONFIGURED_SESSION_SECRET) < 32)
 ) {
-  throw new Error("AUTH_SESSION_SECRET must be configured with at least 32 bytes in production.");
+  throw new Error(
+    "AUTH_SESSION_SECRET must be configured with at least 32 bytes when using persistent sessions.",
+  );
 }
 
 function getSessionSecret(): string {
@@ -170,9 +181,28 @@ export function issueSessionToken(
     expiresAt: Date.now() + ttlMs,
   };
   memoryStore.authSessions.set(tokenId, session);
-  memoryStore.persistSnapshot();
+  if (!hasDatabaseConnection()) memoryStore.persistSnapshot();
   const sig = signTokenId(tokenId);
   return `${tokenId}.${sig}`;
+}
+
+export async function issuePersistentSessionToken(
+  sessionData: Omit<StoredAuthSession, "tokenId" | "expiresAt">,
+  ttlMs = 8 * 60 * 60 * 1000,
+): Promise<string> {
+  const token = issueSessionToken(sessionData, ttlMs);
+  const session = memoryStore.authSessions.get(token.split(".")[0] ?? "");
+  if (!session) {
+    throw new Error("The new authentication session could not be found in memory.");
+  }
+  try {
+    await persistAuthSessionRecord(session);
+  } catch (error) {
+    memoryStore.authSessions.delete(session.tokenId);
+    if (!hasDatabaseConnection()) memoryStore.persistSnapshot();
+    throw error;
+  }
+  return token;
 }
 
 export async function issueStudentSessionToken(
@@ -271,21 +301,14 @@ export async function revokeStudentSessionToken(token: string): Promise<boolean>
   return revoked.length > 0;
 }
 
-export function revokeSessionToken(token: string): boolean {
+export async function revokeSessionToken(token: string): Promise<boolean> {
   const session = verifySessionToken(token);
   if (!session) return false;
-  return memoryStore.authSessions.delete(session.tokenId);
+  return deleteAuthSessionRecord(session.tokenId);
 }
 
-export function revokeAllUserSessions(userId: string): number {
-  let count = 0;
-  for (const [tokenId, session] of memoryStore.authSessions.entries()) {
-    if (session.userId === userId) {
-      memoryStore.authSessions.delete(tokenId);
-      count += 1;
-    }
-  }
-  return count;
+export async function revokeAllUserSessions(userId: string): Promise<number> {
+  return deleteUserAuthSessionRecords(userId);
 }
 
 export function extractBearerToken(req: Request): string | null {

@@ -27,19 +27,27 @@ import {
   listOwnedClasses,
   writeAttendanceAudit,
 } from "../../lib/attendance";
+import { persistReferenceRequestWithAudit } from "../../lib/approvalQueues";
 import { hasDatabaseConnection, memoryStore, type StoredLecturerProfile } from "../../lib/attendanceStore";
 import {
   hashEmailVerificationCode,
   hashPassword,
-  issueSessionToken,
+  issuePersistentSessionToken,
   setAuthSessionCookie,
   verifyEmailVerificationCode,
 } from "../../lib/authUtils";
+import {
+  createLecturerAccount,
+  deleteLecturerAccount,
+  hasLecturerDuplicate,
+  updateLecturerAccount,
+} from "../../lib/lecturerAccounts";
 import { logger } from "../../lib/logger";
 import {
   hasStudentEmailDeliverySettings,
   isStudentEmailDeliveryConfigured,
   sendLecturerVerificationEmail,
+  sendNotificationEmails,
 } from "../../lib/studentEmail";
 
 const router: IRouter = Router();
@@ -86,14 +94,6 @@ function pruneLecturerRegistrationState(now: number): void {
     if (recent.length === 0) lecturerRegistrationRequests.delete(email);
     else lecturerRegistrationRequests.set(email, recent);
   }
-}
-
-function findLecturerDuplicate(email: string, staffId: string): boolean {
-  return memoryStore.lecturerProfiles.some(
-    (profile) =>
-      profile.email.trim().toLowerCase() === email ||
-      profile.staffId.trim().toLowerCase() === staffId.toLowerCase(),
-  );
 }
 
 router.get("/lecturer/register/departments", (_req, res): void => {
@@ -153,7 +153,7 @@ router.post("/lecturer/register", async (req, res): Promise<void> => {
     return;
   }
 
-  if (findLecturerDuplicate(email, staffId)) {
+  if (await hasLecturerDuplicate(email, staffId)) {
     res.status(409).json({ error: "An account with that email or staff ID already exists." });
     return;
   }
@@ -256,7 +256,7 @@ router.post("/lecturer/register/verify", async (req, res): Promise<void> => {
     return;
   }
 
-  if (findLecturerDuplicate(pending.email, pending.staffId)) {
+  if (await hasLecturerDuplicate(pending.email, pending.staffId)) {
     pendingLecturerRegistrations.delete(parsed.data.challengeId);
     res.status(409).json({ error: "An account with that email or staff ID already exists." });
     return;
@@ -274,9 +274,7 @@ router.post("/lecturer/register/verify", async (req, res): Promise<void> => {
     emailVerified: true,
     lastActiveAt: new Date(),
   };
-  memoryStore.lecturerProfiles.push(profile);
-  memoryStore.lecturerPasswordHashes.set(profile.email.toLowerCase(), pending.passwordHash);
-  memoryStore.persistSnapshot();
+  await createLecturerAccount(profile, pending.passwordHash);
   try {
     await writeAttendanceAudit(userId, "lecturer", userId, "lecturer_registered", {
       staffId: profile.staffId,
@@ -284,14 +282,13 @@ router.post("/lecturer/register/verify", async (req, res): Promise<void> => {
       departments: profile.departments,
     });
   } catch (error) {
-    memoryStore.lecturerProfiles = memoryStore.lecturerProfiles.filter((item) => item.userId !== userId);
-    memoryStore.lecturerPasswordHashes.delete(profile.email.toLowerCase());
+    await deleteLecturerAccount(userId);
     throw error;
   }
   pendingLecturerRegistrations.delete(parsed.data.challengeId);
 
   const sessionTtlMs = 8 * 60 * 60 * 1000;
-  const token = issueSessionToken(
+  const token = await issuePersistentSessionToken(
     {
       userId,
       email: profile.email,
@@ -351,8 +348,14 @@ router.patch("/lecturer/profile", async (req, res): Promise<void> => {
     }
     parsed.data.departments = valid;
   }
-  Object.assign(profile, parsed.data);
-  profile.lastActiveAt = new Date();
+  const updated = await updateLecturerAccount(req.userId!, {
+    ...parsed.data,
+    lastActiveAt: new Date(),
+  });
+  if (!updated) {
+    res.status(404).json({ error: "Lecturer profile not found." });
+    return;
+  }
   await writeAttendanceAudit(
     req.userId!,
     "lecturer",
@@ -360,7 +363,7 @@ router.patch("/lecturer/profile", async (req, res): Promise<void> => {
     "profile_updated",
     { fields: Object.keys(parsed.data) },
   );
-  res.json(profile);
+  res.json(updated);
 });
 
 const ReferenceRequestBody = z.object({
@@ -406,10 +409,10 @@ router.post("/lists/requests", async (req, res): Promise<void> => {
     return;
   }
   if (
-    parsed.data.type === "course" &&
+    (parsed.data.type === "course" || parsed.data.departmentName) &&
     !lecturerCanAccessDepartment(req.userId!, parsed.data.departmentName ?? "")
   ) {
-    res.status(403).json({ error: "Course requests must belong to one of your selected departments." });
+    res.status(403).json({ error: "Requests must belong to one of your selected departments." });
     return;
   }
 
@@ -431,24 +434,82 @@ router.post("/lists/requests", async (req, res): Promise<void> => {
     status: "pending" as const,
     createdAt: new Date(),
   };
+  if (hasDatabaseConnection()) {
+    await persistReferenceRequestWithAudit(item, req.userId!);
+  } else {
+    await writeAttendanceAudit(
+      req.userId!,
+      "reference_request",
+      item.id,
+      "reference_request_submitted",
+      {
+        type: item.type,
+        courseCode: item.courseCode,
+        locationName: item.locationName,
+      },
+    );
+  }
   memoryStore.referenceRequests.unshift(item);
+  memoryStore.persistSnapshot();
 
-  await writeAttendanceAudit(
-    req.userId!,
-    "reference_request",
-    item.id,
-    "reference_request_submitted",
-    {
-      type: item.type,
-      courseCode: item.courseCode,
-      locationName: item.locationName,
-    },
-  );
+  const adminEmail = process.env.ADMIN_NOTIFICATION_EMAIL?.trim() || "admin@school.edu.gh";
+  const requestType = item.type === "course" ? "course" : "location";
+  const requestedItem = item.type === "course"
+    ? `${item.courseCode}: ${item.courseTitle}`
+    : item.locationName ?? "location";
+  const requestDetails = [
+    `Requested item: ${requestedItem}`,
+    item.departmentName ? `Department: ${item.departmentName}` : undefined,
+    item.programmeName ? `Programme: ${item.programmeName}` : undefined,
+    item.level ? `Level: ${item.level}` : undefined,
+    item.building ? `Building: ${item.building}` : undefined,
+    item.note ? `Lecturer note: ${item.note}` : undefined,
+  ].filter((line): line is string => Boolean(line)).join("\n");
+  const emailResults = await Promise.all([
+    sendNotificationEmails(
+      [{ email: adminEmail, fullName: "Super Administrator" }],
+      `Rollcallgo: new ${requestType} request`,
+      `A lecturer submitted a request that needs review.\n\n` +
+        `Lecturer: ${item.lecturerName} (${item.lecturerEmail})\n` +
+        `${requestDetails}\n\n` +
+        "Review it in Academic Setup > Requests Inbox.",
+    ),
+    sendNotificationEmails(
+      [{ email: item.lecturerEmail, fullName: item.lecturerName }],
+      `Rollcallgo: your ${requestType} request was received`,
+      `Your request for ${requestedItem}${item.departmentName ? ` in ${item.departmentName}` : ""} ` +
+        "was received and is awaiting Super Admin review.",
+    ),
+  ]);
+  const emailSentCount = emailResults.reduce((total, result) => total + result.sent, 0);
+  const emailFailedCount = emailResults.reduce((total, result) => total + result.failed, 0);
+  const emailDeliveryStatus = emailFailedCount === 0
+    ? "sent"
+    : emailSentCount > 0
+      ? "partial"
+      : emailResults.every((result) => result.status === "not_configured")
+        ? "not_configured"
+        : "failed";
+  const emailDeliveryError = emailDeliveryStatus === "not_configured"
+    ? "SMTP email delivery is not configured."
+    : emailDeliveryStatus === "sent"
+      ? undefined
+      : "One or more request notification emails could not be sent.";
+  if (emailDeliveryStatus !== "sent") {
+    logger.warn(
+      { requestId: item.id, emailDeliveryStatus, emailSentCount, emailFailedCount },
+      "Reference request email notifications were not fully delivered.",
+    );
+  }
 
   res.status(201).json({
     ...item,
     createdAt: item.createdAt.toISOString(),
     resolvedAt: null,
+    emailDeliveryStatus,
+    emailSentCount,
+    emailFailedCount,
+    ...(emailDeliveryError ? { emailDeliveryError } : {}),
   });
 });
 
@@ -844,14 +905,17 @@ router.get("/lecturer/notifications", async (req, res): Promise<void> => {
   for (const rr of memoryStore.referenceRequests) {
     if (rr.lecturerUserId !== req.userId!) continue;
     if (rr.type === "course" && !lecturerCanAccessDepartment(req.userId!, rr.departmentName ?? "")) continue;
-    if (rr.status === "pending") continue;
     const label = rr.type === "course" ? rr.courseTitle?.trim() || "Course" : rr.locationName ?? "Venue";
+    const requestType = rr.type === "course" ? "Course" : "Location";
+    const isPending = rr.status === "pending";
     notifications.push({
       id: `ref-req-${rr.id}`,
       type: "reference_request",
-      title: `${rr.type === "course" ? "Course" : "Location"} request ${rr.status}`,
-      detail: `${label}${rr.adminNote ? ` · ${rr.adminNote}` : ""}`,
-      tone: rr.status === "approved" ? "success" : "warning",
+      title: isPending ? `${requestType} request submitted` : `${requestType} request ${rr.status}`,
+      detail: isPending
+        ? `${label}${rr.departmentName ? ` · ${rr.departmentName}` : ""} — awaiting Super Admin review.`
+        : `${label}${rr.adminNote ? ` · ${rr.adminNote}` : ""}`,
+      tone: isPending ? "neutral" : rr.status === "approved" ? "success" : "warning",
       href: "/classes",
       createdAt: (rr.resolvedAt ?? rr.createdAt).toISOString(),
     });

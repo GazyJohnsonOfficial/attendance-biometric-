@@ -1,0 +1,1 @@
+ALTER TABLE "lecturer_accounts" ALTER COLUMN "password_hash" DROP NOT NULL;

@@ -73,6 +73,17 @@ interface AdminSystemLog {
   details: Record<string, unknown>;
 }
 
+interface AdminReferenceRequestNotice {
+  id: string;
+  type: 'course' | 'location';
+  lecturerName: string;
+  departmentName?: string;
+  courseCode?: string;
+  courseTitle?: string;
+  locationName?: string;
+  status: 'pending' | 'approved' | 'rejected';
+}
+
 export const SUPER_ADMIN_USER_ID = 'admin_super_1';
 export const SUPER_ADMIN_EMAIL = 'admin@school.edu.gh';
 
@@ -393,6 +404,7 @@ export function AdminPortal() {
   const [logLevelFilter, setLogLevelFilter] = useState<'all' | 'auth' | 'warn' | 'error' | 'info'>('all');
 
   const isSuperAdmin = adminUser?.role === 'super_admin';
+  const notifiedReferenceRequestIds = useRef<Set<string> | null>(null);
 
   const overviewQuery = useQuery({
     queryKey: ['admin-overview'],
@@ -404,6 +416,63 @@ export function AdminPortal() {
     queryKey: ['admin-reference-departments'],
     queryFn: () => customFetch<DepartmentReferenceItem[]>('/api/admin/reference/departments'),
   });
+
+  const referenceRequestsQuery = useQuery<AdminReferenceRequestNotice[]>({
+    queryKey: ['admin-reference-requests'],
+    queryFn: () => customFetch<AdminReferenceRequestNotice[]>('/api/admin/reference/requests'),
+    enabled: isSuperAdmin,
+    refetchInterval: isSuperAdmin ? 10000 : false,
+  });
+
+  useEffect(() => {
+    const requests = referenceRequestsQuery.data;
+    if (!isSuperAdmin || !requests) return;
+
+    if (!notifiedReferenceRequestIds.current) {
+      let storedIds: unknown;
+      try {
+        storedIds = JSON.parse(
+          window.localStorage.getItem('rollcallgo-admin-notified-reference-requests') ?? '[]',
+        );
+      } catch {
+        storedIds = [];
+      }
+      notifiedReferenceRequestIds.current = new Set(
+        Array.isArray(storedIds)
+          ? storedIds.filter((id): id is string => typeof id === 'string')
+          : [],
+      );
+    }
+
+    const seenIds = notifiedReferenceRequestIds.current;
+    const newRequests = requests.filter(
+      (request) => request.status === 'pending' && !seenIds.has(request.id),
+    );
+    for (const request of newRequests) seenIds.add(request.id);
+    if (newRequests.length === 0) return;
+
+    const first = newRequests[0];
+    if (!first) return;
+    const requestedItem = first.type === 'course'
+      ? `${first.courseCode ?? ''} ${first.courseTitle ?? ''}`.trim()
+      : first.locationName ?? 'a location';
+    toast({
+      title: newRequests.length === 1
+        ? 'New lecturer request'
+        : `${newRequests.length} new lecturer requests`,
+      description: `${first.lecturerName} requested ${requestedItem}` +
+        `${first.departmentName ? ` · ${first.departmentName}` : ''}. Check Academic Setup → Requests Inbox.`,
+    });
+
+    try {
+      window.localStorage.setItem(
+        'rollcallgo-admin-notified-reference-requests',
+        JSON.stringify(Array.from(seenIds).slice(-300)),
+      );
+    } catch {
+      // The current page still tracks notified IDs if browser storage is unavailable.
+    }
+  }, [isSuperAdmin, referenceRequestsQuery.data, toast]);
 
   const systemLogsQuery = useQuery({
     queryKey: ['admin-system-logs'],

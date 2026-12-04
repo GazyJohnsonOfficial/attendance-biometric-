@@ -12,7 +12,7 @@ import {
   clearAuthSessionCookie,
   hashPassword,
   issueReauthToken,
-  issueSessionToken,
+  issuePersistentSessionToken,
   requireAdmin,
   resolveRequestSession,
   revokeAllUserSessions,
@@ -21,6 +21,11 @@ import {
   verifyPasscodeConstantTime,
   verifyPassword,
 } from "../../lib/authUtils";
+import {
+  findLecturerAccountByEmail,
+  updateLecturerAccount,
+  updateLecturerPassword,
+} from "../../lib/lecturerAccounts";
 
 const router: IRouter = Router();
 
@@ -202,7 +207,7 @@ router.post("/auth/admin/claim", (_req, res): void => {
   });
 });
 
-router.post("/auth/login", (req, res): void => {
+router.post("/auth/login", async (req, res): Promise<void> => {
   const parsed = LoginBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
@@ -338,7 +343,7 @@ router.post("/auth/login", (req, res): void => {
     }
 
     const ttlMs = (memoryStore.adminSettings.sessionTimeoutMinutes || 30) * 60_000;
-    const token = issueSessionToken(
+    const token = await issuePersistentSessionToken(
       {
         userId: adminProfile.id,
         email: adminProfile.email,
@@ -379,9 +384,8 @@ router.post("/auth/login", (req, res): void => {
   }
 
   // Lecturer sign-in
-  const lecturer = memoryStore.lecturerProfiles.find(
-    (p) => p.email.toLowerCase() === emailLower,
-  );
+  const lecturerAccount = await findLecturerAccountByEmail(emailLower);
+  const lecturer = lecturerAccount?.profile;
 
   if (!lecturer) {
     recordFailedAttempt(emailLower, ip);
@@ -413,7 +417,7 @@ router.post("/auth/login", (req, res): void => {
     return;
   }
 
-  const storedHash = memoryStore.lecturerPasswordHashes.get(lecturer.email.toLowerCase());
+  const storedHash = lecturerAccount?.passwordHash;
   if (parsed.data.demo) {
     res.status(401).json({ error: "Demo sign-in is only available for administrator preview accounts." });
     return;
@@ -446,11 +450,11 @@ router.post("/auth/login", (req, res): void => {
     return;
   }
 
-  lecturer.lastActiveAt = new Date();
+  await updateLecturerAccount(lecturer.userId, { lastActiveAt: new Date() });
   recordSuccessfulLoginTelemetry(emailLower, ip);
 
   const sessionTtlMs = 8 * 60 * 60 * 1000;
-  const token = issueSessionToken(
+  const token = await issuePersistentSessionToken(
     {
       userId: lecturer.userId,
       email: lecturer.email,
@@ -483,7 +487,7 @@ router.post("/auth/login", (req, res): void => {
   });
 });
 
-router.post("/auth/2fa/verify", (req, res): void => {
+router.post("/auth/2fa/verify", async (req, res): Promise<void> => {
   const parsed = VerifyTwoFactorBody.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
@@ -510,7 +514,7 @@ router.post("/auth/2fa/verify", (req, res): void => {
 
   memoryStore.twoFactorChallenges.delete(challenge.challengeId);
   const ttlMs = (memoryStore.adminSettings.sessionTimeoutMinutes || 30) * 60_000;
-  const token = issueSessionToken(
+  const token = await issuePersistentSessionToken(
     {
       userId: challenge.userId,
       email: challenge.email,
@@ -604,9 +608,7 @@ router.post("/auth/lecturer/password-reset/request", async (req, res): Promise<v
     return;
   }
 
-  const lecturer = memoryStore.lecturerProfiles.find(
-    (p) => p.email.toLowerCase() === emailLower,
-  );
+  const lecturer = (await findLecturerAccountByEmail(emailLower))?.profile;
 
   if (!lecturer || lecturer.reviewStatus === "removed" || lecturer.reviewStatus === "suspended") {
     res.json({
@@ -661,7 +663,7 @@ router.post("/auth/lecturer/password-reset/request", async (req, res): Promise<v
   });
 });
 
-router.post("/auth/lecturer/password-reset/confirm", (req, res): void => {
+router.post("/auth/lecturer/password-reset/confirm", async (req, res): Promise<void> => {
   const ip = req.ip ?? "127.0.0.1";
   const rate = checkAuthRateLimit(ip);
   if (!rate.allowed) {
@@ -689,9 +691,7 @@ router.post("/auth/lecturer/password-reset/confirm", (req, res): void => {
     return;
   }
 
-  const lecturer = memoryStore.lecturerProfiles.find(
-    (p) => p.email.toLowerCase() === emailLower,
-  );
+  const lecturer = (await findLecturerAccountByEmail(emailLower))?.profile;
 
   if (!lecturer) {
     res.status(404).json({ error: "Lecturer account not found." });
@@ -703,10 +703,17 @@ router.post("/auth/lecturer/password-reset/confirm", (req, res): void => {
     return;
   }
 
+  const revokedCount = await revokeAllUserSessions(lecturer.userId);
+  const passwordUpdated = await updateLecturerPassword(
+    emailLower,
+    hashPassword(parsed.data.newPassword),
+  );
+  if (!passwordUpdated) {
+    res.status(404).json({ error: "Lecturer account not found." });
+    return;
+  }
   lecturerResetCodes.delete(emailLower);
-  memoryStore.lecturerPasswordHashes.set(emailLower, hashPassword(parsed.data.newPassword));
   memoryStore.loginAttempts.delete(emailLower);
-  const revokedCount = revokeAllUserSessions(lecturer.userId);
   clearAuthSessionCookie(res);
   memoryStore.persistSnapshot();
 
@@ -720,16 +727,16 @@ router.post("/auth/lecturer/password-reset/confirm", (req, res): void => {
   res.json({ ok: true, revokedSessions: revokedCount });
 });
 
-router.post("/auth/logout", (req, res): void => {
+router.post("/auth/logout", async (req, res): Promise<void> => {
   const token = extractBearerToken(req);
   if (token) {
-    revokeSessionToken(token);
+    await revokeSessionToken(token);
   }
   clearAuthSessionCookie(res);
   res.json({ success: true });
 });
 
-router.post("/auth/logout-all", (req, res): void => {
+router.post("/auth/logout-all", async (req, res): Promise<void> => {
   const session = resolveRequestSession(req);
   const targetUserId = session?.userId ?? req.userId;
   if (!targetUserId) {
@@ -737,7 +744,7 @@ router.post("/auth/logout-all", (req, res): void => {
     return;
   }
 
-  const revokedCount = revokeAllUserSessions(targetUserId);
+  const revokedCount = await revokeAllUserSessions(targetUserId);
   clearAuthSessionCookie(res);
   memoryStore.addSystemLog({
     level: "auth",

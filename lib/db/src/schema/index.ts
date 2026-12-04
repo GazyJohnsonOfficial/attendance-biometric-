@@ -18,4 +18,10 @@
 //   export type Post = typeof postsTable.$inferSelect;
 
 export * from "./attendance";
+export * from "./adminSettings";
+export * from "./adminSettings";
+export * from "./approvalQueues";
+export * from "./authSessions";
+export * from "./lecturer";
+export * from "./reference";
 export * from "./studentIdentity";

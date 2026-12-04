@@ -2068,10 +2068,12 @@ function ClassesPage() {
         note: reqCourseNote.trim() || undefined,
       },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
           toast({
             title: 'Course request submitted',
-            description: 'Sent to the Admin Requests Inbox for approval.',
+            description: `Saved in the Admin Requests Inbox. ${result.emailDeliveryStatus === 'sent'
+              ? 'Email notices were sent to you and the Super Admin.'
+              : result.emailDeliveryError ?? 'Email notifications could not be sent.'}`,
           });
           setRequestCourseOpen(false);
           setReqCourseCode('');
@@ -2667,15 +2669,18 @@ function ClassPage({ classId }: { classId: string }) {
     submitRefRequest.mutate(
       {
         type: 'location',
+        departmentName: detail.data?.classroom.department,
         locationName: reqLocName.trim(),
         building: reqLocBuilding.trim() || undefined,
         note: reqLocNote.trim() || undefined,
       },
       {
-        onSuccess: () => {
+        onSuccess: (result) => {
           toast({
             title: 'Location request submitted',
-            description: 'Sent to the Admin Requests Inbox for approval.',
+            description: `Saved in the Admin Requests Inbox. ${result.emailDeliveryStatus === 'sent'
+              ? 'Email notices were sent to you and the Super Admin.'
+              : result.emailDeliveryError ?? 'Email notifications could not be sent.'}`,
           });
           setRequestLocOpen(false);
           setReqLocName('');

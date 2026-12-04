@@ -13,6 +13,20 @@ delete process.env.DATABASE_URL;
 const isolatedDataDir = mkdtempSync(join(tmpdir(), "rollcallgo-admin-policy-"));
 const previousStorePath = process.env.ATTENDANCE_STORE_PATH;
 process.env.ATTENDANCE_STORE_PATH = join(isolatedDataDir, "attendance-store.json");
+const smtpEnvironmentKeys = [
+  "ADMIN_NOTIFICATION_EMAIL",
+  "SMTP_HOST",
+  "SMTP_PORT",
+  "SMTP_SECURE",
+  "SMTP_USER",
+  "SMTP_PASS",
+  "SMTP_FROM",
+  "SMTP_FROM_NAME",
+] as const;
+const previousSmtpEnvironment = new Map(
+  smtpEnvironmentKeys.map((key) => [key, process.env[key]]),
+);
+for (const key of smtpEnvironmentKeys) delete process.env[key];
 
 const [
   { default: express },
@@ -59,6 +73,7 @@ test("policy changes that weaken security require re-authentication and second a
     "Content-Type": "application/json",
   };
   const originalSettings = { ...memoryStore.adminSettings };
+  const originalReferenceRequests = [...memoryStore.referenceRequests];
   memoryStore.adminSettings = {
     ...originalSettings,
     allowStaticCodes: false,
@@ -264,8 +279,19 @@ test("policy changes that weaken security require re-authentication and second a
       sentByEmail: "admin@school.edu.gh",
       sentAt: new Date(),
     });
+    const lecturerId = randomUUID();
+    memoryStore.referenceRequests.unshift({
+      id: randomUUID(),
+      type: "location",
+      lecturerUserId: lecturerId,
+      lecturerName: "Feed Test Lecturer",
+      lecturerEmail: "feed-test-lecturer@school.edu.gh",
+      locationName: "North Hall",
+      status: "pending",
+      createdAt: new Date(),
+    });
     const lecturerToken = issueSessionToken({
-      userId: randomUUID(),
+      userId: lecturerId,
       email: "feed-test-lecturer@school.edu.gh",
       fullName: "Feed Test Lecturer",
       role: "lecturer",
@@ -278,11 +304,38 @@ test("policy changes that weaken security require re-authentication and second a
     const lecturerNotifications = await lecturerNotificationsResponse.json() as Array<{
       title: string;
       type: string;
+      detail: string;
     }>;
     assert.ok(lecturerNotifications.some(
       (notification) =>
         notification.title === "Lecturer feed test" &&
         notification.type === "announcement",
+    ));
+    assert.ok(lecturerNotifications.some(
+      (notification) =>
+        notification.title === "Location request submitted" &&
+        notification.type === "reference_request" &&
+        notification.detail.includes("awaiting Super Admin review"),
+    ));
+
+    const submittedRequestResponse = await fetch(`${baseUrl}/api/lists/requests`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${lecturerToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ type: "location", locationName: "Library Annex" }),
+    });
+    assert.equal(submittedRequestResponse.status, 201);
+    const submittedRequest = await submittedRequestResponse.json() as {
+      emailDeliveryStatus: string;
+      emailSentCount: number;
+      emailFailedCount: number;
+      emailDeliveryError: string;
+    };
+    assert.equal(submittedRequest.emailDeliveryStatus, "not_configured");
+    assert.equal(submittedRequest.emailSentCount, 0);
+    assert.equal(submittedRequest.emailFailedCount, 2);
+    assert.equal(submittedRequest.emailDeliveryError, "SMTP email delivery is not configured.");
+    assert.ok(memoryStore.referenceRequests.some(
+      (request) => request.locationName === "Library Annex" && request.status === "pending",
     ));
 
     const purgeResponse = await fetch(`${baseUrl}/api/admin/purge/run`, {
@@ -318,6 +371,12 @@ test("policy changes that weaken security require re-authentication and second a
     assert.ok(restartedStore.systemLogs.some((log) => log.id === unavailableLog.id));
   } finally {
     memoryStore.adminSettings = originalSettings;
+    memoryStore.referenceRequests = originalReferenceRequests;
+    for (const key of smtpEnvironmentKeys) {
+      const value = previousSmtpEnvironment.get(key);
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     await new Promise<void>((resolve, reject) => {
       server.close((error) => error ? reject(error) : resolve());
     });
