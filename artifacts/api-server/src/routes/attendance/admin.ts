@@ -101,21 +101,111 @@ async function persistPolicySnapshot(
   }
 }
 
+async function loadAdminAudits() {
+  if (!hasDatabaseConnection()) {
+    return memoryStore.audits;
+  }
+  const rows = await db
+    .select()
+    .from(attendanceAuditTable)
+    .orderBy(desc(attendanceAuditTable.createdAt))
+    .limit(500);
+  return rows.map((row) => ({
+    id: row.id,
+    actorUserId: row.actorUserId,
+    actorEmail: undefined as string | undefined,
+    actorRole: undefined as string | undefined,
+    ip: undefined as string | undefined,
+    entityType: row.entityType,
+    entityId: row.entityId,
+    action: row.action,
+    reason: undefined as string | undefined,
+    before: null as Record<string, unknown> | null,
+    after: null as Record<string, unknown> | null,
+    details: (row.details ?? {}) as Record<string, unknown>,
+    createdAt: row.createdAt,
+  }));
+}
+
+async function loadAdminOperationalData() {
+  if (!hasDatabaseConnection()) {
+    return {
+      classes: memoryStore.classes,
+      roster: memoryStore.roster,
+      sessions: memoryStore.sessions,
+      records: memoryStore.records,
+      disputes: memoryStore.disputes,
+      audits: memoryStore.audits,
+    };
+  }
+  const [classes, roster, sessions, records, dbDisputes, audits] = await Promise.all([
+    db.select().from(attendanceClassesTable),
+    db
+      .select({
+        id: attendanceRosterTable.id,
+        classId: attendanceRosterTable.classId,
+        linkStatus: attendanceRosterTable.linkStatus,
+        faceEnrolled: attendanceRosterTable.faceEnrolled,
+      })
+      .from(attendanceRosterTable),
+    db.select().from(attendanceSessionsTable),
+    db
+      .select({
+        id: attendanceRecordsTable.id,
+        sessionId: attendanceRecordsTable.sessionId,
+        status: attendanceRecordsTable.status,
+        flags: attendanceRecordsTable.flags,
+        markedAt: attendanceRecordsTable.markedAt,
+        markedManually: attendanceRecordsTable.markedManually,
+      })
+      .from(attendanceRecordsTable),
+    db
+      .select({
+        id: studentIdentityDisputesTable.id,
+        status: studentIdentityDisputesTable.status,
+        department: attendanceClassesTable.department,
+      })
+      .from(studentIdentityDisputesTable)
+      .leftJoin(
+        attendanceRosterTable,
+        eq(studentIdentityDisputesTable.rosterStudentId, attendanceRosterTable.id),
+      )
+      .leftJoin(
+        attendanceClassesTable,
+        eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+      ),
+    loadAdminAudits(),
+  ]);
+  return {
+    classes,
+    roster,
+    sessions,
+    records,
+    disputes: dbDisputes.map((d) => ({
+      id: d.id,
+      status: d.status,
+      department: d.department ?? "",
+    })),
+    audits,
+  };
+}
+
 // ---------- 3. SYSTEM OVERSIGHT (OVERSEER VIEW — METADATA ONLY, NO STUDENT NAMES/PHOTOS) ----------
-router.get("/admin/overview", (req, res): void => {
+router.get("/admin/overview", async (req, res): Promise<void> => {
   const scope = getAdminDepartmentScope(req);
-  const scopedClasses = memoryStore.classes.filter((c) => isInScope(scope, c.department));
+  const { classes, roster, sessions, records, disputes } = await loadAdminOperationalData();
+  const scopedClasses = classes.filter((c) => isInScope(scope, c.department));
   const scopedClassIds = new Set(scopedClasses.map((c) => c.id));
   const classMap = new Map(scopedClasses.map((c) => [c.id, c]));
 
-  const scopedRoster = memoryStore.roster.filter((r) => scopedClassIds.has(r.classId));
+  const scopedRoster = roster.filter((r) => scopedClassIds.has(r.classId));
   const registeredStudents = scopedRoster.filter(
     (r) => r.linkStatus === "matched" || r.faceEnrolled,
   ).length;
 
-  const scopedSessions = memoryStore.sessions.filter((s) => scopedClassIds.has(s.classId));
+  const scopedSessions = sessions.filter((s) => scopedClassIds.has(s.classId));
   const scopedSessionIds = new Set(scopedSessions.map((s) => s.id));
-  const scopedRecords = memoryStore.records.filter((r) => scopedSessionIds.has(r.sessionId));
+  const scopedRecords = records.filter((r) => scopedSessionIds.has(r.sessionId));
 
   const todayStr = new Date().toISOString().slice(0, 10);
   const sessionsToday = scopedSessions.filter(
@@ -136,7 +226,7 @@ router.get("/admin/overview", (req, res): void => {
   const scopedLecturers = memoryStore.lecturerProfiles.filter((l) => isInScope(scope, l.departments));
   const lecturerMap = new Map(scopedLecturers.map((l) => [l.userId, l]));
 
-  const openDisputesCount = memoryStore.disputes.filter(
+  const openDisputesCount = disputes.filter(
     (d) => d.status === "open" && isInScope(scope, d.department),
   ).length;
 
@@ -284,21 +374,22 @@ router.get("/admin/overview", (req, res): void => {
 });
 
 // ---------- 2. LECTURER MANAGEMENT ----------
-router.get("/admin/lecturers", (req, res): void => {
+router.get("/admin/lecturers", async (req, res): Promise<void> => {
   const scope = getAdminDepartmentScope(req);
   const lecturers = memoryStore.lecturerProfiles.filter((l) => isInScope(scope, l.departments));
+  const { classes, sessions, records, audits } = await loadAdminOperationalData();
 
   const enriched = lecturers.map((l) => {
-    const ownedClasses = memoryStore.classes.filter((c) => c.ownerUserId === l.userId);
+    const ownedClasses = classes.filter((c) => c.ownerUserId === l.userId);
     const ownedClassIds = new Set(ownedClasses.map((c) => c.id));
-    const ownedSessions = memoryStore.sessions.filter((s) => ownedClassIds.has(s.classId));
+    const ownedSessions = sessions.filter((s) => ownedClassIds.has(s.classId));
     const ownedSessionIds = new Set(ownedSessions.map((s) => s.id));
     const unfinalisedSessionsCount = ownedSessions.filter((s) => s.status !== "finalized").length;
-    const manualOverridesCount = memoryStore.records.filter(
+    const manualOverridesCount = records.filter(
       (r) => ownedSessionIds.has(r.sessionId) && r.markedManually,
     ).length;
 
-    const unmatchedAudits = memoryStore.audits.filter(
+    const unmatchedAudits = audits.filter(
       (a) => a.actorUserId === l.userId && a.action === "roster_high_unmatched_alert",
     );
     const alerts: string[] = [];
@@ -1811,11 +1902,12 @@ router.post("/admin/approvals/:approvalId/decide", async (req, res): Promise<voi
   });
 });
 
-router.get("/admin/audit", (req, res): void => {
+router.get("/admin/audit", async (req, res): Promise<void> => {
   const q = String(req.query.q ?? "").trim().toLowerCase();
   const actionFilter = String(req.query.action ?? "").trim().toLowerCase();
+  const audits = await loadAdminAudits();
 
-  const items = memoryStore.audits
+  const items = audits
     .filter((a) => {
       if (actionFilter && a.action.toLowerCase() !== actionFilter) return false;
       if (!q) return true;
@@ -1836,11 +1928,12 @@ router.get("/admin/audit", (req, res): void => {
   res.json(items);
 });
 
-router.get("/admin/audit/export", (req, res): void => {
+router.get("/admin/audit/export", async (req, res): Promise<void> => {
   if (!requireReauth(req, res)) return;
+  const audits = await loadAdminAudits();
   const csv = [
     ["Timestamp", "Actor", "Role", "IP", "Action", "EntityType", "EntityId", "Reason", "Before", "After"].join(","),
-    ...memoryStore.audits.map((a) =>
+    ...audits.map((a) =>
       [
         a.createdAt.toISOString(),
         a.actorEmail ?? a.actorUserId,
@@ -1859,7 +1952,7 @@ router.get("/admin/audit/export", (req, res): void => {
   ].join("\n");
 
   recordAudit(req, "audit_log", "export", "audit_log_exported", {
-    details: { rowsExported: memoryStore.audits.length },
+    details: { rowsExported: audits.length },
   });
 
   res.setHeader("Content-Type", "text/csv; charset=utf-8");

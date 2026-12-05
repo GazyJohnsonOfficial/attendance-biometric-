@@ -670,9 +670,12 @@ router.get("/overview", async (req, res): Promise<void> => {
   const checkedInFinalRecords = finalRecords.filter(
     (record) => record.status === "present" || record.status === "excused",
   );
+  const expectedForSession = (session: { classId: string; expectedStudents?: number }) => {
+    const rosterCountForClass = rosterCounts.get(session.classId) ?? 0;
+    return rosterCountForClass > 0 ? rosterCountForClass : (session.expectedStudents ?? 0);
+  };
   const expectedFinal = finalizedSessions.reduce(
-    (total, session) =>
-      total + (rosterCounts.get(session.classId) ?? 0),
+    (total, session) => total + expectedForSession(session),
     0,
   );
   const activeSessions = sessions.filter((session) => session.status === "open");
@@ -1203,6 +1206,7 @@ function buildWeekBuckets(
   sessions: Array<{
     id: string;
     classId: string;
+    expectedStudents?: number;
     startsAt: Date;
   }>,
   attendedRecords: Array<{ sessionId: string }>,
@@ -1222,7 +1226,10 @@ function buildWeekBuckets(
       sessionIds.has(record.sessionId),
     ).length;
     const expected = weekSessions.reduce(
-      (total, session) => total + (rosterCounts.get(session.classId) ?? 0),
+      (total, session) => {
+        const rosterCountForClass = rosterCounts.get(session.classId) ?? 0;
+        return total + (rosterCountForClass > 0 ? rosterCountForClass : (session.expectedStudents ?? 0));
+      },
       0,
     );
     const label = weekStart.toLocaleDateString("en-GB", {
