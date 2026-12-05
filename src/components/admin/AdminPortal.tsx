@@ -1376,7 +1376,11 @@ export function AdminPortal() {
 
           {/* TAB 3: REFERENCE DATA */}
           {activeTab === 'reference' && (
-            <AdminReferenceTab isSuperAdmin={isSuperAdmin} departments={departments} />
+            <AdminReferenceTab
+              isSuperAdmin={isSuperAdmin}
+              departments={departments}
+              requireReauth={requireReauth}
+            />
           )}
 
           {/* TAB 4: LECTURERS */}

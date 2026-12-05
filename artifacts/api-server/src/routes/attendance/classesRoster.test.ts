@@ -45,6 +45,7 @@ test("class roster accepts hyphens and slashes in student index numbers", async 
   const classId = randomUUID();
   const archivedClassId = randomUUID();
   const archivedSessionId = randomUUID();
+  const academicTermId = randomUUID();
   const lecturer = {
     userId: lecturerId,
     staffId: "ROSTER-TEST-1",
@@ -73,6 +74,16 @@ test("class roster accepts hyphens and slashes in student index numbers", async 
   const computerScienceProgrammeId = randomUUID();
   const mathematicsProgrammeId = randomUUID();
   const referenceCreatedAt = new Date();
+  memoryStore.academicTerms.push({
+    id: academicTermId,
+    name: "Semester 1",
+    academicYear: "2026/2027",
+    startsOn: new Date().toISOString().slice(0, 10),
+    endsOn: "2099-12-31",
+    reopened: false,
+    createdAt: referenceCreatedAt,
+    updatedAt: referenceCreatedAt,
+  });
   memoryStore.departmentRecords.push(
     {
       id: computerScienceDepartmentId,
@@ -322,8 +333,7 @@ test("class roster accepts hyphens and slashes in student index numbers", async 
         level: 100,
         courseCode: "MTH101",
         courseTitle: "Introduction to Mathematics",
-        semester: "Semester 1",
-        academicYear: "2026/2027",
+        academicTermId,
       }),
     });
     assert.equal(createOutsideScopeResponse.status, 403);
@@ -363,8 +373,7 @@ test("class roster accepts hyphens and slashes in student index numbers", async 
         level: 100,
         courseCode: "MTH101",
         courseTitle: "Introduction to Mathematics",
-        semester: "Semester 1",
-        academicYear: "2026/2027",
+        academicTermId,
       }),
     });
     assert.equal(createInScopeResponse.status, 201);

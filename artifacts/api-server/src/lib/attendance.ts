@@ -1,16 +1,30 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
 import {
+  and,
+  academicTermsTable,
+  asc,
   attendanceAuditTable,
   attendanceClassesTable,
   attendanceRecordsTable,
   attendanceRosterTable,
   attendanceSessionsTable,
+  desc,
   db,
+  eq,
+  inArray,
+  or,
   type AttendanceClass,
   type AttendanceSession,
 } from "@workspace/db";
 import { hasDatabaseConnection, memoryStore } from "./attendanceStore";
+import {
+  isAcademicTermEnded,
+  isAcademicTermLocked,
+} from "./academicTerms";
+
+export type AttendanceClassRecord = Omit<AttendanceClass, "academicTermId"> & {
+  academicTermId?: string | null;
+};
 
 export function averageAttendancePercentage(
   attendedRecords: number,
@@ -36,61 +50,61 @@ export function lecturerCanAccessDepartment(userId: string, department: string):
 export async function listOwnedClasses(
   ownerUserId: string,
   includeArchived = false,
-): Promise<AttendanceClass[]> {
+): Promise<AttendanceClassRecord[]> {
   const departments = new Set(
     getLecturerDepartmentScope(ownerUserId).map((department) => department.trim().toLowerCase()),
   );
   if (departments.size === 0) return [];
 
-  const classrooms = !hasDatabaseConnection()
+  const classrooms: AttendanceClassRecord[] = !hasDatabaseConnection()
     ? memoryStore.classes.filter(
         (classroom) =>
-          classroom.ownerUserId === ownerUserId &&
-          (includeArchived || !classroom.archived),
+          classroom.ownerUserId === ownerUserId,
       )
     : await db
         .select()
         .from(attendanceClassesTable)
-        .where(
-          includeArchived
-            ? eq(attendanceClassesTable.ownerUserId, ownerUserId)
-            : and(
-                eq(attendanceClassesTable.ownerUserId, ownerUserId),
-                eq(attendanceClassesTable.archived, false),
-              ),
-        );
+        .where(eq(attendanceClassesTable.ownerUserId, ownerUserId));
 
-  return classrooms.filter((classroom) =>
+  const allowedDepartments = classrooms.filter((classroom) =>
     departments.has(classroom.department.trim().toLowerCase()),
   );
+  if (includeArchived || allowedDepartments.length === 0) return allowedDepartments;
+
+  const terms = await academicTermsForClasses(allowedDepartments);
+  return allowedDepartments.filter((classroom) => {
+    const term = classroom.academicTermId
+      ? terms.get(classroom.academicTermId)
+      : undefined;
+    return !classroom.archived && (!term || !isAcademicTermLocked(term));
+  });
 }
 
 export async function findOwnedClass(
   classId: string,
   ownerUserId: string,
   includeArchived = false,
-): Promise<AttendanceClass | null> {
+): Promise<AttendanceClassRecord | null> {
   if (getLecturerDepartmentScope(ownerUserId).length === 0) return null;
 
   if (!hasDatabaseConnection()) {
     const classroom = memoryStore.classes.find(
       (c) =>
         c.id === classId &&
-        c.ownerUserId === ownerUserId &&
-        (includeArchived || c.archived === false),
+        c.ownerUserId === ownerUserId,
     );
-    return classroom && lecturerCanAccessDepartment(ownerUserId, classroom.department)
-      ? classroom
-      : null;
+    if (!classroom || !lecturerCanAccessDepartment(ownerUserId, classroom.department)) {
+      return null;
+    }
+    if (!includeArchived && classroom.archived) return null;
+    if (!includeArchived && await isClassAttendanceLocked(classroom)) return null;
+    return classroom;
   }
 
   const conditions = [
     eq(attendanceClassesTable.id, classId),
     eq(attendanceClassesTable.ownerUserId, ownerUserId),
   ];
-  if (!includeArchived) {
-    conditions.push(eq(attendanceClassesTable.archived, false));
-  }
 
   const [classroom] = await db
     .select()
@@ -98,9 +112,67 @@ export async function findOwnedClass(
     .where(and(...conditions))
     .limit(1);
 
-  return classroom && lecturerCanAccessDepartment(ownerUserId, classroom.department)
-    ? classroom
+  if (!classroom || !lecturerCanAccessDepartment(ownerUserId, classroom.department)) {
+    return null;
+  }
+  if (!includeArchived && await isClassAttendanceLocked(classroom)) return null;
+  if (!includeArchived && classroom.archived) return null;
+  return classroom;
+}
+
+async function academicTermsForClasses(
+  classrooms: AttendanceClassRecord[],
+): Promise<Map<string, Awaited<ReturnType<typeof getAcademicTerm>>>> {
+  const termIds = Array.from(
+    new Set(
+      classrooms
+        .map((classroom) => classroom.academicTermId)
+        .filter((termId): termId is string => Boolean(termId)),
+    ),
+  );
+  if (termIds.length === 0) return new Map();
+
+  const terms = !hasDatabaseConnection()
+    ? memoryStore.academicTerms.filter((term) => termIds.includes(term.id))
+    : await db
+        .select()
+        .from(academicTermsTable)
+        .where(inArray(academicTermsTable.id, termIds));
+  return new Map(terms.map((term) => [term.id, term]));
+}
+
+export async function getAcademicTerm(termId: string) {
+  if (!hasDatabaseConnection()) {
+    return memoryStore.academicTerms.find((term) => term.id === termId) ?? null;
+  }
+  const [term] = await db
+    .select()
+    .from(academicTermsTable)
+    .where(eq(academicTermsTable.id, termId))
+    .limit(1);
+  return term ?? null;
+}
+
+export async function getAcademicTermForClass(classroom: AttendanceClassRecord) {
+  return classroom.academicTermId
+    ? getAcademicTerm(classroom.academicTermId)
     : null;
+}
+
+export async function isClassAttendanceLocked(
+  classroom: AttendanceClassRecord,
+  now = new Date(),
+): Promise<boolean> {
+  const term = await getAcademicTermForClass(classroom);
+  return term ? isAcademicTermLocked(term, now) : false;
+}
+
+export async function isClassAutomaticallyArchived(
+  classroom: AttendanceClassRecord,
+  now = new Date(),
+): Promise<boolean> {
+  const term = await getAcademicTermForClass(classroom);
+  return Boolean(term && isAcademicTermEnded(term, now) && !term.reopened);
 }
 
 export async function findOwnedSession(
@@ -138,7 +210,7 @@ export async function findOwnedSession(
   return classroom ? result.session : null;
 }
 
-export async function getClassItem(classroom: AttendanceClass) {
+export async function getClassItem(classroom: AttendanceClassRecord) {
   let rosterRows: Array<{
     linkStatus: string;
     faceEnrolled: boolean;
@@ -210,6 +282,10 @@ export async function getClassItem(classroom: AttendanceClass) {
     (total) => total + rosterRows.length,
     0,
   );
+  const term = await getAcademicTermForClass(classroom);
+  const archived =
+    classroom.archived ||
+    Boolean(term && isAcademicTermEnded(term) && !term.reopened);
 
   return {
     id: classroom.id,
@@ -220,7 +296,11 @@ export async function getClassItem(classroom: AttendanceClass) {
     courseTitle: classroom.courseTitle,
     semester: classroom.semester,
     academicYear: classroom.academicYear,
-    archived: classroom.archived,
+    academicTermId: classroom.academicTermId ?? null,
+    termStartsOn: term?.startsOn ?? null,
+    termEndsOn: term?.endsOn ?? null,
+    editingLocked: Boolean(term && isAcademicTermLocked(term)),
+    archived,
     rosterCount: rosterRows.length,
     registeredCount: rosterRows.filter(
       (row) => row.linkStatus === "matched" || row.linkStatus === "needs_approval",

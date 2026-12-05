@@ -1,5 +1,4 @@
 import { createHmac, randomBytes, randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, or } from "drizzle-orm";
 import ExcelJS from "exceljs";
 import { Router, type IRouter } from "express";
 import { z } from "zod";
@@ -28,12 +27,17 @@ import {
   ListClassSessionsResponse,
 } from "@workspace/api-zod";
 import {
+  and,
   attendanceAuditTable,
   attendanceClassesTable,
   attendanceRecordsTable,
   attendanceRosterTable,
   attendanceSessionsTable,
+  desc,
   db,
+  eq,
+  inArray,
+  or,
 } from "@workspace/db";
 import {
   getClassNotificationRecipients,
@@ -48,11 +52,14 @@ import {
   getSessionDetail,
   getSessionItem,
   getSessionRecords,
+  getAcademicTermForClass,
+  isClassAttendanceLocked,
   lecturerCanAccessDepartment,
   listOwnedClasses,
   writeAttendanceAudit,
 } from "../../lib/attendance";
 import { hasDatabaseConnection, memoryStore } from "../../lib/attendanceStore";
+import { isAcademicTermEnded } from "../../lib/academicTerms";
 import { encodeBase32, getSessionCodeSecret } from "../../lib/authUtils";
 import {
   renderEmailTemplate,
@@ -62,6 +69,52 @@ import {
 const router: IRouter = Router();
 
 router.use(requireLecturer);
+
+router.use(async (req, res, next): Promise<void> => {
+  if (req.method === "GET" || req.method === "HEAD") {
+    next();
+    return;
+  }
+
+  let classroom = null;
+  const classId = /^\/classes\/([^/]+)/.exec(req.path)?.[1];
+  if (classId) {
+    classroom = await findOwnedClass(classId, req.userId!, true);
+  } else {
+    const sessionId = /^\/sessions\/([^/]+)/.exec(req.path)?.[1];
+    if (sessionId) {
+      const session = await findOwnedSession(sessionId, req.userId!);
+      if (session) {
+        classroom = await findOwnedClass(session.classId, req.userId!, true);
+      }
+    } else {
+      const recordId = /^\/records\/([^/]+)\/decision$/.exec(req.path)?.[1];
+      if (recordId) {
+        const sessionIdForRecord = !hasDatabaseConnection()
+          ? memoryStore.records.find((record) => record.id === recordId)?.sessionId
+          : (await db
+              .select({ sessionId: attendanceRecordsTable.sessionId })
+              .from(attendanceRecordsTable)
+              .where(eq(attendanceRecordsTable.id, recordId))
+              .limit(1))[0]?.sessionId;
+        if (sessionIdForRecord) {
+          const session = await findOwnedSession(sessionIdForRecord, req.userId!);
+          if (session) {
+            classroom = await findOwnedClass(session.classId, req.userId!, true);
+          }
+        }
+      }
+    }
+  }
+
+  if (classroom && await isClassAttendanceLocked(classroom)) {
+    res.status(423).json({
+      error: "This semester is closed. Ask an administrator to reopen it before changing attendance records.",
+    });
+    return;
+  }
+  next();
+});
 
 const ExtendSessionBody = z.object({
   minutes: z.int().min(5).max(180).default(15),
@@ -271,6 +324,25 @@ router.post(
 
     if (parsed.data.endsAt <= parsed.data.startsAt) {
       res.status(400).json({ error: "Session end time must be after start time." });
+      return;
+    }
+    const term = await getAcademicTermForClass(classroom);
+    if (term && isAcademicTermEnded(term)) {
+      res.status(409).json({
+        error: "This semester has ended. Reopening permits corrections to existing records, not new sessions.",
+      });
+      return;
+    }
+    if (
+      term &&
+      (
+        parsed.data.startsAt.toISOString().slice(0, 10) < term.startsOn ||
+        parsed.data.endsAt.toISOString().slice(0, 10) > term.endsOn
+      )
+    ) {
+      res.status(400).json({
+        error: "Session dates must fall within the class semester period.",
+      });
       return;
     }
 

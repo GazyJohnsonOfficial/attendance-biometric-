@@ -1,4 +1,5 @@
 import {
+  academicTermsTable,
   db,
   attendanceClassesTable,
   eq,
@@ -54,11 +55,13 @@ export async function initializeReferenceCatalog(): Promise<void> {
       db.select().from(referenceLocationsTable),
       db.select().from(referenceAcademicConfigTable),
     ]);
+  const academicTerms = await db.select().from(academicTermsTable);
 
   memoryStore.departmentRecords = departments;
   memoryStore.programmeRecords = programmes;
   memoryStore.courseRecords = courses;
   memoryStore.locationRecords = locations;
+  memoryStore.academicTerms = academicTerms;
   const academicConfig = academicConfigs.find((row) => row.id === "current");
   if (academicConfig) {
     memoryStore.academicConfig = {
@@ -73,6 +76,27 @@ export async function initializeReferenceCatalog(): Promise<void> {
   memoryStore.syncActiveProgrammeNames();
   memoryStore.syncActiveCourseNames();
   memoryStore.syncActiveLocationNames();
+}
+
+export async function persistAcademicTerm(
+  term: typeof academicTermsTable.$inferInsert & { id: string },
+): Promise<void> {
+  if (!hasDatabaseConnection()) return;
+
+  await db
+    .insert(academicTermsTable)
+    .values(term)
+    .onConflictDoUpdate({
+      target: academicTermsTable.id,
+      set: {
+        name: term.name,
+        academicYear: term.academicYear,
+        startsOn: term.startsOn,
+        endsOn: term.endsOn,
+        reopened: term.reopened,
+        updatedAt: term.updatedAt,
+      },
+    });
 }
 
 export async function persistReferenceCatalogChanges(

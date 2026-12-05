@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, sql } from "drizzle-orm";
 import ExcelJS from "exceljs";
 import { Router, type IRouter } from "express";
 import { z } from "zod";
@@ -22,11 +21,18 @@ import {
   UpdateClassResponse,
 } from "@workspace/api-zod";
 import {
+  and,
+  asc,
+  academicTermsTable,
   attendanceClassesTable,
   attendanceRecordsTable,
   attendanceRosterTable,
   attendanceSessionsTable,
+  desc,
   db,
+  eq,
+  inArray,
+  sql,
   pool,
 } from "@workspace/db";
 import requireLecturer from "../../middlewares/requireLecturer";
@@ -40,13 +46,16 @@ import {
 import {
   findOwnedClass,
   getClassItem,
+  getAcademicTerm,
   getClassSessions,
+  isClassAttendanceLocked,
   lecturerCanAccessDepartment,
   listOwnedClasses,
   getRosterResponse,
   writeAttendanceAudit,
 } from "../../lib/attendance";
 import { hasDatabaseConnection, memoryStore } from "../../lib/attendanceStore";
+import { isAcademicTermEnded } from "../../lib/academicTerms";
 import {
   renderEmailTemplate,
   sendNotificationEmails,
@@ -89,8 +98,7 @@ const DisputeBody = z.object({
 });
 
 const CopyClassBody = z.object({
-  semester: z.string().trim().min(1).max(80),
-  academicYear: z.string().trim().min(1).max(30),
+  academicTermId: z.uuid(),
   includeRoster: z.boolean().optional().default(true),
 });
 
@@ -104,6 +112,49 @@ router.get("/classes", async (req, res): Promise<void> => {
   res.json(ListClassesResponse.parse(data));
 });
 
+router.get("/academic-terms", async (_req, res): Promise<void> => {
+  const today = new Date().toISOString().slice(0, 10);
+  const terms = !hasDatabaseConnection()
+    ? memoryStore.academicTerms.filter((term) => term.endsOn >= today)
+    : await db
+        .select()
+        .from(academicTermsTable)
+        .where(sql`${academicTermsTable.endsOn} >= ${today}`);
+  res.json(
+    terms
+      .slice()
+      .sort((a, b) => a.startsOn.localeCompare(b.startsOn))
+      .map((term) => ({
+        id: term.id,
+        name: term.name,
+        academicYear: term.academicYear,
+        startsOn: term.startsOn,
+        endsOn: term.endsOn,
+        reopened: term.reopened,
+      })),
+  );
+});
+
+router.use(async (req, res, next): Promise<void> => {
+  if (req.method === "GET" || req.method === "HEAD" || req.path.endsWith("/copy")) {
+    next();
+    return;
+  }
+  const classId = /^\/classes\/([^/]+)/.exec(req.path)?.[1];
+  if (!classId) {
+    next();
+    return;
+  }
+  const classroom = await findOwnedClass(classId, req.userId!, true);
+  if (classroom && await isClassAttendanceLocked(classroom)) {
+    res.status(423).json({
+      error: "This semester is closed. Ask an administrator to reopen it before changing attendance records.",
+    });
+    return;
+  }
+  next();
+});
+
 router.post("/classes", async (req, res): Promise<void> => {
   const parsed = CreateClassBody.safeParse(req.body);
   if (!parsed.success) {
@@ -114,6 +165,15 @@ router.post("/classes", async (req, res): Promise<void> => {
     res.status(403).json({ error: "You can only create classes in your selected departments." });
     return;
   }
+  const term = await getAcademicTerm(parsed.data.academicTermId);
+  if (!term) {
+    res.status(400).json({ error: "Select a semester configured by the administrator." });
+    return;
+  }
+  if (isAcademicTermEnded(term)) {
+    res.status(409).json({ error: "This semester has ended. Select an upcoming or current semester." });
+    return;
+  }
 
   let classroom;
   if (!hasDatabaseConnection()) {
@@ -121,8 +181,8 @@ router.post("/classes", async (req, res): Promise<void> => {
       (c) =>
         c.ownerUserId === req.userId! &&
         c.courseCode.toLowerCase() === parsed.data.courseCode.trim().toLowerCase() &&
-        c.semester.toLowerCase() === parsed.data.semester.trim().toLowerCase() &&
-        c.academicYear.toLowerCase() === parsed.data.academicYear.trim().toLowerCase(),
+        c.semester.toLowerCase() === term.name.toLowerCase() &&
+        c.academicYear.toLowerCase() === term.academicYear.toLowerCase(),
     );
     if (duplicate) {
       res.status(409).json({
@@ -138,8 +198,9 @@ router.post("/classes", async (req, res): Promise<void> => {
       level: parsed.data.level,
       courseCode: parsed.data.courseCode.trim(),
       courseTitle: parsed.data.courseTitle.trim(),
-      semester: parsed.data.semester.trim(),
-      academicYear: parsed.data.academicYear.trim(),
+      semester: term.name,
+      academicYear: term.academicYear,
+      academicTermId: term.id,
       archived: false,
       createdAt: new Date(),
     };
@@ -151,6 +212,8 @@ router.post("/classes", async (req, res): Promise<void> => {
         .insert(attendanceClassesTable)
         .values({
           ...parsed.data,
+          semester: term.name,
+          academicYear: term.academicYear,
           ownerUserId: req.userId!,
         })
         .returning();
@@ -231,15 +294,13 @@ router.patch("/classes/:classId", async (req, res): Promise<void> => {
   let updated;
   if (!hasDatabaseConnection()) {
     const nextCourseCode = (parsed.data.courseCode ?? classroom.courseCode).trim();
-    const nextSemester = (parsed.data.semester ?? classroom.semester).trim();
-    const nextAcademicYear = (parsed.data.academicYear ?? classroom.academicYear).trim();
     const duplicate = memoryStore.classes.some(
       (c) =>
         c.id !== classroom.id &&
         c.ownerUserId === req.userId! &&
         c.courseCode.toLowerCase() === nextCourseCode.toLowerCase() &&
-        c.semester.toLowerCase() === nextSemester.toLowerCase() &&
-        c.academicYear.toLowerCase() === nextAcademicYear.toLowerCase(),
+        c.semester.toLowerCase() === classroom.semester.toLowerCase() &&
+        c.academicYear.toLowerCase() === classroom.academicYear.toLowerCase(),
     );
     if (duplicate) {
       res.status(409).json({
@@ -300,8 +361,17 @@ router.post("/classes/:classId/copy", async (req, res): Promise<void> => {
     return;
   }
 
-  const nextSemester = parsed.data.semester.trim();
-  const nextAcademicYear = parsed.data.academicYear.trim();
+  const term = await getAcademicTerm(parsed.data.academicTermId);
+  if (!term) {
+    res.status(400).json({ error: "Select a semester configured by the administrator." });
+    return;
+  }
+  if (isAcademicTermEnded(term)) {
+    res.status(409).json({ error: "This semester has ended. Select an upcoming or current semester." });
+    return;
+  }
+  const nextSemester = term.name;
+  const nextAcademicYear = term.academicYear;
   let copied;
   let copiedRosterCount = 0;
 
@@ -330,6 +400,7 @@ router.post("/classes/:classId/copy", async (req, res): Promise<void> => {
       courseTitle: source.courseTitle,
       semester: nextSemester,
       academicYear: nextAcademicYear,
+      academicTermId: term.id,
       archived: false,
       createdAt: new Date(),
     };
@@ -362,6 +433,7 @@ router.post("/classes/:classId/copy", async (req, res): Promise<void> => {
           courseTitle: source.courseTitle,
           semester: nextSemester,
           academicYear: nextAcademicYear,
+          academicTermId: term.id,
           archived: false,
         })
         .returning();

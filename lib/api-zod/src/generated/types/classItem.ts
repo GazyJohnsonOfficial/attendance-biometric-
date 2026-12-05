@@ -15,6 +15,11 @@ export interface ClassItem {
   courseTitle: string;
   semester: string;
   academicYear: string;
+  academicTermId?: string | null;
+  termStartsOn?: string | null;
+  termEndsOn?: string | null;
+  editingLocked?: boolean;
+  archived?: boolean;
   rosterCount: number;
   registeredCount: number;
   faceEnrolledCount: number;

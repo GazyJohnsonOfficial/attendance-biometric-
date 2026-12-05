@@ -32,14 +32,5 @@ export interface ClassInput {
      * @maxLength 160
      */
   courseTitle: string;
-  /**
-     * @minLength 1
-     * @maxLength 80
-     */
-  semester: string;
-  /**
-     * @minLength 1
-     * @maxLength 30
-     */
-  academicYear: string;
+  academicTermId: string;
 }

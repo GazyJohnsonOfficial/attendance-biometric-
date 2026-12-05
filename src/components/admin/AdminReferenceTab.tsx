@@ -50,6 +50,16 @@ interface AcademicConfig {
   updatedAt: string;
 }
 
+interface AcademicTermRecord {
+  id: string;
+  name: string;
+  academicYear: string;
+  startsOn: string;
+  endsOn: string;
+  reopened: boolean;
+  status: 'upcoming' | 'active' | 'ended' | 'reopened';
+}
+
 interface ReferenceRequestItem {
   id: string;
   type: 'course' | 'location';
@@ -198,9 +208,14 @@ function BuildingPicker({
 export function AdminReferenceTab({
   isSuperAdmin,
   departments,
+  requireReauth,
 }: {
   isSuperAdmin: boolean;
   departments: DepartmentReferenceItem[];
+  requireReauth: (
+    actionLabel: string,
+    onVerified: (reauthToken: string) => void | Promise<void>,
+  ) => void;
 }) {
   const { toast } = useToast();
   const qc = useQueryClient();
@@ -233,6 +248,11 @@ export function AdminReferenceTab({
   const [semestersInput, setSemestersInput] = useState('');
   const [yearsInput, setYearsInput] = useState('');
   const [currentYearInput, setCurrentYearInput] = useState('');
+  const [termName, setTermName] = useState('');
+  const [termAcademicYear, setTermAcademicYear] = useState('');
+  const [termStartsOn, setTermStartsOn] = useState('');
+  const [termEndsOn, setTermEndsOn] = useState('');
+  const [termActionReason, setTermActionReason] = useState('');
 
   // Locations state
   const [locName, setLocName] = useState('');
@@ -270,6 +290,11 @@ export function AdminReferenceTab({
     queryFn: () => customFetch<AcademicConfig>('/api/admin/reference/academic'),
   });
 
+  const academicTermsQuery = useQuery<AcademicTermRecord[]>({
+    queryKey: ['admin-academic-terms'],
+    queryFn: () => customFetch<AcademicTermRecord[]>('/api/admin/reference/academic-terms'),
+  });
+
   const requestsQuery = useQuery<ReferenceRequestItem[]>({
     queryKey: ['admin-reference-requests'],
     queryFn: () => customFetch<ReferenceRequestItem[]>('/api/admin/reference/requests'),
@@ -281,6 +306,7 @@ export function AdminReferenceTab({
     qc.invalidateQueries({ queryKey: ['admin-reference-courses'] });
     qc.invalidateQueries({ queryKey: ['admin-reference-locations'] });
     qc.invalidateQueries({ queryKey: ['admin-reference-academic'] });
+    qc.invalidateQueries({ queryKey: ['admin-academic-terms'] });
     qc.invalidateQueries({ queryKey: ['admin-reference-requests'] });
     qc.invalidateQueries({ queryKey: ['admin-overview'] });
     qc.invalidateQueries({ queryKey: ['admin-audit'] });
@@ -416,6 +442,60 @@ export function AdminReferenceTab({
     },
     onError: (err) => {
       toast({ title: 'Could not save academic config', description: err instanceof Error ? err.message : '', variant: 'destructive' });
+    },
+  });
+
+  const createAcademicTerm = useMutation({
+    mutationFn: (payload: {
+      name: string;
+      academicYear: string;
+      startsOn: string;
+      endsOn: string;
+    }) =>
+      customFetch<AcademicTermRecord>('/api/admin/reference/academic-terms', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: () => {
+      invalidateAllReference();
+      setTermName('');
+      setTermStartsOn('');
+      setTermEndsOn('');
+      toast({ title: 'Semester created' });
+    },
+    onError: (err) => {
+      toast({ title: 'Could not create semester', description: err instanceof Error ? err.message : '', variant: 'destructive' });
+    },
+  });
+
+  const updateAcademicTerm = useMutation({
+    mutationFn: ({
+      id,
+      reopened,
+      reason,
+      reauthToken,
+    }: {
+      id: string;
+      reopened: boolean;
+      reason: string;
+      reauthToken: string;
+    }) =>
+      customFetch<AcademicTermRecord>(`/api/admin/reference/academic-terms/${id}`, {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Reauth': reauthToken,
+        },
+        body: JSON.stringify({ reopened, reason }),
+      }),
+    onSuccess: () => {
+      invalidateAllReference();
+      setTermActionReason('');
+      toast({ title: 'Semester access updated' });
+    },
+    onError: (err) => {
+      toast({ title: 'Could not update semester access', description: err instanceof Error ? err.message : '', variant: 'destructive' });
     },
   });
 
@@ -1056,7 +1136,7 @@ export function AdminReferenceTab({
           <div className="border-b pb-3">
             <h3 className="font-serif text-base font-bold">Levels, Semesters &amp; Current Academic Year</h3>
             <p className="text-xs text-muted-foreground">
-              Controls the selectable term options when lecturers create new classes.
+              These are reference lists and defaults. Create dated semester periods below to assign classes and control history access.
             </p>
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
@@ -1114,11 +1194,178 @@ export function AdminReferenceTab({
                 className="btn btn-primary whitespace-nowrap shrink-0"
                 data-testid="button-save-academic-terms"
               >
-                <Check size={14} /> Save academic term configuration
+                <Check size={14} /> Save academic settings
               </button>
             </div>
           )}
         </form>
+      )}
+
+      {subTab === 'academic' && (
+        <div className="space-y-5">
+          {isSuperAdmin && (
+            <form
+              onSubmit={(event: FormEvent) => {
+                event.preventDefault();
+                createAcademicTerm.mutate({
+                  name: termName.trim(),
+                  academicYear: termAcademicYear.trim() || academic?.currentAcademicYear || '',
+                  startsOn: termStartsOn,
+                  endsOn: termEndsOn,
+                });
+              }}
+              className="surface space-y-4 p-6"
+            >
+              <div className="border-b pb-3">
+                <h3 className="font-serif text-base font-bold">Create a semester period</h3>
+                <p className="text-xs text-muted-foreground">
+                  Lecturers must assign every new class to one of these dated semesters. Attendance records remain in history after the period ends.
+                </p>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="block text-xs font-semibold">
+                  Semester name
+                  <input
+                    className="field mt-1.5"
+                    value={termName}
+                    onChange={(event) => setTermName(event.target.value)}
+                    placeholder="Semester 1"
+                    required
+                    data-testid="input-term-name"
+                  />
+                </label>
+                <label className="block text-xs font-semibold">
+                  Academic year
+                  <input
+                    className="field mt-1.5"
+                    value={termAcademicYear || academic?.currentAcademicYear || ''}
+                    onChange={(event) => setTermAcademicYear(event.target.value)}
+                    placeholder="2026/2027"
+                    required
+                    data-testid="input-term-academic-year"
+                  />
+                </label>
+                <label className="block text-xs font-semibold">
+                  Starts on
+                  <input
+                    className="field mt-1.5"
+                    type="date"
+                    value={termStartsOn}
+                    onChange={(event) => setTermStartsOn(event.target.value)}
+                    required
+                    data-testid="input-term-starts-on"
+                  />
+                </label>
+                <label className="block text-xs font-semibold">
+                  Ends on
+                  <input
+                    className="field mt-1.5"
+                    type="date"
+                    min={termStartsOn || undefined}
+                    value={termEndsOn}
+                    onChange={(event) => setTermEndsOn(event.target.value)}
+                    required
+                    data-testid="input-term-ends-on"
+                  />
+                </label>
+              </div>
+              <div className="flex justify-end border-t pt-4">
+                <button
+                  type="submit"
+                  disabled={createAcademicTerm.isPending}
+                  className="btn btn-primary"
+                  data-testid="button-create-academic-term"
+                >
+                  <Plus size={14} /> Create semester
+                </button>
+              </div>
+            </form>
+          )}
+
+          <section className="surface overflow-hidden">
+            <div className="border-b px-5 py-4">
+              <h3 className="font-serif text-base font-bold">Semester calendar and history</h3>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Ended semesters become read-only automatically. Reopening requires administrator re-authentication and a reason; new sessions remain closed.
+              </p>
+            </div>
+            {isSuperAdmin && (
+              <div className="grid gap-3 border-b bg-muted/20 p-4 sm:grid-cols-[1fr_auto] sm:items-end">
+                <label className="block text-xs font-semibold">
+                  Admin reason for changing historical edit access
+                  <input
+                    className="field mt-1.5"
+                    value={termActionReason}
+                    onChange={(event) => setTermActionReason(event.target.value)}
+                    placeholder="e.g. Correcting a verified attendance entry"
+                    minLength={3}
+                    maxLength={300}
+                    data-testid="input-term-action-reason"
+                  />
+                </label>
+                <span className="text-xs text-muted-foreground">
+                  Photo evidence is retained until one term-length after the semester ends.
+                </span>
+              </div>
+            )}
+            {academicTermsQuery.isLoading ? (
+              <div className="p-5 text-sm text-muted-foreground">Loading semester periods…</div>
+            ) : academicTermsQuery.isError ? (
+              <div className="p-5 text-sm text-destructive" role="alert">
+                Could not load semester periods.{' '}
+                <button type="button" className="font-semibold underline" onClick={() => academicTermsQuery.refetch()}>
+                  Retry
+                </button>
+              </div>
+            ) : academicTermsQuery.data?.length ? (
+              <div className="divide-y">
+                {academicTermsQuery.data.map((term) => (
+                  <div key={term.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                    <div className="min-w-0">
+                      <div className="font-semibold">{term.name} · {term.academicYear}</div>
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        {term.startsOn} – {term.endsOn}
+                      </div>
+                      <div className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                        {term.status === 'reopened'
+                          ? 'Reopened for corrections'
+                          : term.status === 'ended'
+                            ? 'Read-only history'
+                            : term.status}
+                      </div>
+                    </div>
+                    {isSuperAdmin && (term.status === 'ended' || term.status === 'reopened') && (
+                      <button
+                        type="button"
+                        className="btn btn-outline !px-3 !py-2 text-xs"
+                        disabled={termActionReason.trim().length < 3 || updateAcademicTerm.isPending}
+                        onClick={() =>
+                          requireReauth(
+                            term.reopened ? 'Lock semester attendance history' : 'Reopen semester for corrections',
+                            (reauthToken) =>
+                              updateAcademicTerm.mutate({
+                                id: term.id,
+                                reopened: !term.reopened,
+                                reason: termActionReason.trim(),
+                                reauthToken,
+                              }),
+                          )
+                        }
+                        data-testid={`button-toggle-term-editing-${term.id}`}
+                      >
+                        {term.reopened ? 'Lock corrections' : 'Reopen for corrections'}
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="p-5 text-sm text-muted-foreground">
+                No semester periods yet. Create one above to enable class creation.
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       {/* LOCATIONS (NAMES & BUILDINGS ONLY — NO COORDINATES OR RADIUS) */}

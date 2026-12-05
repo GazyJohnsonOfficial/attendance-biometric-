@@ -3,7 +3,16 @@ import ExcelJS from "exceljs";
 import { Router, type IRouter, type Request } from "express";
 import { z } from "zod";
 import {
+  academicTermsTable,
+  attendanceClassesTable,
+  db,
+  eq,
+  sql,
+} from "@workspace/db";
+import {
+  hasDatabaseConnection,
   memoryStore,
+  type StoredAcademicTerm,
   type StoredAcademicConfig,
   type StoredCourse,
   type StoredDepartment,
@@ -11,8 +20,9 @@ import {
   type StoredProgramme,
   type StoredReferenceRequest,
 } from "../../lib/attendanceStore";
-import { persistReferenceCatalogChanges } from "../../lib/referenceCatalog";
-import { requireAdmin } from "../../lib/authUtils";
+import { persistAcademicTerm, persistReferenceCatalogChanges } from "../../lib/referenceCatalog";
+import { requireAdmin, verifyReauthHeader } from "../../lib/authUtils";
+import { isAcademicTermEnded, photoEvidenceExpiresAt } from "../../lib/academicTerms";
 
 const router: IRouter = Router();
 router.use("/admin/reference", requireAdmin);
@@ -43,6 +53,57 @@ function auditRefAction(
     details,
   });
 }
+
+function academicTermResponse(term: StoredAcademicTerm) {
+  return {
+    ...term,
+    status: term.reopened
+      ? "reopened"
+      : isAcademicTermEnded(term)
+        ? "ended"
+        : term.startsOn > new Date().toISOString().slice(0, 10)
+          ? "upcoming"
+          : "active",
+  };
+}
+
+const AcademicTermDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "Use a valid YYYY-MM-DD date.")
+  .refine((value) => {
+    const parsed = new Date(`${value}T00:00:00.000Z`);
+    return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+  }, "Use a valid calendar date.");
+
+const AcademicTermBody = z
+  .object({
+    name: z.string().trim().min(2).max(80),
+    academicYear: z.string().trim().min(4).max(32),
+    startsOn: AcademicTermDate,
+    endsOn: AcademicTermDate,
+  })
+  .refine((value) => value.endsOn >= value.startsOn, {
+    message: "The semester end date must be on or after its start date.",
+  });
+
+const UpdateAcademicTermBody = z
+  .object({
+    name: z.string().trim().min(2).max(80).optional(),
+    academicYear: z.string().trim().min(4).max(32).optional(),
+    startsOn: AcademicTermDate.optional(),
+    endsOn: AcademicTermDate.optional(),
+    reopened: z.boolean().optional(),
+    reason: z.string().trim().min(3).max(300),
+  })
+  .refine(
+    (value) =>
+      value.name !== undefined ||
+      value.academicYear !== undefined ||
+      value.startsOn !== undefined ||
+      value.endsOn !== undefined ||
+      value.reopened !== undefined,
+    { message: "Provide at least one semester change." },
+  );
 
 // ---------- DEPARTMENTS ----------
 const CreateDepartmentBody = z.object({
@@ -563,6 +624,203 @@ router.patch("/admin/reference/courses/:courseId", async (req, res): Promise<voi
     programmeNames: updated.programmeNames,
   });
   res.json(buildCourseResponse(course));
+});
+
+// ---------- ADMIN-MANAGED ACADEMIC TERMS ----------
+router.get("/admin/reference/academic-terms", (_req, res): void => {
+  res.json(
+    memoryStore.academicTerms
+      .slice()
+      .sort((a, b) => b.startsOn.localeCompare(a.startsOn))
+      .map(academicTermResponse),
+  );
+});
+
+router.post("/admin/reference/academic-terms", async (req, res): Promise<void> => {
+  if (!isSuperAdmin(req)) {
+    res.status(403).json({ error: "Only super administrators can create semesters." });
+    return;
+  }
+  const parsed = AcademicTermBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
+    return;
+  }
+  if (
+    memoryStore.academicTerms.some(
+      (term) =>
+        term.name.toLowerCase() === parsed.data.name.toLowerCase() &&
+        term.academicYear.toLowerCase() === parsed.data.academicYear.toLowerCase(),
+    )
+  ) {
+    res.status(409).json({ error: "A semester with this name and academic year already exists." });
+    return;
+  }
+
+  const now = new Date();
+  const created: StoredAcademicTerm = {
+    id: randomUUID(),
+    ...parsed.data,
+    reopened: false,
+    createdAt: now,
+    updatedAt: now,
+  };
+  try {
+    if (hasDatabaseConnection()) {
+      await persistAcademicTerm(created);
+      memoryStore.academicTerms.push(created);
+    } else {
+      memoryStore.academicTerms.push(created);
+      memoryStore.persistSnapshotOrThrow();
+    }
+  } catch (error) {
+    memoryStore.academicTerms = memoryStore.academicTerms.filter((term) => term.id !== created.id);
+    if ((error as { code?: string }).code === "23505") {
+      res.status(409).json({ error: "A semester with this name and academic year already exists." });
+      return;
+    }
+    throw error;
+  }
+
+  auditRefAction(req, "academic_term", created.id, "academic_term_created", null, {
+    name: created.name,
+    academicYear: created.academicYear,
+    startsOn: created.startsOn,
+    endsOn: created.endsOn,
+  });
+  res.status(201).json(academicTermResponse(created));
+});
+
+router.patch("/admin/reference/academic-terms/:termId", async (req, res): Promise<void> => {
+  if (!isSuperAdmin(req)) {
+    res.status(403).json({ error: "Only super administrators can update semesters." });
+    return;
+  }
+  if (!verifyReauthHeader(req)) {
+    res.status(403).json({ error: "Re-authenticate before changing semester dates or edit access." });
+    return;
+  }
+  const parsed = UpdateAcademicTermBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
+    return;
+  }
+
+  const termIndex = memoryStore.academicTerms.findIndex((term) => term.id === req.params.termId);
+  const existing = termIndex >= 0
+    ? memoryStore.academicTerms[termIndex]
+    : hasDatabaseConnection()
+      ? (await db
+          .select()
+          .from(academicTermsTable)
+          .where(eq(academicTermsTable.id, req.params.termId))
+          .limit(1))[0]
+      : undefined;
+  if (!existing) {
+    res.status(404).json({ error: "Semester not found." });
+    return;
+  }
+
+  const updatedFields = AcademicTermBody.safeParse({
+    name: parsed.data.name ?? existing.name,
+    academicYear: parsed.data.academicYear ?? existing.academicYear,
+    startsOn: parsed.data.startsOn ?? existing.startsOn,
+    endsOn: parsed.data.endsOn ?? existing.endsOn,
+  });
+  if (!updatedFields.success) {
+    res.status(400).json({ error: updatedFields.error.issues[0]?.message ?? updatedFields.error.message });
+    return;
+  }
+  const updated: StoredAcademicTerm = {
+    ...existing,
+    ...updatedFields.data,
+    reopened: parsed.data.reopened ?? existing.reopened,
+    updatedAt: new Date(),
+  };
+  if (updated.reopened && !isAcademicTermEnded(updated)) {
+    res.status(409).json({ error: "Only an ended semester can be reopened for corrections." });
+    return;
+  }
+  if (
+    memoryStore.academicTerms.some(
+      (term) =>
+        term.id !== updated.id &&
+        term.name.toLowerCase() === updated.name.toLowerCase() &&
+        term.academicYear.toLowerCase() === updated.academicYear.toLowerCase(),
+    )
+  ) {
+    res.status(409).json({ error: "A semester with this name and academic year already exists." });
+    return;
+  }
+
+  const before = {
+    name: existing.name,
+    academicYear: existing.academicYear,
+    startsOn: existing.startsOn,
+    endsOn: existing.endsOn,
+    reopened: existing.reopened,
+  };
+  try {
+    if (hasDatabaseConnection()) {
+      const expiresAt = photoEvidenceExpiresAt(updated);
+      await db.transaction(async (tx) => {
+        await tx
+          .update(academicTermsTable)
+          .set({
+            name: updated.name,
+            academicYear: updated.academicYear,
+            startsOn: updated.startsOn,
+            endsOn: updated.endsOn,
+            reopened: updated.reopened,
+            updatedAt: updated.updatedAt,
+          })
+          .where(eq(academicTermsTable.id, updated.id));
+        await tx
+          .update(attendanceClassesTable)
+          .set({ semester: updated.name, academicYear: updated.academicYear })
+          .where(eq(attendanceClassesTable.academicTermId, updated.id));
+        await tx.execute(sql`
+          UPDATE student_checkin_evidence AS evidence
+          SET expires_at = ${expiresAt}
+          FROM attendance_records AS record
+          JOIN attendance_sessions AS session ON session.id = record.session_id
+          JOIN attendance_classes AS classroom ON classroom.id = session.class_id
+          WHERE evidence.attendance_record_id = record.id
+            AND classroom.academic_term_id = ${updated.id}
+        `);
+      });
+    } else {
+      for (const classroom of memoryStore.classes) {
+        if (classroom.academicTermId === updated.id) {
+          classroom.semester = updated.name;
+          classroom.academicYear = updated.academicYear;
+        }
+      }
+      memoryStore.academicTerms[termIndex] = updated;
+      memoryStore.persistSnapshotOrThrow();
+    }
+  } catch (error) {
+    if ((error as { code?: string }).code === "23505") {
+      res.status(409).json({ error: "This change would create a duplicate class or semester." });
+      return;
+    }
+    throw error;
+  }
+
+  if (hasDatabaseConnection() && termIndex >= 0) {
+    memoryStore.academicTerms[termIndex] = updated;
+  } else if (hasDatabaseConnection()) {
+    memoryStore.academicTerms.push(updated);
+  }
+  auditRefAction(req, "academic_term", updated.id, "academic_term_updated", before, {
+    name: updated.name,
+    academicYear: updated.academicYear,
+    startsOn: updated.startsOn,
+    endsOn: updated.endsOn,
+    reopened: updated.reopened,
+    reason: parsed.data.reason,
+  });
+  res.json(academicTermResponse(updated));
 });
 
 // ---------- ACADEMIC CONFIG (LEVELS, SEMESTERS, CURRENT ACADEMIC YEAR) ----------

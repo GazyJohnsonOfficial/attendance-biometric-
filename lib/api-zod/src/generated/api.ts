@@ -95,6 +95,10 @@ const ClassItemSchema = zod.object({
   "courseTitle": zod.string(),
   "semester": zod.string(),
   "academicYear": zod.string(),
+  "academicTermId": zod.uuid().nullable().optional(),
+  "termStartsOn": zod.string().nullable().optional(),
+  "termEndsOn": zod.string().nullable().optional(),
+  "editingLocked": zod.boolean().optional(),
   "archived": zod.boolean().optional(),
   "rosterCount": zod.int(),
   "registeredCount": zod.int(),
@@ -148,8 +152,6 @@ export const createClassBodyLevelMin = 100;
 export const createClassBodyLevelMax = 900;
 export const createClassBodyCourseCodeMax = 30;
 export const createClassBodyCourseTitleMax = 160;
-export const createClassBodySemesterMax = 80;
-export const createClassBodyAcademicYearMax = 30;
 
 export const CreateClassBody = zod.object({
   "department": zod.string().min(1).max(createClassBodyDepartmentMax),
@@ -157,8 +159,7 @@ export const CreateClassBody = zod.object({
   "level": zod.int().min(createClassBodyLevelMin).max(createClassBodyLevelMax),
   "courseCode": zod.string().min(1).max(createClassBodyCourseCodeMax),
   "courseTitle": zod.string().min(1).max(createClassBodyCourseTitleMax),
-  "semester": zod.string().min(1).max(createClassBodySemesterMax),
-  "academicYear": zod.string().min(1).max(createClassBodyAcademicYearMax)
+  "academicTermId": zod.uuid()
 });
 
 export const CreateClassResponse = ClassItemSchema;
@@ -182,8 +183,6 @@ export const updateClassBodyLevelMin = 100;
 export const updateClassBodyLevelMax = 900;
 export const updateClassBodyCourseCodeMax = 30;
 export const updateClassBodyCourseTitleMax = 160;
-export const updateClassBodySemesterMax = 80;
-export const updateClassBodyAcademicYearMax = 30;
 
 export const UpdateClassBody = zod.object({
   "department": zod.string().min(1).max(updateClassBodyDepartmentMax).optional(),
@@ -191,8 +190,6 @@ export const UpdateClassBody = zod.object({
   "level": zod.int().min(updateClassBodyLevelMin).max(updateClassBodyLevelMax).optional(),
   "courseCode": zod.string().min(1).max(updateClassBodyCourseCodeMax).optional(),
   "courseTitle": zod.string().min(1).max(updateClassBodyCourseTitleMax).optional(),
-  "semester": zod.string().min(1).max(updateClassBodySemesterMax).optional(),
-  "academicYear": zod.string().min(1).max(updateClassBodyAcademicYearMax).optional(),
   "archived": zod.boolean().optional()
 });
 

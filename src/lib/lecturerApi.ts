@@ -25,6 +25,15 @@ export interface LecturerProfile {
   emailVerified: boolean;
 }
 
+export interface AcademicTermItem {
+  id: string;
+  name: string;
+  academicYear: string;
+  startsOn: string;
+  endsOn: string;
+  reopened: boolean;
+}
+
 export interface RegisterLecturerInput {
   staffId: string;
   fullName: string;
@@ -275,7 +284,15 @@ export const lecturerKeys = {
   identity: (classId: string) => ['/api/classes', classId, 'identity'] as const,
   reportThreshold: (classId: string, threshold: number) =>
     ['/api/classes', classId, 'reports', 'summary', threshold] as const,
+  academicTerms: ['/api/academic-terms'] as const,
 };
+
+export function useAcademicTerms() {
+  return useQuery({
+    queryKey: lecturerKeys.academicTerms,
+    queryFn: () => customFetch<AcademicTermItem[]>('/api/academic-terms'),
+  });
+}
 
 export function useLecturerNotifications(refetchInterval?: number | false) {
   return useQuery({
@@ -290,19 +307,17 @@ export function useCopyClass() {
     meta: { suppressActionErrorToast: true },
     mutationFn: ({
       classId,
-      semester,
-      academicYear,
+      academicTermId,
       includeRoster = true,
     }: {
       classId: string;
-      semester: string;
-      academicYear: string;
+      academicTermId: string;
       includeRoster?: boolean;
     }) =>
       customFetch<ClassItem>(`/api/classes/${classId}/copy`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ semester, academicYear, includeRoster }),
+        body: JSON.stringify({ academicTermId, includeRoster }),
       }),
   });
 }

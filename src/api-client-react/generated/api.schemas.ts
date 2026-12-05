@@ -113,15 +113,9 @@ export interface ClassInput {
      */
   courseTitle: string;
   /**
-     * @minLength 1
-     * @maxLength 80
+     * @format uuid
      */
-  semester: string;
-  /**
-     * @minLength 1
-     * @maxLength 30
-     */
-  academicYear: string;
+  academicTermId: string;
 }
 
 export interface ClassUpdate {
@@ -150,16 +144,6 @@ export interface ClassUpdate {
      * @maxLength 160
      */
   courseTitle?: string;
-  /**
-     * @minLength 1
-     * @maxLength 80
-     */
-  semester?: string;
-  /**
-     * @minLength 1
-     * @maxLength 30
-     */
-  academicYear?: string;
   archived?: boolean;
 }
 
@@ -172,6 +156,10 @@ export interface ClassItem {
   courseTitle: string;
   semester: string;
   academicYear: string;
+  academicTermId?: string | null;
+  termStartsOn?: string | null;
+  termEndsOn?: string | null;
+  editingLocked?: boolean;
   archived?: boolean;
   rosterCount: number;
   registeredCount: number;

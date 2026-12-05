@@ -66,6 +66,17 @@ export interface StoredAcademicConfig {
   updatedAt: string;
 }
 
+export interface StoredAcademicTerm {
+  id: string;
+  name: string;
+  academicYear: string;
+  startsOn: string;
+  endsOn: string;
+  reopened: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
 export interface StoredReferenceRequest {
   id: string;
   type: "course" | "location";
@@ -112,6 +123,7 @@ export interface StoredClass {
   courseTitle: string;
   semester: string;
   academicYear: string;
+  academicTermId?: string | null;
   archived: boolean;
   createdAt: Date;
 }
@@ -390,6 +402,7 @@ export class MemoryAttendanceStore {
     academicYears: ["2025/2026", "2026/2027", "2027/2028"],
     updatedAt: daysAgo(30, 8, 0).toISOString(),
   };
+  academicTerms: StoredAcademicTerm[] = [];
   referenceRequests: StoredReferenceRequest[] = [];
   departments: string[] = [];
   programmes: string[] = [];
@@ -516,6 +529,7 @@ export class MemoryAttendanceStore {
       courseRecords: this.courseRecords,
       locationRecords: this.locationRecords,
       academicConfig: this.academicConfig,
+      academicTerms: this.academicTerms,
       adminSettings: this.adminSettings,
       referenceRequests: this.referenceRequests,
       classes: this.classes,
@@ -566,6 +580,7 @@ export class MemoryAttendanceStore {
         "courseRecords",
         "locationRecords",
         "academicConfig",
+        "academicTerms",
         "referenceRequests",
         "classes",
         "roster",

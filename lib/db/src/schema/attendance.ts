@@ -9,6 +9,7 @@ import {
   uniqueIndex,
   uuid,
 } from "drizzle-orm/pg-core";
+import { academicTermsTable } from "./academicTerms";
 
 export const attendanceClassesTable = pgTable(
   "attendance_classes",
@@ -22,6 +23,10 @@ export const attendanceClassesTable = pgTable(
     courseTitle: text("course_title").notNull(),
     semester: text("semester").notNull(),
     academicYear: text("academic_year").notNull(),
+    academicTermId: uuid("academic_term_id").references(
+      () => academicTermsTable.id,
+      { onDelete: "restrict" },
+    ),
     archived: boolean("archived").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -38,6 +43,7 @@ export const attendanceClassesTable = pgTable(
       table.semester,
       table.academicYear,
     ),
+    index("attendance_classes_academic_term_idx").on(table.academicTermId),
   ],
 );
 

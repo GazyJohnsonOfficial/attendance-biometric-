@@ -4,9 +4,17 @@ import {
   randomUUID,
   timingSafeEqual,
 } from "node:crypto";
+import { Router, type IRouter, type Request, type Response } from "express";
+import { z } from "zod";
 import {
+  academicTermsTable,
   and,
   asc,
+  attendanceAuditTable,
+  attendanceClassesTable,
+  attendanceRecordsTable,
+  attendanceRosterTable,
+  attendanceSessionsTable,
   desc,
   eq,
   gt,
@@ -16,15 +24,6 @@ import {
   ne,
   or,
   sql,
-} from "drizzle-orm";
-import { Router, type IRouter, type Request, type Response } from "express";
-import { z } from "zod";
-import {
-  attendanceAuditTable,
-  attendanceClassesTable,
-  attendanceRecordsTable,
-  attendanceRosterTable,
-  attendanceSessionsTable,
   db,
   studentAccountsTable,
   studentCheckinChallengesTable,
@@ -59,6 +58,10 @@ import {
   runStudentFaceEngine,
 } from "../../lib/studentFaceEngine";
 import { resolveStudentCheckinStatus } from "../../lib/studentCheckinStatus";
+import {
+  isAcademicTermEnded,
+  photoEvidenceExpiresAt,
+} from "../../lib/academicTerms";
 import { publishSessionLiveUpdate } from "../../lib/sessionLiveEvents";
 import {
   hasStudentEmailDeliverySettings,
@@ -149,7 +152,7 @@ const FACE_ENGINE_MODEL_VERSION =
 const PAD_MODEL_VERSION = "anti-spoof-mn3-openvino-2022.1";
 const MAX_CHECKIN_FRAME_BASE64_LENGTH = 1_500_000;
 const FACE_MATCH_COSINE_THRESHOLD = 0.363;
-const FLAGGED_EVIDENCE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+const LEGACY_EVIDENCE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 async function hasActiveBiometricConsent(studentId: string): Promise<boolean> {
   const [consent] = await db
@@ -2138,6 +2141,31 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
     return;
   }
 
+  const [classTerm] = await db
+    .select({
+      id: academicTermsTable.id,
+      startsOn: academicTermsTable.startsOn,
+      endsOn: academicTermsTable.endsOn,
+      reopened: academicTermsTable.reopened,
+    })
+    .from(attendanceClassesTable)
+    .innerJoin(
+      academicTermsTable,
+      eq(attendanceClassesTable.academicTermId, academicTermsTable.id),
+    )
+    .where(eq(attendanceClassesTable.id, session.classId))
+    .limit(1);
+  if (classTerm && isAcademicTermEnded(classTerm)) {
+    res.status(409).json({
+      error: {
+        code: "SEMESTER_CLOSED",
+        message: "This semester has ended. New attendance check-ins are closed.",
+        retryable: false,
+      },
+    });
+    return;
+  }
+
   const [enrolment] = await db
     .select({
       rosterStudentId: attendanceRosterTable.id,
@@ -2434,6 +2462,9 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
   const incomingDeviceId = challenge.deviceId;
   const status = resolveStudentCheckinStatus(flags, isLate);
   const now = new Date();
+  const evidenceExpiresAt = classTerm
+    ? photoEvidenceExpiresAt(classTerm)
+    : new Date(now.getTime() + LEGACY_EVIDENCE_RETENTION_MS);
   const result = await db.transaction(async (tx) => {
     const [claimedChallenge] = await tx
       .update(studentCheckinChallengesTable)
@@ -2546,7 +2577,7 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
         attendanceRecordId: record.id,
         encryptedEvidence: encryptedEvidence.ciphertext,
         encryptionKeyVersion: encryptedEvidence.keyVersion,
-        expiresAt: new Date(now.getTime() + FLAGGED_EVIDENCE_RETENTION_MS),
+        expiresAt: evidenceExpiresAt,
       });
     }
 
