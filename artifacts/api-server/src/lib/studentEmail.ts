@@ -71,9 +71,38 @@ function getSmtpConfig() {
   };
 }
 
+function getResendConfig() {
+  const apiKey = process.env.RESEND_API_KEY?.trim();
+  if (!apiKey) return null;
+  const fromAddress =
+    process.env.RESEND_FROM?.trim() ||
+    process.env.SMTP_FROM?.trim() ||
+    process.env.SMTP_USER?.trim() ||
+    "onboarding@resend.dev";
+  const fromName = process.env.SMTP_FROM_NAME?.trim() || "Rollcallgo";
+  const from = fromAddress.includes("<")
+    ? fromAddress
+    : `${fromName} <${fromAddress}>`;
+  return { apiKey, from };
+}
+
+function createSmtpTransporter(config: NonNullable<ReturnType<typeof getSmtpConfig>>) {
+  return nodemailer.createTransport({
+    host: config.host,
+    port: config.port,
+    secure: config.secure,
+    requireTLS: !config.secure,
+    auth: { user: config.user, pass: config.pass },
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+  });
+}
+
 export function hasEmailDeliverySettings(): boolean {
   return Boolean(
-    process.env.SMTP_HOST?.trim() ||
+    process.env.RESEND_API_KEY?.trim() ||
+      process.env.SMTP_HOST?.trim() ||
       process.env.SMTP_USER?.trim() ||
       process.env.SMTP_PASS,
   );
@@ -84,7 +113,7 @@ export function hasStudentEmailDeliverySettings(): boolean {
 }
 
 export function isEmailDeliveryConfigured(): boolean {
-  return getSmtpConfig() !== null;
+  return getResendConfig() !== null || getSmtpConfig() !== null;
 }
 
 export function isStudentEmailDeliveryConfigured(): boolean {
@@ -128,7 +157,15 @@ function logoAttachment() {
   };
 }
 
-function renderBrandedEmailHtml(title: string, content: string): string {
+function renderBrandedEmailHtml(
+  title: string,
+  content: string,
+  includeCidLogo = true,
+): string {
+  const logoHtml = includeCidLogo
+    ? `<img src="cid:rollcallgo-logo" width="40" height="40" alt="Rollcallgo" style="display:inline-block;vertical-align:middle;border:0;">
+          <span style="display:inline-block;vertical-align:middle;margin-left:10px;color:#171717;font-size:19px;font-weight:700;">Rollcallgo</span>`
+    : `<span style="display:inline-block;vertical-align:middle;color:#171717;font-size:19px;font-weight:700;">Rollcallgo</span>`;
   return `<!doctype html>
 <html lang="en">
   <head>
@@ -141,8 +178,7 @@ function renderBrandedEmailHtml(title: string, content: string): string {
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;margin:0 auto;">
       <tr>
         <td style="padding:8px 0 20px;border-bottom:1px solid #e5e5e5;">
-          <img src="cid:rollcallgo-logo" width="40" height="40" alt="Rollcallgo" style="display:inline-block;vertical-align:middle;border:0;">
-          <span style="display:inline-block;vertical-align:middle;margin-left:10px;color:#171717;font-size:19px;font-weight:700;">Rollcallgo</span>
+          ${logoHtml}
         </td>
       </tr>
       <tr>
@@ -167,22 +203,74 @@ function formatGhanaTime(date: Date): string {
   return `${formatted} (Africa/Accra)`;
 }
 
+async function deliverEmail({
+  to,
+  subject,
+  text,
+  contentHtml,
+}: {
+  to: string;
+  subject: string;
+  text: string;
+  contentHtml: string;
+}): Promise<void> {
+  const resend = getResendConfig();
+  if (resend) {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${resend.apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        from: resend.from,
+        to: [to],
+        subject,
+        text,
+        html: renderBrandedEmailHtml(subject, contentHtml, false),
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      throw new Error(
+        `Resend email delivery failed (${response.status}): ${errorText || response.statusText}`,
+      );
+    }
+    return;
+  }
+
+  const config = getSmtpConfig();
+  if (!config) {
+    throw new Error("Email delivery settings are incomplete or invalid.");
+  }
+  const transporter = createSmtpTransporter(config);
+  const result = await transporter.sendMail({
+    from: config.from,
+    to,
+    subject,
+    text,
+    html: renderBrandedEmailHtml(subject, contentHtml, true),
+    attachments: [logoAttachment()],
+  });
+  const accepted = result.accepted.some((recipient) => {
+    const address =
+      typeof recipient === "string" ? recipient : recipient.address;
+    return address.toLowerCase() === to.trim().toLowerCase();
+  });
+  if (!accepted) {
+    throw new Error("SMTP server did not accept the email recipient.");
+  }
+}
+
 export async function sendInstitutionalAnnouncementEmails(
   recipients: AnnouncementEmailRecipient[],
   title: string,
   message: string | ((recipient: AnnouncementEmailRecipient) => string),
 ): Promise<{ sent: number; failed: number }> {
-  const config = getSmtpConfig();
-  if (!config) {
-    throw new Error("SMTP settings are incomplete or invalid.");
+  if (!isEmailDeliveryConfigured()) {
+    throw new Error("Email delivery settings are incomplete or invalid.");
   }
-  const transporter = nodemailer.createTransport({
-    host: config.host,
-    port: config.port,
-    secure: config.secure,
-    requireTLS: !config.secure,
-    auth: { user: config.user, pass: config.pass },
-  });
   let sent = 0;
   let failed = 0;
   for (let offset = 0; offset < recipients.length; offset += 5) {
@@ -191,16 +279,11 @@ export async function sendInstitutionalAnnouncementEmails(
       batch.map((recipient) => {
         const recipientMessage =
           typeof message === "string" ? message : message(recipient);
-        return transporter.sendMail({
-          from: config.from,
+        return deliverEmail({
           to: recipient.email,
           subject: title,
           text: `Hello ${recipient.fullName},\n\n${recipientMessage}`,
-          html: renderBrandedEmailHtml(
-            title,
-            `<p style="margin:0 0 16px;">Hello ${escapeHtml(recipient.fullName)},</p><p style="margin:0;">${escapeHtml(recipientMessage).replace(/\r?\n/g, "<br>")}</p>`,
-          ),
-          attachments: [logoAttachment()],
+          contentHtml: `<p style="margin:0 0 16px;">Hello ${escapeHtml(recipient.fullName)},</p><p style="margin:0;">${escapeHtml(recipientMessage).replace(/\r?\n/g, "<br>")}</p>`,
         });
       }),
     );
@@ -264,29 +347,15 @@ async function sendVerificationCodeEmail(
   heading: string,
   noActionMessage = "Your account will not be created without verification.",
 ): Promise<void> {
-  const config = getSmtpConfig();
-  if (!config) {
-    throw new Error("SMTP settings are incomplete or invalid.");
-  }
-  const transporter = nodemailer.createTransport({
-    host: config.host,
-    port: config.port,
-    secure: config.secure,
-    requireTLS: !config.secure,
-    auth: { user: config.user, pass: config.pass },
-  });
   const safeName = escapeHtml(fullName);
-  const html = renderBrandedEmailHtml(
-    subject,
-    `<p style="margin:0 0 8px;color:#525252;">Hello ${safeName},</p>
+  const contentHtml = `<p style="margin:0 0 8px;color:#525252;">Hello ${safeName},</p>
     <h1 style="margin:0 0 12px;color:#171717;font-size:23px;line-height:1.3;">${escapeHtml(heading)}</h1>
     <p style="margin:0 0 20px;">Enter this code to ${escapeHtml(accountDescription)}.</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e5e5e5;">
       <tr><td align="center" style="padding:18px 12px;color:#171717;font-size:30px;font-weight:700;letter-spacing:9px;">${escapeHtml(code)}</td></tr>
     </table>
     <p style="margin:18px 0 0;"><strong>This code expires in 10 minutes.</strong> Do not share it with anyone, including Rollcallgo staff.</p>
-    <p style="margin:14px 0 0;color:#525252;">If you did not request this code, you can safely ignore this message. ${escapeHtml(noActionMessage)}</p>`,
-  );
+    <p style="margin:14px 0 0;color:#525252;">If you did not request this code, you can safely ignore this message. ${escapeHtml(noActionMessage)}</p>`;
   const text = [
     "Rollcallgo",
     "",
@@ -303,22 +372,7 @@ async function sendVerificationCodeEmail(
     "Rollcallgo",
     "Automated message; replies are not monitored.",
   ].join("\n");
-  const result = await transporter.sendMail({
-    from: config.from,
-    to: email,
-    subject,
-    text,
-    html,
-    attachments: [logoAttachment()],
-  });
-  const accepted = result.accepted.some((recipient) => {
-    const address =
-      typeof recipient === "string" ? recipient : recipient.address;
-    return address.toLowerCase() === email.trim().toLowerCase();
-  });
-  if (!accepted) {
-    throw new Error("SMTP server did not accept the verification email recipient.");
-  }
+  await deliverEmail({ to: email, subject, text, contentHtml });
 }
 
 export async function sendLecturerLoginCodeEmail({
@@ -328,22 +382,9 @@ export async function sendLecturerLoginCodeEmail({
   signInTime,
   expiresAt,
 }: LecturerLoginCodeEmail): Promise<void> {
-  const config = getSmtpConfig();
-  if (!config) {
-    throw new Error("SMTP settings are incomplete or invalid.");
-  }
-  const transporter = nodemailer.createTransport({
-    host: config.host,
-    port: config.port,
-    secure: config.secure,
-    requireTLS: !config.secure,
-    auth: { user: config.user, pass: config.pass },
-  });
   const signInTimeText = formatGhanaTime(signInTime);
   const expiryTimeText = formatGhanaTime(expiresAt);
-  const html = renderBrandedEmailHtml(
-    "Your Rollcallgo sign-in code",
-    `<p style="margin:0 0 8px;color:#525252;">Hello ${escapeHtml(fullName)},</p>
+  const contentHtml = `<p style="margin:0 0 8px;color:#525252;">Hello ${escapeHtml(fullName)},</p>
     <h1 style="margin:0 0 12px;color:#171717;font-size:23px;line-height:1.3;">Confirm your sign-in</h1>
     <p style="margin:0 0 18px;">Use this one-time code to finish signing in to your lecturer account.</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border:1px solid #e5e5e5;">
@@ -351,8 +392,7 @@ export async function sendLecturerLoginCodeEmail({
     </table>
     <p style="margin:18px 0 0;"><strong>Expires in five minutes</strong>, at ${escapeHtml(expiryTimeText)}. Do not share this code with anyone.</p>
     <p style="margin:14px 0 0;color:#525252;">Sign-in time: ${escapeHtml(signInTimeText)}.</p>
-    <p style="margin:14px 0 0;color:#525252;">If you did not try to sign in, ignore this email and consider changing your password.</p>`,
-  );
+    <p style="margin:14px 0 0;color:#525252;">If you did not try to sign in, ignore this email and consider changing your password.</p>`;
   const text = [
     "Rollcallgo",
     "",
@@ -370,22 +410,12 @@ export async function sendLecturerLoginCodeEmail({
     "",
     "This is an automated Rollcallgo message. Replies are not monitored.",
   ].join("\n");
-  const result = await transporter.sendMail({
-    from: config.from,
+  await deliverEmail({
     to: email,
     subject: "Your Rollcallgo sign-in code",
     text,
-    html,
-    attachments: [logoAttachment()],
+    contentHtml,
   });
-  const accepted = result.accepted.some((recipient) => {
-    const address =
-      typeof recipient === "string" ? recipient : recipient.address;
-    return address.toLowerCase() === email.trim().toLowerCase();
-  });
-  if (!accepted) {
-    throw new Error("SMTP server did not accept the sign-in email recipient.");
-  }
 }
 
 export async function sendStudentVerificationEmail({

@@ -28,7 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast as dispatchToast, useToast } from '@/hooks/use-toast';
 import {
   confirmLecturerPasswordReset, downloadApiFile, lecturerKeys, loginUnified, logoutUnified,
-  requestLecturerPasswordReset, resendTwoFactor, useAllClasses, useAllSessions, useBulkDecideRecords, useCopyClass, useExtendSession,
+  requestLecturerPasswordReset, resendTwoFactor, useAcademicTerms, useAllClasses, useAllSessions, useBulkDecideRecords, useCopyClass, useExtendSession,
   useLearnedAcademic, useLearnedCourses, useLearnedDepartments, useLearnedLocations,
   lecturerRegistrationDepartmentsKey, useLearnedProgrammeRecords, useLecturerNotifications,
   useLecturerProfile, useOpenSession, useRegisterLecturer, useRegistrationDepartments, useReopenSession, useSessionActivity, useSubmitReferenceRequest,
@@ -1599,17 +1599,8 @@ export function Shell({ children, title }: { children: ReactNode; title: string 
           </div>
         )}
         <div className="mt-auto border-t border-[#edf0f5] pt-3">
-          <div className="flex items-center justify-between">
-            <div className={`lecturer-user-details min-w-0 ${sidebarCollapsed ? 'md:hidden' : ''}`}>
-              <div className="truncate text-xs font-bold text-[#252b37]">{displayName}</div>
-              <div className="truncate font-mono text-[10px] text-[#98a0ae]">{profile.data?.staffId ?? 'Lecturer account'}</div>
-            </div>
-            <div className={`h-9 w-9 shrink-0 place-items-center rounded-full bg-[#e8ebf5] text-xs font-bold text-[#6558d9] ${sidebarCollapsed ? 'md:grid' : 'hidden md:grid'}`}>
-              {displayName.charAt(0).toUpperCase()}
-            </div>
-          </div>
           <button
-            className={`mt-3 flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-[#8b93a3] transition hover:bg-[#eef1f7] hover:text-[#252b37] ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0' : ''}`}
+            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-[#8b93a3] transition hover:bg-[#eef1f7] hover:text-[#252b37] ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0' : ''}`}
             aria-label="Sign out"
             data-testid="button-sign-out"
             title={sidebarCollapsed ? 'Sign out' : undefined}
@@ -1771,27 +1762,65 @@ function formatDate(value?: string | Date | null) {
   return new Intl.DateTimeFormat('en-GH', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(value));
 }
 
+function formatTermRange(startsOn?: string | null, endsOn?: string | null) {
+  if (!startsOn || !endsOn) return null;
+  const formatter = new Intl.DateTimeFormat('en-GH', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+  return `${formatter.format(new Date(`${startsOn}T12:00:00`))} – ${formatter.format(new Date(`${endsOn}T12:00:00`))}`;
+}
+
 function StatusBadge({ status }: { status: string }) {
   return <Badge tone={status === 'open' ? 'good' : status === 'finalized' ? 'neutral' : status === 'closed' ? 'warn' : 'neutral'}>{status.replace('_', ' ')}</Badge>;
 }
 
 function Dashboard() {
+  const { user } = useUser();
+  const lecturerProfile = useLecturerProfile();
   const overview = useGetAttendanceOverview({ query: { refetchInterval: 15_000 } });
   const activity = useGetAttendanceActivity({ query: { refetchInterval: 30_000 } });
   const notifications = useLecturerNotifications(30_000);
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   if (overview.isLoading) return <Shell title="Overview"><LoadingBlock /></Shell>;
   if (overview.isError) return <Shell title="Overview"><ErrorState retry={() => overview.refetch()} /></Shell>;
   const data = overview.data;
   const attendanceWeeks = data?.attendanceByWeek.filter((week) => week.expected > 0) ?? [];
+  const displayName =
+    lecturerProfile.data?.fullName ||
+    user?.fullName ||
+    user?.primaryEmailAddress?.emailAddress ||
+    'Lecturer';
+  const greeting =
+    now.getHours() < 12 ? 'morning' : now.getHours() < 17 ? 'afternoon' : 'evening';
+  const dateTimeLabel = new Intl.DateTimeFormat('en-GH', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(now);
 
   return (
     <Shell title="Overview">
       <PageHeading
         eyebrow="Your teaching day"
-        title="Good to see you."
-        subtitle="A clear view of your classes, active sessions and the marks that need your attention."
+        title={`Good ${greeting}, ${displayName}.`}
+        subtitle="Welcome to Rollcallgo. Here’s your teaching overview, active sessions and the marks that need your attention."
         action={<Link href="/classes" className="btn btn-primary" data-testid="button-manage-classes"><BookOpen size={16} /> Manage classes</Link>}
       />
+      <div className="-mt-5 flex items-center gap-2 text-sm text-muted-foreground" data-testid="lecturer-dashboard-datetime">
+        <CalendarDays size={15} aria-hidden="true" />
+        <time dateTime={now.toISOString()}>{dateTimeLabel}</time>
+      </div>
       <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         {[
           ['Classes', data?.classCount ?? 0, 'Teaching this semester', BookOpen, false],
@@ -1863,7 +1892,9 @@ function Dashboard() {
           </div>
           {data?.attendanceRate == null ? (
             <p className="mt-7 text-sm text-muted-foreground">
-              Attendance data will appear after a session is finalized.
+              {data?.rosterCount
+                ? 'Attendance data will appear after a session is finalized.'
+                : 'Add students to a class roster, then finalize attendance to see your class averages and weekly trends.'}
             </p>
           ) : (
             <div className="mt-7 flex items-end gap-2">
@@ -2006,6 +2037,7 @@ function ClassesPage() {
   const learnedCourses = useLearnedCourses();
   const lecturerProfile = useLecturerProfile();
   const learnedAcademic = useLearnedAcademic();
+  const academicTerms = useAcademicTerms();
   const submitRefRequest = useSubmitReferenceRequest();
   const qc = useQueryClient();
   const create = useCreateClass();
@@ -2017,8 +2049,7 @@ function ClassesPage() {
   const [courseCode, setCourseCode] = useState('');
   const [courseTitle, setCourseTitle] = useState('');
   const [level, setLevel] = useState<number>(300);
-  const [semester, setSemester] = useState('Semester 1');
-  const [academicYear, setAcademicYear] = useState('2026/2027');
+  const [academicTermId, setAcademicTermId] = useState('');
 
   const [requestCourseOpen, setRequestCourseOpen] = useState(false);
   const [reqCourseCode, setReqCourseCode] = useState('');
@@ -2072,16 +2103,16 @@ function ClassesPage() {
 
   useEffect(() => {
     if (!learnedAcademic.data) return;
-    if (!semester && learnedAcademic.data.semesters.length) {
-      setSemester(learnedAcademic.data.semesters[0]);
-    }
-    if (learnedAcademic.data.currentAcademicYear) {
-      setAcademicYear(learnedAcademic.data.currentAcademicYear);
-    }
     if (learnedAcademic.data.levels.length && !learnedAcademic.data.levels.includes(level)) {
       setLevel(learnedAcademic.data.levels[0]);
     }
   }, [learnedAcademic.data]);
+
+  useEffect(() => {
+    if (!academicTermId && academicTerms.data?.length) {
+      setAcademicTermId(academicTerms.data[0].id);
+    }
+  }, [academicTermId, academicTerms.data]);
 
   const handleSelectCourse = (code: string) => {
     setCourseCode(code);
@@ -2096,7 +2127,7 @@ function ClassesPage() {
 
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    if (!department || !programme || !courseCode || !courseTitle) return;
+    if (!department || !programme || !courseCode || !courseTitle || !academicTermId) return;
     create.mutate(
       {
         data: {
@@ -2105,8 +2136,7 @@ function ClassesPage() {
           level: Number(level),
           courseCode: courseCode.trim(),
           courseTitle: courseTitle.trim(),
-          semester: semester.trim(),
-          academicYear: academicYear.trim(),
+          academicTermId,
         },
       },
       {
@@ -2186,9 +2216,6 @@ function ClassesPage() {
   ).length;
 
   const levelsList = learnedAcademic.data?.levels ?? [100, 200, 300, 400];
-  const semestersList = learnedAcademic.data?.semesters ?? ['Semester 1', 'Semester 2'];
-  const yearsList = learnedAcademic.data?.academicYears ?? ['2026/2027'];
-
   return (
     <Shell title="Classes">
       <PageHeading
@@ -2465,7 +2492,7 @@ function ClassesPage() {
               </div>
             )}
 
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-xs font-semibold text-foreground">
                 Level
                 <select
@@ -2484,47 +2511,44 @@ function ClassesPage() {
                 </select>
               </label>
               <label className="block text-xs font-semibold text-foreground">
-                Semester
+                Semester and academic year
                 <select
                   className="field mt-1.5"
-                  name="semester"
-                  value={semester}
-                  onChange={(e) => setSemester(e.target.value)}
+                  name="academicTermId"
+                  value={academicTermId}
+                  onChange={(e) => setAcademicTermId(e.target.value)}
                   required
-                  data-testid="input-semester"
+                  data-testid="input-academic-term"
                 >
-                  {semestersList.map((sem) => (
-                    <option key={sem} value={sem}>
-                      {sem}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-xs font-semibold text-foreground">
-                Academic year
-                <select
-                  className="field mt-1.5"
-                  name="academicYear"
-                  value={academicYear}
-                  onChange={(e) => setAcademicYear(e.target.value)}
-                  required
-                  data-testid="input-academicYear"
-                >
-                  {yearsList.map((yr) => (
-                    <option key={yr} value={yr}>
-                      {yr}
+                  <option value="" disabled>Select an admin-configured semester</option>
+                  {(academicTerms.data ?? []).map((term) => (
+                    <option key={term.id} value={term.id}>
+                      {term.name} · {term.academicYear} ({term.startsOn} – {term.endsOn})
                     </option>
                   ))}
                 </select>
               </label>
             </div>
+            {academicTerms.isError && (
+              <p className="text-sm text-destructive" role="alert">
+                Could not load semesters.{' '}
+                <button type="button" className="font-semibold underline" onClick={() => academicTerms.refetch()}>
+                  Retry
+                </button>
+              </p>
+            )}
+            {!academicTerms.isLoading && !academicTerms.isError && !academicTerms.data?.length && (
+              <p className="text-sm text-muted-foreground" role="status">
+                The administrator must create a current or upcoming semester before you can add classes.
+              </p>
+            )}
             {create.isError && <InlineError text="We couldn’t create this class. Check the details and try again." />}
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="btn btn-outline" onClick={() => setShow(false)} data-testid="button-cancel-create-class">
                 Cancel
               </button>
               <button
-                disabled={create.isPending || !courseCode || !programme}
+                disabled={create.isPending || !courseCode || !programme || !academicTermId || !academicTerms.data?.length}
                 className="btn btn-primary"
                 data-testid="button-submit-create-class"
               >
@@ -2547,6 +2571,8 @@ function ClassCard({
   index: number;
   hasFinalizedSessions: boolean;
 }) {
+  const termRange = formatTermRange(c.termStartsOn, c.termEndsOn);
+
   return (
     <Link
       href={`/classes/${c.id}`}
@@ -2566,7 +2592,16 @@ function ClassCard({
       <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
         <span>Level {c.level}</span>
         <span>·</span>
-        <span>{c.semester}</span>
+        <span>{c.semester} · {c.academicYear}</span>
+        {termRange && (
+          <>
+            <span>·</span>
+            <span className="inline-flex items-center gap-1">
+              <CalendarDays size={12} aria-hidden="true" />
+              {termRange}
+            </span>
+          </>
+        )}
         {c.archived && <span className="font-semibold text-amber-700">· Archived</span>}
       </div>
       <div className="mt-5 grid grid-cols-3 border-t pt-4 tabular-nums">
@@ -2645,6 +2680,7 @@ function ClassPage({ classId }: { classId: string }) {
   const sessions = useListClassSessions(classId, { query: { queryKey: getListClassSessionsQueryKey(classId) } });
   const learnedLocations = useLearnedLocations();
   const learnedAcademic = useLearnedAcademic();
+  const academicTerms = useAcademicTerms();
   const learnedDepts = useLearnedDepartments();
   const learnedProgRecords = useLearnedProgrammeRecords();
   const learnedCourses = useLearnedCourses();
@@ -2662,8 +2698,7 @@ function ClassPage({ classId }: { classId: string }) {
   const [removeTarget, setRemoveTarget] = useState<NonNullable<typeof roster.data>['rows'][number] | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [copyOpen, setCopyOpen] = useState(false);
-  const [copySemester, setCopySemester] = useState('Semester 2');
-  const [copyAcademicYear, setCopyAcademicYear] = useState('2026/2027');
+  const [copyAcademicTermId, setCopyAcademicTermId] = useState('');
   const [copyIncludeRoster, setCopyIncludeRoster] = useState(true);
   const [archiveConfirmOpen, setArchiveConfirmOpen] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -2828,8 +2863,6 @@ function ClassPage({ classId }: { classId: string }) {
           department: String(f.get('department')),
           programme: String(f.get('programme')),
           level: Number(f.get('level')),
-          semester: String(f.get('semester')),
-          academicYear: String(f.get('academicYear')),
         },
       },
       {
@@ -2871,16 +2904,22 @@ function ClassPage({ classId }: { classId: string }) {
   if (detail.isError || !detail.data) return <Shell title="Class details"><ErrorState retry={() => detail.refetch()} /></Shell>;
 
   const c = detail.data.classroom;
+  const termHasEnded = Boolean(c.termEndsOn && new Date().toISOString().slice(0, 10) > c.termEndsOn);
   const toLocalInput = (d: Date) =>
     new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   const defaultLocalStart = toLocalInput(new Date());
   const defaultLocalEnd = toLocalInput(new Date(Date.now() + 90 * 60000));
 
   const openCopyModal = () => {
-    const semesters = learnedAcademic.data?.semesters ?? ['Semester 1', 'Semester 2'];
-    const altSemester = semesters.find((item) => item !== c.semester) ?? c.semester;
-    setCopySemester(altSemester);
-    setCopyAcademicYear(learnedAcademic.data?.currentAcademicYear || c.academicYear);
+    const targetTerm = academicTerms.data?.find((term) => term.id !== c.academicTermId);
+    if (!targetTerm) {
+      toast({
+        title: 'No target semester available',
+        description: 'Ask the administrator to configure the next semester before copying this class.',
+      });
+      return;
+    }
+    setCopyAcademicTermId(targetTerm.id);
     setCopyIncludeRoster(true);
     setCopyOpen(true);
   };
@@ -2890,8 +2929,7 @@ function ClassPage({ classId }: { classId: string }) {
     copyClass.mutate(
       {
         classId,
-        semester: copySemester,
-        academicYear: copyAcademicYear,
+        academicTermId: copyAcademicTermId,
         includeRoster: copyIncludeRoster,
       },
       {
@@ -2925,7 +2963,7 @@ function ClassPage({ classId }: { classId: string }) {
       <PageHeading
         eyebrow={`${c.department} · ${c.programme}`}
         title={c.courseTitle}
-        subtitle={`${c.semester} · ${c.academicYear} · Level ${c.level}${c.archived ? ' · Archived' : ''}`}
+        subtitle={`${c.semester} · ${c.academicYear} · Level ${c.level}${c.termStartsOn && c.termEndsOn ? ` · ${c.termStartsOn} – ${c.termEndsOn}` : ''}${c.archived ? ' · History' : ''}`}
         action={
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -2946,16 +2984,18 @@ function ClassPage({ classId }: { classId: string }) {
                 <Edit3 size={15} /> Edit class
               </button>
             )}
-            <button
-              type="button"
-              className="btn btn-outline !px-3 whitespace-nowrap shrink-0"
-              onClick={() => setArchiveConfirmOpen(true)}
-              data-testid="button-archive-class"
-            >
-              {c.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
-              {c.archived ? 'Restore' : 'Archive'}
-            </button>
-            {!c.archived && (
+            {!c.editingLocked && (
+              <button
+                type="button"
+                className="btn btn-outline !px-3 whitespace-nowrap shrink-0"
+                onClick={() => setArchiveConfirmOpen(true)}
+                data-testid="button-archive-class"
+              >
+                {c.archived ? <ArchiveRestore size={15} /> : <Archive size={15} />}
+                {c.archived ? 'Restore' : 'Archive'}
+              </button>
+            )}
+            {!c.archived && !termHasEnded && (
               <button className="btn btn-primary whitespace-nowrap shrink-0" onClick={() => setCreateOpen(true)} data-testid="button-start-session">
                 <Plus size={16} /> Start session
               </button>
@@ -2963,6 +3003,17 @@ function ClassPage({ classId }: { classId: string }) {
           </div>
         }
       />
+
+      {c.editingLocked && (
+        <div className="surface mb-5 border-amber-200 bg-amber-50/70 px-4 py-3 text-sm text-amber-950" role="status">
+          This semester has ended. Class and attendance records are read-only; an administrator must reopen the semester for corrections. Reports and history remain available.
+        </div>
+      )}
+      {!c.editingLocked && termHasEnded && (
+        <div className="surface mb-5 border-sky-200 bg-sky-50/70 px-4 py-3 text-sm text-sky-950" role="status">
+          This semester is reopened for corrections. New sessions cannot be scheduled; existing attendance history remains available.
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <StatCard label="Class roster" value={roster.data?.rosterCount ?? c.rosterCount} note="Enrolled students" icon={Users} />
@@ -3430,7 +3481,7 @@ function ClassPage({ classId }: { classId: string }) {
                 </select>
               </label>
             </div>
-            <div className="grid gap-3 sm:grid-cols-3">
+            <div className="grid gap-3 sm:grid-cols-2">
               <label className="block text-xs font-semibold">
                 Level
                 <select className="field mt-1.5" name="level" defaultValue={String(c.level)} required>
@@ -3446,29 +3497,12 @@ function ClassPage({ classId }: { classId: string }) {
                 </select>
               </label>
               <label className="block text-xs font-semibold">
-                Semester
-                <select className="field mt-1.5" name="semester" defaultValue={c.semester} required>
-                  {Array.from(
-                    new Set([c.semester, ...(learnedAcademic.data?.semesters ?? ['Semester 1', 'Semester 2'])]),
-                  ).map((sem) => (
-                    <option key={sem} value={sem}>
-                      {sem}
-                    </option>
-                  ))}
-                </select>
+                Semester and academic year
+                <input className="field mt-1.5" value={`${c.semester} · ${c.academicYear}`} readOnly />
               </label>
-              <label className="block text-xs font-semibold">
-                Academic year
-                <select className="field mt-1.5" name="academicYear" defaultValue={c.academicYear} required>
-                  {Array.from(
-                    new Set([c.academicYear, ...(learnedAcademic.data?.academicYears ?? [c.academicYear])]),
-                  ).map((yr) => (
-                    <option key={yr} value={yr}>
-                      {yr}
-                    </option>
-                  ))}
-                </select>
-              </label>
+              <p className="self-end pb-3 text-xs text-muted-foreground">
+                Semester assignment is managed by the administrator and cannot be changed after class creation.
+              </p>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button type="button" className="btn btn-outline" onClick={() => setEditOpen(false)}>Cancel</button>
@@ -3509,38 +3543,21 @@ function ClassPage({ classId }: { classId: string }) {
               Create a new offering of <strong>{c.courseTitle}</strong> using the same programme and level.
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
-              <label className="block text-xs font-semibold">
-                Target semester
+              <label className="block text-xs font-semibold sm:col-span-2">
+                Target semester and academic year
                 <select
                   className="field mt-1.5"
-                  value={copySemester}
-                  onChange={(e) => setCopySemester(e.target.value)}
+                  value={copyAcademicTermId}
+                  onChange={(e) => setCopyAcademicTermId(e.target.value)}
                   required
-                  data-testid="select-copy-semester"
+                  data-testid="select-copy-academic-term"
                 >
-                  {Array.from(
-                    new Set([c.semester, ...(learnedAcademic.data?.semesters ?? ['Semester 1', 'Semester 2'])]),
-                  ).map((sem) => (
-                    <option key={sem} value={sem}>
-                      {sem}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-xs font-semibold">
-                Academic year
-                <select
-                  className="field mt-1.5"
-                  value={copyAcademicYear}
-                  onChange={(e) => setCopyAcademicYear(e.target.value)}
-                  required
-                  data-testid="select-copy-academic-year"
-                >
-                  {Array.from(
-                    new Set([c.academicYear, ...(learnedAcademic.data?.academicYears ?? [c.academicYear])]),
-                  ).map((yr) => (
-                    <option key={yr} value={yr}>
-                      {yr}
+                  <option value="" disabled>Select semester</option>
+                  {(academicTerms.data ?? [])
+                    .filter((term) => term.id !== c.academicTermId)
+                    .map((term) => (
+                    <option key={term.id} value={term.id}>
+                      {term.name} · {term.academicYear} ({term.startsOn} – {term.endsOn})
                     </option>
                   ))}
                 </select>
@@ -3565,7 +3582,7 @@ function ClassPage({ classId }: { classId: string }) {
               <button type="button" className="btn btn-outline" onClick={() => setCopyOpen(false)}>Cancel</button>
               <button
                 type="submit"
-                disabled={copyClass.isPending}
+                disabled={copyClass.isPending || !copyAcademicTermId}
                 className="btn btn-primary"
                 data-testid="button-confirm-copy-class"
               >

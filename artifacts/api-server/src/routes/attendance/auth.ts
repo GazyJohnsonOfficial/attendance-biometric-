@@ -1,5 +1,5 @@
 import { randomInt, randomUUID } from "node:crypto";
-import { Router, type IRouter } from "express";
+import { Router, type IRouter, type Request, type Response } from "express";
 import { z } from "zod";
 import { memoryStore } from "../../lib/attendanceStore";
 import {
@@ -197,6 +197,58 @@ function checkAuthRateLimit(ip: string): { allowed: boolean; retryAfterSec: numb
     return { allowed: false, retryAfterSec: Math.ceil((entry.resetAt - now) / 1000) };
   }
   return { allowed: true, retryAfterSec: 0 };
+}
+
+function isLecturerLoginTwoFactorEnabled(): boolean {
+  const raw = process.env.LECTURER_LOGIN_2FA_ENABLED?.trim().toLowerCase();
+  return raw !== "false" && raw !== "0" && raw !== "no";
+}
+
+async function issueLecturerLoginSuccessResponse(
+  req: Request,
+  res: Response,
+  lecturer: {
+    userId: string;
+    staffId: string;
+    fullName: string;
+    email: string;
+    departments: string[];
+    reviewStatus: string;
+  },
+  now = new Date(),
+): Promise<void> {
+  await updateLecturerAccount(lecturer.userId, { lastActiveAt: now });
+  recordSuccessfulLoginTelemetry(lecturer.email.toLowerCase(), req.ip ?? "127.0.0.1");
+  const sessionTtlMs = 8 * 60 * 60 * 1000;
+  const token = await issuePersistentSessionToken(
+    {
+      userId: lecturer.userId,
+      email: lecturer.email,
+      fullName: lecturer.fullName,
+      role: "lecturer",
+      departments: lecturer.departments,
+    },
+    sessionTtlMs,
+  );
+  setAuthSessionCookie(res, token, sessionTtlMs);
+  memoryStore.addSystemLog({
+    level: "auth",
+    category: "security",
+    message: `Lecturer signed in (${lecturer.email})`,
+    details: { email: lecturer.email, userId: lecturer.userId, ip: req.ip },
+  });
+  res.json({
+    token,
+    accountType: "lecturer",
+    user: {
+      id: lecturer.userId,
+      staffId: lecturer.staffId,
+      fullName: lecturer.fullName,
+      email: lecturer.email,
+      departments: lecturer.departments,
+      reviewStatus: lecturer.reviewStatus,
+    },
+  });
 }
 
 router.get("/auth/status", (_req, res): void => {
@@ -482,6 +534,10 @@ router.post("/auth/login", async (req, res): Promise<void> => {
     });
     return;
   }
+  if (!isLecturerLoginTwoFactorEnabled()) {
+    await issueLecturerLoginSuccessResponse(req, res, lecturer);
+    return;
+  }
   if (!isEmailDeliveryConfigured()) {
     res.status(503).json({
       error: "Lecturer sign-in verification email is not configured. Contact the system administrator.",
@@ -646,38 +702,7 @@ router.post("/auth/2fa/verify", async (req, res): Promise<void> => {
       return;
     }
 
-    await updateLecturerAccount(lecturer.userId, { lastActiveAt: now });
-    recordSuccessfulLoginTelemetry(lecturer.email.toLowerCase(), req.ip ?? "127.0.0.1");
-    const sessionTtlMs = 8 * 60 * 60 * 1000;
-    const token = await issuePersistentSessionToken(
-      {
-        userId: lecturer.userId,
-        email: lecturer.email,
-        fullName: lecturer.fullName,
-        role: "lecturer",
-        departments: lecturer.departments,
-      },
-      sessionTtlMs,
-    );
-    setAuthSessionCookie(res, token, sessionTtlMs);
-    memoryStore.addSystemLog({
-      level: "auth",
-      category: "security",
-      message: `Lecturer signed in (${lecturer.email})`,
-      details: { email: lecturer.email, userId: lecturer.userId, ip: req.ip },
-    });
-    res.json({
-      token,
-      accountType: "lecturer",
-      user: {
-        id: lecturer.userId,
-        staffId: lecturer.staffId,
-        fullName: lecturer.fullName,
-        email: lecturer.email,
-        departments: lecturer.departments,
-        reviewStatus: lecturer.reviewStatus,
-      },
-    });
+    await issueLecturerLoginSuccessResponse(req, res, lecturer, now);
     return;
   }
 
