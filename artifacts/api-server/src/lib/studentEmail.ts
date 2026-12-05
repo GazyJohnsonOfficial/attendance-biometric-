@@ -71,6 +71,23 @@ function getSmtpConfig() {
   };
 }
 
+function getBrevoConfig() {
+  const apiKey = process.env.BREVO_API_KEY?.trim();
+  if (!apiKey) return null;
+  const rawFrom =
+    process.env.BREVO_FROM?.trim() ||
+    process.env.SMTP_FROM?.trim() ||
+    process.env.SMTP_USER?.trim();
+  if (!rawFrom) return null;
+  const fromMatch = /^(.*?)<([^<>]+)>$/.exec(rawFrom);
+  const email = fromMatch?.[2]?.trim() || rawFrom;
+  const name =
+    process.env.SMTP_FROM_NAME?.trim() ||
+    fromMatch?.[1]?.trim().replace(/^"|"$/g, "") ||
+    "Rollcallgo";
+  return { apiKey, sender: { name, email } };
+}
+
 function getResendConfig() {
   const apiKey = process.env.RESEND_API_KEY?.trim();
   if (!apiKey) return null;
@@ -101,7 +118,8 @@ function createSmtpTransporter(config: NonNullable<ReturnType<typeof getSmtpConf
 
 export function hasEmailDeliverySettings(): boolean {
   return Boolean(
-    process.env.RESEND_API_KEY?.trim() ||
+    process.env.BREVO_API_KEY?.trim() ||
+      process.env.RESEND_API_KEY?.trim() ||
       process.env.SMTP_HOST?.trim() ||
       process.env.SMTP_USER?.trim() ||
       process.env.SMTP_PASS,
@@ -113,7 +131,11 @@ export function hasStudentEmailDeliverySettings(): boolean {
 }
 
 export function isEmailDeliveryConfigured(): boolean {
-  return getResendConfig() !== null || getSmtpConfig() !== null;
+  return (
+    getBrevoConfig() !== null ||
+    getResendConfig() !== null ||
+    getSmtpConfig() !== null
+  );
 }
 
 export function isStudentEmailDeliveryConfigured(): boolean {
@@ -214,6 +236,33 @@ async function deliverEmail({
   text: string;
   contentHtml: string;
 }): Promise<void> {
+  const brevo = getBrevoConfig();
+  if (brevo) {
+    const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+      method: "POST",
+      headers: {
+        "api-key": brevo.apiKey,
+        "Content-Type": "application/json",
+        Accept: "application/json",
+      },
+      body: JSON.stringify({
+        sender: brevo.sender,
+        to: [{ email: to }],
+        subject,
+        textContent: text,
+        htmlContent: renderBrandedEmailHtml(subject, contentHtml, false),
+      }),
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => "");
+      throw new Error(
+        `Brevo email delivery failed (${response.status}): ${errorText || response.statusText}`,
+      );
+    }
+    return;
+  }
+
   const resend = getResendConfig();
   if (resend) {
     const response = await fetch("https://api.resend.com/emails", {
