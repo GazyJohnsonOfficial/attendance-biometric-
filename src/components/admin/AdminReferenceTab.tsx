@@ -258,6 +258,7 @@ export function AdminReferenceTab({
   const [locName, setLocName] = useState('');
   const [locBuilding, setLocBuilding] = useState('');
   const [editingLocId, setEditingLocId] = useState<string | null>(null);
+  const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [editLocName, setEditLocName] = useState('');
   const [editLocBuilding, setEditLocBuilding] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
@@ -536,6 +537,7 @@ export function AdminReferenceTab({
       customFetch(`/api/admin/reference/${kind}/${id}`, { method: 'DELETE' }),
     onSuccess: (_res, vars) => {
       invalidateAllReference();
+      setConfirmDeleteKey(null);
       const label =
         vars.kind === 'programmes'
           ? 'Programme'
@@ -547,6 +549,7 @@ export function AdminReferenceTab({
       toast({ title: `${label} deleted` });
     },
     onError: (err) => {
+      setConfirmDeleteKey(null);
       toast({
         title: 'Cannot delete item',
         description: err instanceof Error ? err.message : 'Please try again.',
@@ -849,14 +852,34 @@ export function AdminReferenceTab({
                                 {p.active ? <Power size={12} /> : <RotateCcw size={12} />}
                                 {p.active ? 'Deactivate' : 'Reactivate'}
                               </button>
-                              <button
-                                type="button"
-                                disabled={deleteReferenceItem.isPending}
-                                className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
-                                onClick={() => deleteReferenceItem.mutate({ kind: 'programmes', id: p.id })}
-                              >
-                                <Trash2 size={12} /> Delete
-                              </button>
+                              {confirmDeleteKey === `programmes:${p.id}` ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={deleteReferenceItem.isPending}
+                                    className="btn !bg-rose-600 !text-white hover:!bg-rose-700 !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                                    onClick={() => deleteReferenceItem.mutate({ kind: 'programmes', id: p.id })}
+                                  >
+                                    Confirm delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                                    onClick={() => setConfirmDeleteKey(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={deleteReferenceItem.isPending}
+                                  className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+                                  onClick={() => setConfirmDeleteKey(`programmes:${p.id}`)}
+                                >
+                                  <Trash2 size={12} /> Delete
+                                </button>
+                              )}
                             </>
                           )}
                         </div>
@@ -1130,14 +1153,34 @@ export function AdminReferenceTab({
                               >
                                 {c.active ? 'Deactivate' : 'Reactivate'}
                               </button>
-                              <button
-                                type="button"
-                                disabled={deleteReferenceItem.isPending}
-                                className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
-                                onClick={() => deleteReferenceItem.mutate({ kind: 'courses', id: c.id })}
-                              >
-                                <Trash2 size={12} /> Delete
-                              </button>
+                              {confirmDeleteKey === `courses:${c.id}` ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={deleteReferenceItem.isPending}
+                                    className="btn !bg-rose-600 !text-white hover:!bg-rose-700 !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                                    onClick={() => deleteReferenceItem.mutate({ kind: 'courses', id: c.id })}
+                                  >
+                                    Confirm delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                                    onClick={() => setConfirmDeleteKey(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={deleteReferenceItem.isPending}
+                                  className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+                                  onClick={() => setConfirmDeleteKey(`courses:${c.id}`)}
+                                >
+                                  <Trash2 size={12} /> Delete
+                                </button>
+                              )}
                             </>
                           )}
                         </div>
@@ -1398,15 +1441,36 @@ export function AdminReferenceTab({
                             {term.reopened ? 'Lock corrections' : 'Reopen for corrections'}
                           </button>
                         )}
-                        <button
-                          type="button"
-                          disabled={deleteReferenceItem.isPending}
-                          className="btn btn-outline !px-3 !py-2 text-xs text-rose-700 hover:bg-rose-50"
-                          onClick={() => deleteReferenceItem.mutate({ kind: 'academic-terms', id: term.id })}
-                          data-testid={`button-delete-term-${term.id}`}
-                        >
-                          <Trash2 size={12} /> Delete
-                        </button>
+                        {confirmDeleteKey === `academic-terms:${term.id}` ? (
+                          <>
+                            <button
+                              type="button"
+                              disabled={deleteReferenceItem.isPending}
+                              className="btn !bg-rose-600 !text-white hover:!bg-rose-700 !px-3 !py-2 text-xs"
+                              onClick={() => deleteReferenceItem.mutate({ kind: 'academic-terms', id: term.id })}
+                              data-testid={`button-confirm-delete-term-${term.id}`}
+                            >
+                              Confirm delete
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline !px-3 !py-2 text-xs"
+                              onClick={() => setConfirmDeleteKey(null)}
+                            >
+                              Cancel
+                            </button>
+                          </>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={deleteReferenceItem.isPending}
+                            className="btn btn-outline !px-3 !py-2 text-xs text-rose-700 hover:bg-rose-50"
+                            onClick={() => setConfirmDeleteKey(`academic-terms:${term.id}`)}
+                            data-testid={`button-delete-term-${term.id}`}
+                          >
+                            <Trash2 size={12} /> Delete
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -1635,14 +1699,34 @@ export function AdminReferenceTab({
                               >
                                 {loc.active ? 'Deactivate' : 'Reactivate'}
                               </button>
-                              <button
-                                type="button"
-                                disabled={deleteReferenceItem.isPending}
-                                className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
-                                onClick={() => deleteReferenceItem.mutate({ kind: 'locations', id: loc.id })}
-                              >
-                                <Trash2 size={12} /> Delete
-                              </button>
+                              {confirmDeleteKey === `locations:${loc.id}` ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={deleteReferenceItem.isPending}
+                                    className="btn !bg-rose-600 !text-white hover:!bg-rose-700 !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                                    onClick={() => deleteReferenceItem.mutate({ kind: 'locations', id: loc.id })}
+                                  >
+                                    Confirm delete
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                                    onClick={() => setConfirmDeleteKey(null)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={deleteReferenceItem.isPending}
+                                  className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+                                  onClick={() => setConfirmDeleteKey(`locations:${loc.id}`)}
+                                >
+                                  <Trash2 size={12} /> Delete
+                                </button>
+                              )}
                             </>
                           )}
                         </div>

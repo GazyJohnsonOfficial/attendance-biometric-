@@ -374,7 +374,7 @@ export function AdminPortal() {
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
-  const [activeTab, setActiveTab] = useState<
+  type AdminTabKey =
     | 'overview'
     | 'departments'
     | 'reference'
@@ -384,8 +384,33 @@ export function AdminPortal() {
     | 'reports'
     | 'settings'
     | 'security'
-    | 'logs'
-  >('overview');
+    | 'logs';
+  const validTabs: AdminTabKey[] = [
+    'overview',
+    'departments',
+    'reference',
+    'lecturers',
+    'disputes',
+    'integrity',
+    'reports',
+    'settings',
+    'security',
+    'logs',
+  ];
+  const [activeTab, setActiveTabState] = useState<AdminTabKey>(() => {
+    const param = new URLSearchParams(window.location.search).get('tab');
+    return param && validTabs.includes(param as AdminTabKey) ? (param as AdminTabKey) : 'overview';
+  });
+  const setActiveTab = (tab: AdminTabKey) => {
+    setActiveTabState(tab);
+    const url = new URL(window.location.href);
+    if (tab === 'overview') {
+      url.searchParams.delete('tab');
+    } else {
+      url.searchParams.set('tab', tab);
+    }
+    window.history.replaceState(null, '', url.pathname + url.search);
+  };
 
   // Departments tab state
   const [deptSearch, setDeptSearch] = useState('');
@@ -397,6 +422,7 @@ export function AdminPortal() {
   const [editDeptName, setEditDeptName] = useState('');
   const [editDeptCode, setEditDeptCode] = useState('');
   const [confirmDeactivateDeptId, setConfirmDeactivateDeptId] = useState<string | null>(null);
+  const [confirmDeleteDeptId, setConfirmDeleteDeptId] = useState<string | null>(null);
 
   // Overview sub-view state
   const [oversightView, setOversightView] = useState<'breakdown' | 'classes' | 'sessions' | 'flags'>('breakdown');
@@ -556,9 +582,11 @@ export function AdminPortal() {
       customFetch(`/api/admin/reference/departments/${departmentId}`, { method: 'DELETE' }),
     onSuccess: () => {
       invalidateDepartmentQueries();
+      setConfirmDeleteDeptId(null);
       toast({ title: 'Department deleted' });
     },
     onError: (err) => {
+      setConfirmDeleteDeptId(null);
       toast({
         title: 'Cannot delete department',
         description: err instanceof Error ? err.message : 'Please try again.',
@@ -672,58 +700,78 @@ export function AdminPortal() {
         </div>
 
         <div className="mt-2 border-t border-[#edf0f5] pt-3" />
-        <nav className="space-y-1.5 overflow-y-auto flex-1">
+        <nav className="space-y-4 overflow-y-auto flex-1 pr-0.5">
           {[
-            { key: 'overview', label: 'System Overview', icon: Activity },
-            { key: 'departments', label: `Departments (${departments.length})`, icon: Building2 },
-            { key: 'reference', label: 'Academic Catalog', icon: BookOpen },
-            { key: 'lecturers', label: 'Lecturer Management', icon: Users },
-            { key: 'disputes', label: 'Disputes & Support', icon: ShieldAlert },
-            { key: 'integrity', label: 'Attendance Integrity', icon: Cpu },
-            { key: 'reports', label: 'Aggregate Reports', icon: BarChart3 },
-            { key: 'settings', label: 'Settings & Policy', icon: Sliders },
-            { key: 'security', label: 'Security & Audit Log', icon: History },
-            { key: 'logs', label: 'Server System Logs', icon: Terminal },
-          ].map(({ key, label, icon: Icon }) => {
-            const active = activeTab === key;
-            return (
-              <button
-                key={key}
-                type="button"
-                title={label}
-                onClick={() => {
-                  setActiveTab(key as typeof activeTab);
-                  setSidebarOpen(false);
-                }}
-                className={`admin-nav-button flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
-                  active
-                    ? 'bg-gradient-to-br from-[#6558d9] to-[#8b7cf6] text-white shadow-[0_8px_18px_rgba(101,88,217,.18)]'
-                    : 'text-[#8b93a3] hover:bg-[#eef1f7] hover:text-[#6558d9]'
-                } ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : 'md:w-full md:justify-start md:px-3'}`}
-                data-testid={`admin-nav-${key}`}
-              >
-                <Icon size={17} />
-                <span className={`admin-nav-label ${sidebarCollapsed ? 'md:hidden' : ''}`}>{label}</span>
-              </button>
-            );
-          })}
+            {
+              group: 'Oversight',
+              items: [
+                { key: 'overview', label: 'System Overview', icon: Activity },
+                { key: 'reports', label: 'Aggregate Reports', icon: BarChart3 },
+              ],
+            },
+            {
+              group: 'Catalog & People',
+              items: [
+                { key: 'departments', label: `Departments (${departments.length})`, icon: Building2 },
+                { key: 'reference', label: 'Academic Catalog', icon: BookOpen },
+                { key: 'lecturers', label: 'Lecturer Management', icon: Users },
+              ],
+            },
+            {
+              group: 'Trust & Governance',
+              items: [
+                { key: 'disputes', label: 'Disputes & Support', icon: ShieldAlert },
+                { key: 'integrity', label: 'Attendance Integrity', icon: Cpu },
+                { key: 'security', label: 'Security & Audit Log', icon: History },
+              ],
+            },
+            {
+              group: 'System',
+              items: [
+                { key: 'settings', label: 'Settings & Policy', icon: Sliders },
+                { key: 'logs', label: 'Server System Logs', icon: Terminal },
+              ],
+            },
+          ].map(({ group, items }) => (
+            <div key={group} className="space-y-1">
+              {!sidebarCollapsed && (
+                <div className="px-3 pb-0.5 text-[10px] font-bold uppercase tracking-wider text-[#98a0ae]">
+                  {group}
+                </div>
+              )}
+              {items.map(({ key, label, icon: Icon }) => {
+                const active = activeTab === key;
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    title={label}
+                    onClick={() => {
+                      setActiveTab(key as AdminTabKey);
+                      setSidebarOpen(false);
+                    }}
+                    className={`admin-nav-button flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
+                      active
+                        ? 'bg-gradient-to-br from-[#6558d9] to-[#8b7cf6] text-white shadow-[0_8px_18px_rgba(101,88,217,.18)]'
+                        : 'text-[#8b93a3] hover:bg-[#eef1f7] hover:text-[#6558d9]'
+                    } ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : 'md:justify-start'}`}
+                    data-testid={`admin-nav-${key}`}
+                  >
+                    <Icon size={17} />
+                    <span className={`admin-nav-label ${sidebarCollapsed ? 'md:hidden' : ''}`}>{label}</span>
+                  </button>
+                );
+              })}
+            </div>
+          ))}
         </nav>
 
         <div className="mt-auto border-t border-[#edf0f5] pt-3">
-          <div className="flex items-center justify-between">
-            <div className={`admin-user-details min-w-0 ${sidebarCollapsed ? 'md:hidden' : ''}`}>
-              <div className="truncate text-xs font-bold text-[#252b37]">{adminUser?.fullName}</div>
-              <div className="font-mono text-[10px] text-[#98a0ae] truncate">{adminUser?.email}</div>
-            </div>
-            <div className={`h-9 w-9 place-items-center rounded-full bg-[#e8ebf5] text-xs font-bold text-[#6558d9] ${sidebarCollapsed ? 'md:grid' : 'hidden md:grid'}`}>
-              {(adminUser?.fullName ?? 'A').charAt(0)}
-            </div>
-          </div>
-          <div className="admin-return-link mt-3">
+          <div className="admin-return-link">
             <button
               type="button"
               className={`flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-[#8b93a3] transition hover:bg-[#eef1f7] hover:text-[#252b37] ${
-                sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0' : ''
+                sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : ''
               }`}
               onClick={() => {
                 adminSignOut();
@@ -794,30 +842,34 @@ export function AdminPortal() {
               <div className="grid gap-4 grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 tabular-nums">
                 {[
                   {
-                    label: 'Total Departments',
-                    value: departments.length,
+                    label: 'Active Departments',
+                    value: activeDeptCount,
+                    note: `${departments.length} total configured`,
                     icon: Building2,
-                    gradient: 'from-[#21aeb7] to-[#54c0cc]',
+                    gradient: 'from-[#6558d9] to-[#8b7cf6]',
                   },
                   {
                     label: 'Total Lecturers',
                     value: overview?.totalLecturers ?? 0,
+                    note: `${overview?.totalClasses ?? 0} classes across institution`,
                     icon: Users,
-                    gradient: 'from-[#4d73d8] to-[#72a0ed]',
+                    gradient: 'from-[#4f46e5] to-[#6366f1]',
                   },
                   {
                     label: 'Sessions Today',
                     value: overview?.sessionsToday ?? 0,
+                    note: `${overview?.openSessions ?? 0} currently open`,
                     icon: Activity,
-                    gradient: 'from-[#3292a8] to-[#61b6b9]',
+                    gradient: 'from-[#0d9488] to-[#14b8a6]',
                   },
                   {
                     label: 'Check-ins Today',
                     value: overview?.checkInsToday ?? 0,
+                    note: `${overview?.openDisputesCount ?? 0} open disputes`,
                     icon: BarChart3,
-                    gradient: 'from-[#687fd0] to-[#93aaf0]',
+                    gradient: 'from-[#334155] to-[#475569]',
                   },
-                ].map(({ label, value, icon: Icon, gradient }) => (
+                ].map(({ label, value, note, icon: Icon, gradient }) => (
                   <div
                     key={label}
                     className={`group relative min-h-[112px] overflow-hidden rounded-2xl bg-gradient-to-br ${gradient} px-5 py-5 text-white shadow-[0_12px_30px_rgba(80,104,160,.16)]`}
@@ -830,11 +882,50 @@ export function AdminPortal() {
                       <div>
                         <div className="text-sm font-medium text-white/85">{label}</div>
                         <div className="mt-1 text-3xl font-extrabold tracking-tight">{value}</div>
+                        <div className="mt-0.5 text-[11px] text-white/75">{note}</div>
                       </div>
                     </div>
                   </div>
                 ))}
               </div>
+
+              {((referenceRequestsQuery.data?.filter((r) => r.status === 'pending').length ?? 0) > 0 ||
+                (overview?.openDisputesCount ?? 0) > 0 ||
+                (overview?.unfinalisedLecturerFlags?.length ?? 0) > 0) && (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 px-5 py-3.5 text-xs">
+                  <div className="flex flex-wrap items-center gap-3 font-medium text-amber-950">
+                    <AlertTriangle size={16} className="text-amber-600 shrink-0" />
+                    <span>Needs attention:</span>
+                    {(referenceRequestsQuery.data?.filter((r) => r.status === 'pending').length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('reference')}
+                        className="rounded-full bg-white px-2.5 py-1 font-semibold text-amber-900 shadow-sm hover:bg-amber-100 cursor-pointer"
+                      >
+                        {referenceRequestsQuery.data?.filter((r) => r.status === 'pending').length} pending catalog request(s)
+                      </button>
+                    )}
+                    {(overview?.openDisputesCount ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveTab('disputes')}
+                        className="rounded-full bg-white px-2.5 py-1 font-semibold text-amber-900 shadow-sm hover:bg-amber-100 cursor-pointer"
+                      >
+                        {overview?.openDisputesCount} open dispute(s)
+                      </button>
+                    )}
+                    {(overview?.unfinalisedLecturerFlags?.length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setOversightView('flags')}
+                        className="rounded-full bg-white px-2.5 py-1 font-semibold text-amber-900 shadow-sm hover:bg-amber-100 cursor-pointer"
+                      >
+                        {overview?.unfinalisedLecturerFlags?.length} lecturer(s) with unfinalised sessions
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
 
               {/* Oversight Sub-navigation */}
               <div className="flex flex-wrap gap-1.5">
@@ -879,9 +970,9 @@ export function AdminPortal() {
                           <YAxis tick={{ fontSize: 11 }} />
                           <Tooltip />
                           <Legend />
-                          <Bar dataKey="classesCount" name="Active Classes" fill="hsl(var(--primary))" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="classesCount" name="Active Classes" fill="#6558d9" radius={[4, 4, 0, 0]} />
                           <Bar dataKey="sessionsCount" name="Sessions Held" fill="#0d9488" radius={[4, 4, 0, 0]} />
-                          <Bar dataKey="averageAttendancePct" name="Avg Attendance %" fill="#f59e0b" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="averageAttendancePct" name="Avg Attendance %" fill="#d97706" radius={[4, 4, 0, 0]} />
                         </BarChart>
                       </ResponsiveContainer>
                     </div>
@@ -904,16 +995,24 @@ export function AdminPortal() {
                           </tr>
                         </thead>
                         <tbody className="divide-y tabular-nums">
-                          {(overview?.programmeStats ?? []).map((p: any) => (
-                            <tr key={p.programme}>
-                              <td className="px-5 py-3 font-semibold">{p.programme}</td>
-                              <td className="px-5 py-3 text-muted-foreground">{p.department}</td>
-                              <td className="px-5 py-3 font-mono">{p.classesCount}</td>
-                              <td className="px-5 py-3 font-mono">{p.sessionsCount}</td>
-                              <td className="px-5 py-3 font-mono font-bold">{p.averageAttendancePct}%</td>
-                              <td className="px-5 py-3 font-mono">{p.activeLecturersCount}</td>
+                          {(overview?.programmeStats ?? []).length === 0 ? (
+                            <tr>
+                              <td colSpan={6} className="px-5 py-8 text-center text-muted-foreground">
+                                No programmes configured yet. Add one in Academic Catalog.
+                              </td>
                             </tr>
-                          ))}
+                          ) : (
+                            (overview?.programmeStats ?? []).map((p: any) => (
+                              <tr key={p.programme}>
+                                <td className="px-5 py-3 font-semibold">{p.programme}</td>
+                                <td className="px-5 py-3 text-muted-foreground">{p.department}</td>
+                                <td className="px-5 py-3 font-mono">{p.classesCount}</td>
+                                <td className="px-5 py-3 font-mono">{p.sessionsCount}</td>
+                                <td className="px-5 py-3 font-mono font-bold">{p.averageAttendancePct}%</td>
+                                <td className="px-5 py-3 font-mono">{p.activeLecturersCount}</td>
+                              </tr>
+                            ))
+                          )}
                         </tbody>
                       </table>
                     </div>
@@ -939,23 +1038,31 @@ export function AdminPortal() {
                         </tr>
                       </thead>
                       <tbody className="divide-y tabular-nums">
-                        {(overview?.allClassesMeta ?? []).map((c: any) => (
-                          <tr key={c.id}>
-                            <td className="px-5 py-3">
-                              <div className="font-mono font-bold">{c.courseCode}</div>
-                              <div className="text-muted-foreground">{c.courseTitle}</div>
-                            </td>
-                            <td className="px-5 py-3">
-                              <div>{c.department}</div>
-                              <div className="text-muted-foreground">{c.programme} · L{c.level}</div>
-                            </td>
-                            <td className="px-5 py-3 font-semibold">{c.lecturerName}</td>
-                            <td className="px-5 py-3 text-muted-foreground">{c.semester}</td>
-                            <td className="px-5 py-3 font-mono">
-                              {c.rosterCount} enrolled · {c.sessionsCount} sessions
+                        {(overview?.allClassesMeta ?? []).length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-5 py-8 text-center text-muted-foreground">
+                              No classes created across the institution yet.
                             </td>
                           </tr>
-                        ))}
+                        ) : (
+                          (overview?.allClassesMeta ?? []).map((c: any) => (
+                            <tr key={c.id}>
+                              <td className="px-5 py-3">
+                                <div className="font-mono font-bold">{c.courseCode}</div>
+                                <div className="text-muted-foreground">{c.courseTitle}</div>
+                              </td>
+                              <td className="px-5 py-3">
+                                <div>{c.department}</div>
+                                <div className="text-muted-foreground">{c.programme} · L{c.level}</div>
+                              </td>
+                              <td className="px-5 py-3 font-semibold">{c.lecturerName}</td>
+                              <td className="px-5 py-3 text-muted-foreground">{c.semester}</td>
+                              <td className="px-5 py-3 font-mono">
+                                {c.rosterCount} enrolled · {c.sessionsCount} sessions
+                              </td>
+                            </tr>
+                          ))
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -979,26 +1086,34 @@ export function AdminPortal() {
                         </tr>
                       </thead>
                       <tbody className="divide-y tabular-nums">
-                        {(overview?.allSessionsMeta ?? []).map((s: any) => (
-                          <tr key={s.id}>
-                            <td className="px-5 py-3">
-                              <div className="font-mono font-bold">{s.courseCode}</div>
-                              <div className="text-muted-foreground">{s.department}</div>
-                            </td>
-                            <td className="px-5 py-3 font-semibold">{s.lecturerName}</td>
-                            <td className="px-5 py-3">
-                              <div>{s.location}</div>
-                              <div className="font-mono text-[11px] text-muted-foreground">
-                                {new Date(s.startsAt).toLocaleString()}
-                              </div>
-                            </td>
-                            <td className="px-5 py-3 font-semibold capitalize">{s.status}</td>
-                            <td className="px-5 py-3 font-mono">
-                              {s.checkedInCount} / {s.expectedCount} checked in
-                              {s.needsReviewCount > 0 ? ` · ${s.needsReviewCount} review` : ''}
+                        {(overview?.allSessionsMeta ?? []).length === 0 ? (
+                          <tr>
+                            <td colSpan={5} className="px-5 py-8 text-center text-muted-foreground">
+                              No attendance sessions have been recorded yet.
                             </td>
                           </tr>
-                        ))}
+                        ) : (
+                          (overview?.allSessionsMeta ?? []).map((s: any) => (
+                            <tr key={s.id}>
+                              <td className="px-5 py-3">
+                                <div className="font-mono font-bold">{s.courseCode}</div>
+                                <div className="text-muted-foreground">{s.department}</div>
+                              </td>
+                              <td className="px-5 py-3 font-semibold">{s.lecturerName}</td>
+                              <td className="px-5 py-3">
+                                <div>{s.location}</div>
+                                <div className="font-mono text-[11px] text-muted-foreground">
+                                  {new Date(s.startsAt).toLocaleString()}
+                                </div>
+                              </td>
+                              <td className="px-5 py-3 font-semibold capitalize">{s.status}</td>
+                              <td className="px-5 py-3 font-mono">
+                                {s.checkedInCount} / {s.expectedCount} checked in
+                                {s.needsReviewCount > 0 ? ` · ${s.needsReviewCount} review` : ''}
+                              </td>
+                            </tr>
+                          ))
+                        )}
                       </tbody>
                     </table>
                   </div>
@@ -1375,15 +1490,39 @@ export function AdminPortal() {
                                             <RotateCcw size={13} /> Reactivate
                                           </button>
                                         )}
-                                        <button
-                                          type="button"
-                                          disabled={deleteDepartmentMutation.isPending}
-                                          onClick={() => deleteDepartmentMutation.mutate(dept.id)}
-                                          className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
-                                          data-testid={`button-delete-dept-${dept.id}`}
-                                        >
-                                          <Trash2 size={13} /> Delete
-                                        </button>
+                                        {confirmDeleteDeptId === dept.id ? (
+                                          <>
+                                            <button
+                                              type="button"
+                                              disabled={deleteDepartmentMutation.isPending}
+                                              onClick={() => deleteDepartmentMutation.mutate(dept.id)}
+                                              className="btn !bg-rose-600 !text-white hover:!bg-rose-700 !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                                              data-testid={`button-confirm-delete-dept-${dept.id}`}
+                                            >
+                                              Confirm delete
+                                            </button>
+                                            <button
+                                              type="button"
+                                              onClick={() => setConfirmDeleteDeptId(null)}
+                                              className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                                            >
+                                              Cancel
+                                            </button>
+                                          </>
+                                        ) : (
+                                          <button
+                                            type="button"
+                                            disabled={deleteDepartmentMutation.isPending}
+                                            onClick={() => {
+                                              setConfirmDeactivateDeptId(null);
+                                              setConfirmDeleteDeptId(dept.id);
+                                            }}
+                                            className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+                                            data-testid={`button-delete-dept-${dept.id}`}
+                                          >
+                                            <Trash2 size={13} /> Delete
+                                          </button>
+                                        )}
                                       </>
                                     )}
                                   </div>

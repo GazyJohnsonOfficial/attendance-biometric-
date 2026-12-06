@@ -5,6 +5,13 @@ import {
   Smartphone, Trash2, UserCheck, UserX, X, Camera, GitMerge,
 } from 'lucide-react';
 import { customFetch } from '@/api-client-react/custom-fetch';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog';
 import { useToast } from '@/hooks/use-toast';
 import type { DepartmentReferenceItem } from './AdminPortal';
 
@@ -247,60 +254,11 @@ export function AdminLecturersTab({
                 return (
                   <tr key={l.userId} className="hover:bg-muted/20" data-testid={`row-lecturer-${l.userId}`}>
                     <td className="px-5 py-4 align-top">
-                      {editingLecturerId === l.userId ? (
-                        <div className="space-y-2 max-w-xs">
-                          <input
-                            className="field !py-1 !text-xs"
-                            value={editForm.fullName}
-                            onChange={(e) => setEditForm((prev) => ({ ...prev, fullName: e.target.value }))}
-                            placeholder="Full name"
-                          />
-                          <input
-                            className="field !py-1 !text-xs font-mono"
-                            value={editForm.staffId}
-                            onChange={(e) => setEditForm((prev) => ({ ...prev, staffId: e.target.value }))}
-                            placeholder="Staff ID"
-                          />
-                          <input
-                            className="field !py-1 !text-xs font-mono"
-                            type="email"
-                            value={editForm.email}
-                            onChange={(e) => setEditForm((prev) => ({ ...prev, email: e.target.value }))}
-                            placeholder="Email"
-                          />
-                          <input
-                            className="field !py-1 !text-xs font-mono"
-                            value={editForm.phone}
-                            onChange={(e) => setEditForm((prev) => ({ ...prev, phone: e.target.value }))}
-                            placeholder="Phone"
-                          />
-                          <div className="flex gap-1.5 pt-1">
-                            <button
-                              type="button"
-                              className="btn btn-primary !px-2.5 !py-1 !text-[11px]"
-                              disabled={updateLecturerMutation.isPending || editForm.departments.length === 0}
-                              onClick={() => updateLecturerMutation.mutate({ userId: l.userId, data: editForm })}
-                            >
-                              Save
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-outline !px-2.5 !py-1 !text-[11px]"
-                              onClick={() => setEditingLecturerId(null)}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                        </div>
-                      ) : (
-                        <>
-                          <div className="font-bold text-foreground">{l.fullName}</div>
-                          <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                            {l.staffId} · {l.email}
-                          </div>
-                          <div className="font-mono text-[11px] text-muted-foreground">{l.phone}</div>
-                        </>
-                      )}
+                      <div className="font-bold text-foreground">{l.fullName}</div>
+                      <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                        {l.staffId} · {l.email}
+                      </div>
+                      <div className="font-mono text-[11px] text-muted-foreground">{l.phone}</div>
                     </td>
                     <td className="px-5 py-4 align-top">
                       {editingDeptsUserId === l.userId ? (
@@ -474,6 +432,107 @@ export function AdminLecturersTab({
           </table>
         </div>
       </div>
+
+      <Dialog open={editingLecturerId !== null} onOpenChange={(open) => { if (!open) setEditingLecturerId(null); }}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader>
+            <DialogTitle>Edit lecturer profile</DialogTitle>
+            <DialogDescription>
+              Update the lecturer&apos;s contact details and assigned departments.
+            </DialogDescription>
+          </DialogHeader>
+          <form
+            className="space-y-3"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!editingLecturerId || editForm.departments.length === 0) return;
+              updateLecturerMutation.mutate({ userId: editingLecturerId, data: editForm });
+            }}
+          >
+            <label className="block text-xs font-semibold">
+              Full name
+              <input
+                className="field mt-1"
+                value={editForm.fullName}
+                onChange={(e) => setEditForm((prev) => ({ ...prev, fullName: e.target.value }))}
+                required
+              />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-semibold">
+                Staff ID
+                <input
+                  className="field mt-1 font-mono"
+                  value={editForm.staffId}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, staffId: e.target.value }))}
+                  required
+                />
+              </label>
+              <label className="block text-xs font-semibold">
+                Phone
+                <input
+                  className="field mt-1 font-mono"
+                  value={editForm.phone}
+                  onChange={(e) => setEditForm((prev) => ({ ...prev, phone: e.target.value }))}
+                  required
+                />
+              </label>
+            </div>
+            <label className="block text-xs font-semibold">
+              Email
+              <input
+                className="field mt-1 font-mono"
+                type="email"
+                value={editForm.email}
+                onChange={(e) => setEditForm((prev) => ({ ...prev, email: e.target.value }))}
+                required
+              />
+            </label>
+            <div>
+              <div className="text-xs font-semibold mb-1.5">Departments</div>
+              <div className="flex flex-wrap gap-2 rounded-lg border p-2.5">
+                {activeDepts.map((d) => {
+                  const checked = editForm.departments.includes(d.name);
+                  return (
+                    <label key={d.id} className="inline-flex items-center gap-1.5 text-xs cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={() =>
+                          setEditForm((prev) => ({
+                            ...prev,
+                            departments: prev.departments.includes(d.name)
+                              ? prev.departments.filter((x) => x !== d.name)
+                              : [...prev.departments, d.name],
+                          }))
+                        }
+                        className="accent-primary"
+                      />
+                      {d.name}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => setEditingLecturerId(null)}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={updateLecturerMutation.isPending || editForm.departments.length === 0}
+              >
+                {updateLecturerMutation.isPending ? 'Saving…' : 'Save changes'}
+              </button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
 
     </div>
   );
