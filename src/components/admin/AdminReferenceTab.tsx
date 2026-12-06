@@ -259,6 +259,14 @@ export function AdminReferenceTab({
   const [locBuilding, setLocBuilding] = useState('');
   const [editingLocId, setEditingLocId] = useState<string | null>(null);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
+  const [editingTermId, setEditingTermId] = useState<string | null>(null);
+  const [editTermForm, setEditTermForm] = useState({
+    name: '',
+    academicYear: '',
+    startsOn: '',
+    endsOn: '',
+    reason: '',
+  });
   const [editLocName, setEditLocName] = useState('');
   const [editLocBuilding, setEditLocBuilding] = useState('');
   const [locationSearch, setLocationSearch] = useState('');
@@ -473,12 +481,20 @@ export function AdminReferenceTab({
   const updateAcademicTerm = useMutation({
     mutationFn: ({
       id,
+      name,
+      academicYear,
+      startsOn,
+      endsOn,
       reopened,
       reason,
       reauthToken,
     }: {
       id: string;
-      reopened: boolean;
+      name?: string;
+      academicYear?: string;
+      startsOn?: string;
+      endsOn?: string;
+      reopened?: boolean;
       reason: string;
       reauthToken: string;
     }) =>
@@ -488,15 +504,23 @@ export function AdminReferenceTab({
           'Content-Type': 'application/json',
           'X-Admin-Reauth': reauthToken,
         },
-        body: JSON.stringify({ reopened, reason }),
+        body: JSON.stringify({
+          ...(name !== undefined ? { name } : {}),
+          ...(academicYear !== undefined ? { academicYear } : {}),
+          ...(startsOn !== undefined ? { startsOn } : {}),
+          ...(endsOn !== undefined ? { endsOn } : {}),
+          ...(reopened !== undefined ? { reopened } : {}),
+          reason,
+        }),
       }),
     onSuccess: () => {
       invalidateAllReference();
       setTermActionReason('');
-      toast({ title: 'Semester access updated' });
+      setEditingTermId(null);
+      toast({ title: 'Semester updated' });
     },
     onError: (err) => {
-      toast({ title: 'Could not update semester access', description: err instanceof Error ? err.message : '', variant: 'destructive' });
+      toast({ title: 'Could not update semester', description: err instanceof Error ? err.message : '', variant: 'destructive' });
     },
   });
 
@@ -1402,23 +1426,84 @@ export function AdminReferenceTab({
               </div>
             ) : academicTermsQuery.data?.length ? (
               <div className="divide-y">
-                {academicTermsQuery.data.map((term) => (
-                  <div key={term.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
+                {academicTermsQuery.data.map((term) => {
+                  const statusBadge =
+                    term.status === 'active'
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : term.status === 'upcoming'
+                        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+                        : term.status === 'reopened'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : 'bg-slate-100 text-slate-600 border-slate-200';
+                  const statusText =
+                    term.status === 'reopened'
+                      ? 'Reopened for corrections'
+                      : term.status === 'ended'
+                        ? 'Read-only history'
+                        : term.status === 'active'
+                          ? 'Active'
+                          : 'Upcoming';
+                  const yesterdayIso = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+
+                  return (
+                  <div key={term.id} className="space-y-3 px-5 py-4">
+                    <div className="flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0">
-                      <div className="font-semibold">{term.name} · {term.academicYear}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">{term.name} · {term.academicYear}</span>
+                        <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${statusBadge}`}>
+                          {statusText}
+                        </span>
+                      </div>
                       <div className="mt-1 text-xs text-muted-foreground">
                         {term.startsOn} – {term.endsOn}
-                      </div>
-                      <div className="mt-1 text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                        {term.status === 'reopened'
-                          ? 'Reopened for corrections'
-                          : term.status === 'ended'
-                            ? 'Read-only history'
-                            : term.status}
                       </div>
                     </div>
                     {isSuperAdmin && (
                       <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          className="btn btn-outline !px-3 !py-2 text-xs"
+                          onClick={() => {
+                            if (editingTermId === term.id) {
+                              setEditingTermId(null);
+                            } else {
+                              setEditingTermId(term.id);
+                              setEditTermForm({
+                                name: term.name,
+                                academicYear: term.academicYear,
+                                startsOn: term.startsOn,
+                                endsOn: term.endsOn,
+                                reason: termActionReason.trim() || 'Updated semester schedule',
+                              });
+                            }
+                          }}
+                          data-testid={`button-edit-term-${term.id}`}
+                        >
+                          <Edit3 size={12} /> {editingTermId === term.id ? 'Close' : 'Edit'}
+                        </button>
+                        {term.status === 'active' && (
+                          <button
+                            type="button"
+                            className="btn btn-outline !px-3 !py-2 text-xs text-amber-700 hover:bg-amber-50"
+                            disabled={updateAcademicTerm.isPending}
+                            onClick={() =>
+                              requireReauth(
+                                `End semester ${term.name} (${term.academicYear}) now`,
+                                (reauthToken) =>
+                                  updateAcademicTerm.mutate({
+                                    id: term.id,
+                                    endsOn: yesterdayIso < term.startsOn ? term.startsOn : yesterdayIso,
+                                    reason: termActionReason.trim().length >= 3 ? termActionReason.trim() : 'Ended semester early',
+                                    reauthToken,
+                                  }),
+                              )
+                            }
+                            data-testid={`button-end-term-${term.id}`}
+                          >
+                            <Power size={12} /> End now
+                          </button>
+                        )}
                         {(term.status === 'ended' || term.status === 'reopened') && (
                           <button
                             type="button"
@@ -1473,8 +1558,97 @@ export function AdminReferenceTab({
                         )}
                       </div>
                     )}
+                    </div>
+                    {isSuperAdmin && editingTermId === term.id && (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          requireReauth(
+                            `Update semester ${term.name} (${term.academicYear})`,
+                            (reauthToken) =>
+                              updateAcademicTerm.mutate({
+                                id: term.id,
+                                name: editTermForm.name.trim(),
+                                academicYear: editTermForm.academicYear.trim(),
+                                startsOn: editTermForm.startsOn,
+                                endsOn: editTermForm.endsOn,
+                                reason: editTermForm.reason.trim() || 'Updated semester schedule',
+                                reauthToken,
+                              }),
+                          );
+                        }}
+                        className="grid gap-3 rounded-xl border bg-muted/20 p-4 sm:grid-cols-2 lg:grid-cols-4"
+                      >
+                        <label className="block text-xs font-semibold">
+                          Semester name
+                          <input
+                            className="field mt-1"
+                            value={editTermForm.name}
+                            onChange={(e) => setEditTermForm((prev) => ({ ...prev, name: e.target.value }))}
+                            required
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold">
+                          Academic year
+                          <input
+                            className="field mt-1 font-mono"
+                            value={editTermForm.academicYear}
+                            onChange={(e) => setEditTermForm((prev) => ({ ...prev, academicYear: e.target.value }))}
+                            required
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold">
+                          Starts on
+                          <input
+                            className="field mt-1"
+                            type="date"
+                            value={editTermForm.startsOn}
+                            onChange={(e) => setEditTermForm((prev) => ({ ...prev, startsOn: e.target.value }))}
+                            required
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold">
+                          Ends on
+                          <input
+                            className="field mt-1"
+                            type="date"
+                            min={editTermForm.startsOn || undefined}
+                            value={editTermForm.endsOn}
+                            onChange={(e) => setEditTermForm((prev) => ({ ...prev, endsOn: e.target.value }))}
+                            required
+                          />
+                        </label>
+                        <label className="block text-xs font-semibold sm:col-span-2 lg:col-span-3">
+                          Reason for change
+                          <input
+                            className="field mt-1"
+                            value={editTermForm.reason}
+                            onChange={(e) => setEditTermForm((prev) => ({ ...prev, reason: e.target.value }))}
+                            minLength={3}
+                            required
+                          />
+                        </label>
+                        <div className="flex items-end justify-end gap-2">
+                          <button
+                            type="button"
+                            className="btn btn-outline !px-3 !py-2 text-xs"
+                            onClick={() => setEditingTermId(null)}
+                          >
+                            Cancel
+                          </button>
+                          <button
+                            type="submit"
+                            className="btn btn-primary !px-3 !py-2 text-xs"
+                            disabled={updateAcademicTerm.isPending}
+                          >
+                            <Check size={12} /> Save
+                          </button>
+                        </div>
+                      </form>
+                    )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : (
               <div className="p-5 text-sm text-muted-foreground">
