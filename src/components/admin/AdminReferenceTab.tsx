@@ -2,7 +2,7 @@ import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   BookOpen, Calendar, Check, ChevronsUpDown, Edit3, FileSpreadsheet, Inbox, MapPin, Plus, Power,
-  RotateCcw, Search, Upload, X, GraduationCap,
+  RotateCcw, Search, Trash2, Upload, X, GraduationCap,
 } from 'lucide-react';
 import { customFetch } from '@/api-client-react/custom-fetch';
 import { lecturerKeys, lecturerRegistrationDepartmentsKey } from '@/lib/lecturerApi';
@@ -531,6 +531,30 @@ export function AdminReferenceTab({
     },
   });
 
+  const deleteReferenceItem = useMutation({
+    mutationFn: ({ kind, id }: { kind: 'programmes' | 'courses' | 'academic-terms' | 'locations'; id: string }) =>
+      customFetch(`/api/admin/reference/${kind}/${id}`, { method: 'DELETE' }),
+    onSuccess: (_res, vars) => {
+      invalidateAllReference();
+      const label =
+        vars.kind === 'programmes'
+          ? 'Programme'
+          : vars.kind === 'courses'
+            ? 'Course'
+            : vars.kind === 'academic-terms'
+              ? 'Semester'
+              : 'Location';
+      toast({ title: `${label} deleted` });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Cannot delete item',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
   const bulkImportMutation = useMutation({
     mutationFn: (payload: { target: string; csvText?: string; fileBase64?: string }) =>
       customFetch<{ added: number; skipped: number; errors: string[] }>('/api/admin/reference/import', {
@@ -825,6 +849,14 @@ export function AdminReferenceTab({
                                 {p.active ? <Power size={12} /> : <RotateCcw size={12} />}
                                 {p.active ? 'Deactivate' : 'Reactivate'}
                               </button>
+                              <button
+                                type="button"
+                                disabled={deleteReferenceItem.isPending}
+                                className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+                                onClick={() => deleteReferenceItem.mutate({ kind: 'programmes', id: p.id })}
+                              >
+                                <Trash2 size={12} /> Delete
+                              </button>
                             </>
                           )}
                         </div>
@@ -1098,6 +1130,14 @@ export function AdminReferenceTab({
                               >
                                 {c.active ? 'Deactivate' : 'Reactivate'}
                               </button>
+                              <button
+                                type="button"
+                                disabled={deleteReferenceItem.isPending}
+                                className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+                                onClick={() => deleteReferenceItem.mutate({ kind: 'courses', id: c.id })}
+                              >
+                                <Trash2 size={12} /> Delete
+                              </button>
                             </>
                           )}
                         </div>
@@ -1334,27 +1374,40 @@ export function AdminReferenceTab({
                             : term.status}
                       </div>
                     </div>
-                    {isSuperAdmin && (term.status === 'ended' || term.status === 'reopened') && (
-                      <button
-                        type="button"
-                        className="btn btn-outline !px-3 !py-2 text-xs"
-                        disabled={termActionReason.trim().length < 3 || updateAcademicTerm.isPending}
-                        onClick={() =>
-                          requireReauth(
-                            term.reopened ? 'Lock semester attendance history' : 'Reopen semester for corrections',
-                            (reauthToken) =>
-                              updateAcademicTerm.mutate({
-                                id: term.id,
-                                reopened: !term.reopened,
-                                reason: termActionReason.trim(),
-                                reauthToken,
-                              }),
-                          )
-                        }
-                        data-testid={`button-toggle-term-editing-${term.id}`}
-                      >
-                        {term.reopened ? 'Lock corrections' : 'Reopen for corrections'}
-                      </button>
+                    {isSuperAdmin && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {(term.status === 'ended' || term.status === 'reopened') && (
+                          <button
+                            type="button"
+                            className="btn btn-outline !px-3 !py-2 text-xs"
+                            disabled={termActionReason.trim().length < 3 || updateAcademicTerm.isPending}
+                            onClick={() =>
+                              requireReauth(
+                                term.reopened ? 'Lock semester attendance history' : 'Reopen semester for corrections',
+                                (reauthToken) =>
+                                  updateAcademicTerm.mutate({
+                                    id: term.id,
+                                    reopened: !term.reopened,
+                                    reason: termActionReason.trim(),
+                                    reauthToken,
+                                  }),
+                              )
+                            }
+                            data-testid={`button-toggle-term-editing-${term.id}`}
+                          >
+                            {term.reopened ? 'Lock corrections' : 'Reopen for corrections'}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={deleteReferenceItem.isPending}
+                          className="btn btn-outline !px-3 !py-2 text-xs text-rose-700 hover:bg-rose-50"
+                          onClick={() => deleteReferenceItem.mutate({ kind: 'academic-terms', id: term.id })}
+                          data-testid={`button-delete-term-${term.id}`}
+                        >
+                          <Trash2 size={12} /> Delete
+                        </button>
+                      </div>
                     )}
                   </div>
                 ))}
@@ -1581,6 +1634,14 @@ export function AdminReferenceTab({
                                 onClick={() => updateLocation.mutate({ id: loc.id, data: { active: !loc.active } })}
                               >
                                 {loc.active ? 'Deactivate' : 'Reactivate'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deleteReferenceItem.isPending}
+                                className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+                                onClick={() => deleteReferenceItem.mutate({ kind: 'locations', id: loc.id })}
+                              >
+                                <Trash2 size={12} /> Delete
                               </button>
                             </>
                           )}

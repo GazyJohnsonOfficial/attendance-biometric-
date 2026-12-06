@@ -31,6 +31,7 @@ import {
   ShieldCheck,
   Sliders,
   Terminal,
+  Trash2,
   Users,
   X,
 } from 'lucide-react';
@@ -547,6 +548,22 @@ export function AdminPortal() {
     onError: (err) => {
       const message = err instanceof Error ? err.message : 'Could not update department.';
       toast({ title: 'Update failed', description: message, variant: 'destructive' });
+    },
+  });
+
+  const deleteDepartmentMutation = useMutation({
+    mutationFn: (departmentId: string) =>
+      customFetch(`/api/admin/reference/departments/${departmentId}`, { method: 'DELETE' }),
+    onSuccess: () => {
+      invalidateDepartmentQueries();
+      toast({ title: 'Department deleted' });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Cannot delete department',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
     },
   });
 
@@ -1358,6 +1375,15 @@ export function AdminPortal() {
                                             <RotateCcw size={13} /> Reactivate
                                           </button>
                                         )}
+                                        <button
+                                          type="button"
+                                          disabled={deleteDepartmentMutation.isPending}
+                                          onClick={() => deleteDepartmentMutation.mutate(dept.id)}
+                                          className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+                                          data-testid={`button-delete-dept-${dept.id}`}
+                                        >
+                                          <Trash2 size={13} /> Delete
+                                        </button>
                                       </>
                                     )}
                                   </div>

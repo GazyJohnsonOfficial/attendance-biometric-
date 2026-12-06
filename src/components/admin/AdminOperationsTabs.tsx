@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle, Check, Edit3, Eye, KeyRound, LockOpen, RefreshCw, ShieldAlert,
-  Smartphone, UserCheck, UserX, X, Camera, GitMerge,
+  Smartphone, Trash2, UserCheck, UserX, X, Camera, GitMerge,
 } from 'lucide-react';
 import { customFetch } from '@/api-client-react/custom-fetch';
 import { useToast } from '@/hooks/use-toast';
@@ -21,6 +21,14 @@ export function AdminLecturersTab({
   const qc = useQueryClient();
   const [editingDeptsUserId, setEditingDeptsUserId] = useState<string | null>(null);
   const [selectedDepts, setSelectedDepts] = useState<string[]>([]);
+  const [editingLecturerId, setEditingLecturerId] = useState<string | null>(null);
+  const [editForm, setEditForm] = useState({
+    fullName: '',
+    staffId: '',
+    email: '',
+    phone: '',
+    departments: [] as string[],
+  });
 
   const lecturersQuery = useQuery({
     queryKey: ['admin-lecturers'],
@@ -97,6 +105,58 @@ export function AdminLecturersTab({
     onError: (err) => {
       toast({
         title: 'Department update failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  const updateLecturerMutation = useMutation({
+    mutationFn: ({
+      userId,
+      data,
+    }: {
+      userId: string;
+      data: {
+        fullName: string;
+        staffId: string;
+        email: string;
+        phone: string;
+        departments: string[];
+      };
+    }) =>
+      customFetch(`/api/admin/lecturers/${userId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      }),
+    onSuccess: () => {
+      invalidate();
+      setEditingLecturerId(null);
+      toast({ title: 'Lecturer profile updated' });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Profile update failed',
+        description: err instanceof Error ? err.message : 'Please try again.',
+        variant: 'destructive',
+      });
+    },
+  });
+
+  const deleteLecturerMutation = useMutation({
+    mutationFn: ({ userId, reauthToken }: { userId: string; reauthToken: string }) =>
+      customFetch(`/api/admin/lecturers/${userId}`, {
+        method: 'DELETE',
+        headers: { 'X-Admin-Reauth': reauthToken },
+      }),
+    onSuccess: () => {
+      invalidate();
+      toast({ title: 'Lecturer deleted permanently' });
+    },
+    onError: (err) => {
+      toast({
+        title: 'Delete failed',
         description: err instanceof Error ? err.message : 'Please try again.',
         variant: 'destructive',
       });
@@ -187,11 +247,60 @@ export function AdminLecturersTab({
                 return (
                   <tr key={l.userId} className="hover:bg-muted/20" data-testid={`row-lecturer-${l.userId}`}>
                     <td className="px-5 py-4 align-top">
-                      <div className="font-bold text-foreground">{l.fullName}</div>
-                      <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
-                        {l.staffId} · {l.email}
-                      </div>
-                      <div className="font-mono text-[11px] text-muted-foreground">{l.phone}</div>
+                      {editingLecturerId === l.userId ? (
+                        <div className="space-y-2 max-w-xs">
+                          <input
+                            className="field !py-1 !text-xs"
+                            value={editForm.fullName}
+                            onChange={(e) => setEditForm((prev) => ({ ...prev, fullName: e.target.value }))}
+                            placeholder="Full name"
+                          />
+                          <input
+                            className="field !py-1 !text-xs font-mono"
+                            value={editForm.staffId}
+                            onChange={(e) => setEditForm((prev) => ({ ...prev, staffId: e.target.value }))}
+                            placeholder="Staff ID"
+                          />
+                          <input
+                            className="field !py-1 !text-xs font-mono"
+                            type="email"
+                            value={editForm.email}
+                            onChange={(e) => setEditForm((prev) => ({ ...prev, email: e.target.value }))}
+                            placeholder="Email"
+                          />
+                          <input
+                            className="field !py-1 !text-xs font-mono"
+                            value={editForm.phone}
+                            onChange={(e) => setEditForm((prev) => ({ ...prev, phone: e.target.value }))}
+                            placeholder="Phone"
+                          />
+                          <div className="flex gap-1.5 pt-1">
+                            <button
+                              type="button"
+                              className="btn btn-primary !px-2.5 !py-1 !text-[11px]"
+                              disabled={updateLecturerMutation.isPending || editForm.departments.length === 0}
+                              onClick={() => updateLecturerMutation.mutate({ userId: l.userId, data: editForm })}
+                            >
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-outline !px-2.5 !py-1 !text-[11px]"
+                              onClick={() => setEditingLecturerId(null)}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      ) : (
+                        <>
+                          <div className="font-bold text-foreground">{l.fullName}</div>
+                          <div className="mt-0.5 font-mono text-[11px] text-muted-foreground">
+                            {l.staffId} · {l.email}
+                          </div>
+                          <div className="font-mono text-[11px] text-muted-foreground">{l.phone}</div>
+                        </>
+                      )}
                     </td>
                     <td className="px-5 py-4 align-top">
                       {editingDeptsUserId === l.userId ? (
@@ -295,6 +404,25 @@ export function AdminLecturersTab({
                         )}
                         <button
                           type="button"
+                          disabled={updateLecturerMutation.isPending}
+                          onClick={() => {
+                            setEditingDeptsUserId(null);
+                            setEditingLecturerId(l.userId);
+                            setEditForm({
+                              fullName: l.fullName,
+                              staffId: l.staffId,
+                              email: l.email,
+                              phone: l.phone,
+                              departments: l.departments ?? [],
+                            });
+                          }}
+                          className="btn btn-outline !px-2.5 !py-1 !text-xs whitespace-nowrap shrink-0"
+                          data-testid={`button-edit-lecturer-${l.userId}`}
+                        >
+                          <Edit3 size={12} /> Edit
+                        </button>
+                        <button
+                          type="button"
                           disabled={resetSignInMutation.isPending}
                           onClick={() =>
                             requireReauth(`Reset sign-in for lecturer ${l.fullName}`, (reauthToken) => {
@@ -324,6 +452,19 @@ export function AdminLecturersTab({
                             <UserX size={12} /> Remove
                           </button>
                         )}
+                        <button
+                          type="button"
+                          disabled={deleteLecturerMutation.isPending}
+                          onClick={() =>
+                            requireReauth(`Permanently delete lecturer ${l.fullName}`, (reauthToken) => {
+                              deleteLecturerMutation.mutate({ userId: l.userId, reauthToken });
+                            })
+                          }
+                          className="btn btn-outline !px-2.5 !py-1 !text-xs text-rose-700 hover:bg-rose-50 whitespace-nowrap shrink-0"
+                          data-testid={`button-delete-lecturer-${l.userId}`}
+                        >
+                          <Trash2 size={12} /> Delete
+                        </button>
                       </div>
                     </td>
                   </tr>

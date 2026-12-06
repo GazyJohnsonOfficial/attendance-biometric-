@@ -25,6 +25,7 @@ import {
   type StoredAnnouncement,
 } from "../../lib/attendanceStore";
 import {
+  deleteLecturerAccount,
   updateLecturerAccount,
   updateLecturerPassword,
 } from "../../lib/lecturerAccounts";
@@ -542,6 +543,114 @@ router.patch("/admin/lecturers/:userId/departments", async (req, res): Promise<v
     details: { staffId: profile.staffId },
   });
   res.json({ success: true, lecturer: updated });
+});
+
+const EditLecturerBody = z.object({
+  fullName: z.string().trim().min(2).max(120),
+  staffId: z.string().trim().min(2).max(40),
+  email: z.string().trim().email().max(254),
+  phone: z.string().trim().min(4).max(32),
+  departments: z.array(z.string().trim().min(2).max(120)).min(1),
+});
+
+router.patch("/admin/lecturers/:userId", async (req, res): Promise<void> => {
+  const parsed = EditLecturerBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? parsed.error.message });
+    return;
+  }
+  const profile = memoryStore.lecturerProfiles.find((p) => p.userId === req.params.userId);
+  if (!profile) {
+    res.status(404).json({ error: "Lecturer profile not found." });
+    return;
+  }
+  const scope = getAdminDepartmentScope(req);
+  if (!isInScope(scope, profile.departments)) {
+    res.status(403).json({ error: "Department admin scope does not cover this lecturer." });
+    return;
+  }
+
+  const normalizedEmail = parsed.data.email.trim().toLowerCase();
+  const normalizedStaffId = parsed.data.staffId.trim().toUpperCase();
+  const duplicate = memoryStore.lecturerProfiles.find(
+    (other) =>
+      other.userId !== profile.userId &&
+      (other.email.trim().toLowerCase() === normalizedEmail ||
+        other.staffId.trim().toUpperCase() === normalizedStaffId),
+  );
+  if (duplicate) {
+    res.status(409).json({ error: "Another lecturer already uses that email or staff ID." });
+    return;
+  }
+
+  const before = {
+    fullName: profile.fullName,
+    staffId: profile.staffId,
+    email: profile.email,
+    phone: profile.phone,
+    departments: [...profile.departments],
+  };
+  const departments = Array.from(new Set(parsed.data.departments));
+  const updated = await updateLecturerAccount(profile.userId, {
+    fullName: parsed.data.fullName.trim().replace(/\s+/g, " "),
+    staffId: normalizedStaffId,
+    email: normalizedEmail,
+    phone: parsed.data.phone.trim(),
+    departments,
+  });
+  if (!updated) {
+    res.status(404).json({ error: "Lecturer profile not found." });
+    return;
+  }
+  recordAudit(req, "lecturer", profile.userId, "lecturer_profile_updated", {
+    before,
+    after: {
+      fullName: updated.fullName,
+      staffId: updated.staffId,
+      email: updated.email,
+      phone: updated.phone,
+      departments: updated.departments,
+    },
+  });
+  res.json({ success: true, lecturer: updated });
+});
+
+router.delete("/admin/lecturers/:userId", async (req, res): Promise<void> => {
+  if (!requireReauth(req, res)) return;
+  const profile = memoryStore.lecturerProfiles.find((p) => p.userId === req.params.userId);
+  if (!profile) {
+    res.status(404).json({ error: "Lecturer profile not found." });
+    return;
+  }
+  const scope = getAdminDepartmentScope(req);
+  if (!isInScope(scope, profile.departments)) {
+    res.status(403).json({ error: "Department admin scope does not cover this lecturer." });
+    return;
+  }
+
+  const ownedClassCount = hasDatabaseConnection()
+    ? (
+        await db
+          .select({ id: attendanceClassesTable.id })
+          .from(attendanceClassesTable)
+          .where(eq(attendanceClassesTable.ownerUserId, profile.userId))
+      ).length
+    : memoryStore.classes.filter((c) => c.ownerUserId === profile.userId).length;
+
+  if (ownedClassCount > 0) {
+    res.status(409).json({
+      error: `Cannot delete ${profile.fullName} while they own ${ownedClassCount} class(es). Suspend or remove their access instead.`,
+    });
+    return;
+  }
+
+  await revokeAllUserSessions(profile.userId);
+  await deleteLecturerAccount(profile.userId);
+
+  recordAudit(req, "lecturer", profile.userId, "lecturer_deleted", {
+    before: { fullName: profile.fullName, staffId: profile.staffId, email: profile.email },
+  });
+  res.json({ success: true, deletedUserId: profile.userId });
 });
 
 // ---------- 4. IDENTITY DISPUTES & SUPPORT (NO GLOBAL STUDENT SEARCH) ----------

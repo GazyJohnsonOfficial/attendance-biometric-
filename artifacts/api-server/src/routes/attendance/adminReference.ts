@@ -5,8 +5,13 @@ import { z } from "zod";
 import {
   academicTermsTable,
   attendanceClassesTable,
+  attendanceSessionsTable,
   db,
   eq,
+  referenceCoursesTable,
+  referenceDepartmentsTable,
+  referenceLocationsTable,
+  referenceProgrammesTable,
   sql,
 } from "@workspace/db";
 import {
@@ -314,6 +319,50 @@ const UpdateProgrammeBody = z.object({
   active: z.boolean().optional(),
 });
 
+router.delete("/admin/reference/departments/:departmentId", async (req, res): Promise<void> => {
+  if (!isSuperAdmin(req)) {
+    res.status(403).json({ error: "Only super administrators can delete departments." });
+    return;
+  }
+  const dept = memoryStore.departmentRecords.find((d) => d.id === req.params.departmentId);
+  if (!dept) {
+    res.status(404).json({ error: "Department not found." });
+    return;
+  }
+  const hasProg = memoryStore.programmeRecords.some((p) => p.departmentId === dept.id);
+  const hasCourse = memoryStore.courseRecords.some((c) => c.departmentId === dept.id);
+  const hasLecturer = memoryStore.lecturerProfiles.some((l) =>
+    l.departments.some((d) => d.toLowerCase() === dept.name.toLowerCase()),
+  );
+  const hasClass = hasDatabaseConnection()
+    ? (
+        await db
+          .select({ id: attendanceClassesTable.id })
+          .from(attendanceClassesTable)
+          .where(sql`lower(${attendanceClassesTable.department}) = ${dept.name.toLowerCase()}`)
+      ).length > 0
+    : memoryStore.classes.some((c) => c.department.toLowerCase() === dept.name.toLowerCase());
+
+  if (hasProg || hasCourse || hasLecturer || hasClass) {
+    res.status(409).json({
+      error: "Cannot delete this department while programmes, courses, lecturers, or classes still reference it. Deactivate it instead.",
+    });
+    return;
+  }
+
+  if (hasDatabaseConnection()) {
+    await db.delete(referenceDepartmentsTable).where(eq(referenceDepartmentsTable.id, dept.id));
+  }
+  memoryStore.departmentRecords = memoryStore.departmentRecords.filter((d) => d.id !== dept.id);
+  memoryStore.syncActiveDepartmentNames();
+  memoryStore.persistSnapshot();
+  auditRefAction(req, "reference_department", dept.id, "department_deleted", {
+    name: dept.name,
+    code: dept.code,
+  });
+  res.json({ success: true, deletedId: dept.id });
+});
+
 function buildProgrammeResponse(p: StoredProgramme) {
   const coursesCount = memoryStore.courseRecords.filter((c) => c.programmeIds.includes(p.id)).length;
   return {
@@ -483,6 +532,46 @@ const UpdateCourseBody = z.object({
   active: z.boolean().optional(),
 });
 
+router.delete("/admin/reference/programmes/:programmeId", async (req, res): Promise<void> => {
+  if (!isSuperAdmin(req)) {
+    res.status(403).json({ error: "Only super administrators can delete programmes." });
+    return;
+  }
+  const prog = memoryStore.programmeRecords.find((p) => p.id === req.params.programmeId);
+  if (!prog) {
+    res.status(404).json({ error: "Programme not found." });
+    return;
+  }
+  const hasCourse = memoryStore.courseRecords.some((c) => c.programmeIds.includes(prog.id));
+  const hasClass = hasDatabaseConnection()
+    ? (
+        await db
+          .select({ id: attendanceClassesTable.id })
+          .from(attendanceClassesTable)
+          .where(sql`lower(${attendanceClassesTable.programme}) = ${prog.name.toLowerCase()}`)
+      ).length > 0
+    : memoryStore.classes.some((c) => c.programme.toLowerCase() === prog.name.toLowerCase());
+
+  if (hasCourse || hasClass) {
+    res.status(409).json({
+      error: "Cannot delete this programme while courses or classes still reference it. Deactivate it instead.",
+    });
+    return;
+  }
+
+  if (hasDatabaseConnection()) {
+    await db.delete(referenceProgrammesTable).where(eq(referenceProgrammesTable.id, prog.id));
+  }
+  memoryStore.programmeRecords = memoryStore.programmeRecords.filter((p) => p.id !== prog.id);
+  memoryStore.syncActiveProgrammeNames();
+  memoryStore.persistSnapshot();
+  auditRefAction(req, "reference_programme", prog.id, "programme_deleted", {
+    name: prog.name,
+    code: prog.code,
+  });
+  res.json({ success: true, deletedId: prog.id });
+});
+
 function buildCourseResponse(c: StoredCourse) {
   return {
     id: c.id,
@@ -624,6 +713,45 @@ router.patch("/admin/reference/courses/:courseId", async (req, res): Promise<voi
     programmeNames: updated.programmeNames,
   });
   res.json(buildCourseResponse(course));
+});
+
+router.delete("/admin/reference/courses/:courseId", async (req, res): Promise<void> => {
+  if (!isSuperAdmin(req)) {
+    res.status(403).json({ error: "Only super administrators can delete courses." });
+    return;
+  }
+  const course = memoryStore.courseRecords.find((c) => c.id === req.params.courseId);
+  if (!course) {
+    res.status(404).json({ error: "Course not found." });
+    return;
+  }
+  const hasClass = hasDatabaseConnection()
+    ? (
+        await db
+          .select({ id: attendanceClassesTable.id })
+          .from(attendanceClassesTable)
+          .where(sql`lower(${attendanceClassesTable.courseCode}) = ${course.code.toLowerCase()}`)
+      ).length > 0
+    : memoryStore.classes.some((c) => c.courseCode.toLowerCase() === course.code.toLowerCase());
+
+  if (hasClass) {
+    res.status(409).json({
+      error: "Cannot delete this course while classes still reference it. Deactivate it instead.",
+    });
+    return;
+  }
+
+  if (hasDatabaseConnection()) {
+    await db.delete(referenceCoursesTable).where(eq(referenceCoursesTable.id, course.id));
+  }
+  memoryStore.courseRecords = memoryStore.courseRecords.filter((c) => c.id !== course.id);
+  memoryStore.syncActiveCourseNames();
+  memoryStore.persistSnapshot();
+  auditRefAction(req, "reference_course", course.id, "course_deleted", {
+    code: course.code,
+    title: course.title,
+  });
+  res.json({ success: true, deletedId: course.id });
 });
 
 // ---------- ADMIN-MANAGED ACADEMIC TERMS ----------
@@ -823,6 +951,44 @@ router.patch("/admin/reference/academic-terms/:termId", async (req, res): Promis
   res.json(academicTermResponse(updated));
 });
 
+router.delete("/admin/reference/academic-terms/:termId", async (req, res): Promise<void> => {
+  if (!isSuperAdmin(req)) {
+    res.status(403).json({ error: "Only super administrators can delete semesters." });
+    return;
+  }
+  const term = memoryStore.academicTerms.find((t) => t.id === req.params.termId);
+  if (!term) {
+    res.status(404).json({ error: "Semester not found." });
+    return;
+  }
+  const hasClass = hasDatabaseConnection()
+    ? (
+        await db
+          .select({ id: attendanceClassesTable.id })
+          .from(attendanceClassesTable)
+          .where(eq(attendanceClassesTable.academicTermId, term.id))
+      ).length > 0
+    : memoryStore.classes.some((c) => c.academicTermId === term.id);
+
+  if (hasClass) {
+    res.status(409).json({
+      error: "Cannot delete this semester because classes are linked to it.",
+    });
+    return;
+  }
+
+  if (hasDatabaseConnection()) {
+    await db.delete(academicTermsTable).where(eq(academicTermsTable.id, term.id));
+  }
+  memoryStore.academicTerms = memoryStore.academicTerms.filter((t) => t.id !== term.id);
+  memoryStore.persistSnapshot();
+  auditRefAction(req, "academic_term", term.id, "academic_term_deleted", {
+    name: term.name,
+    academicYear: term.academicYear,
+  });
+  res.json({ success: true, deletedId: term.id });
+});
+
 // ---------- ACADEMIC CONFIG (LEVELS, SEMESTERS, CURRENT ACADEMIC YEAR) ----------
 const UpdateAcademicBody = z.object({
   levels: z.array(z.number().int().min(100).max(900)).min(1),
@@ -972,6 +1138,45 @@ router.patch("/admin/reference/locations/:locationId", async (req, res): Promise
     active: updated.active,
   });
   res.json(buildLocationResponse(loc));
+});
+
+router.delete("/admin/reference/locations/:locationId", async (req, res): Promise<void> => {
+  if (!isSuperAdmin(req)) {
+    res.status(403).json({ error: "Only super administrators can delete locations." });
+    return;
+  }
+  const loc = memoryStore.locationRecords.find((l) => l.id === req.params.locationId);
+  if (!loc) {
+    res.status(404).json({ error: "Location not found." });
+    return;
+  }
+  const hasSession = hasDatabaseConnection()
+    ? (
+        await db
+          .select({ id: attendanceSessionsTable.id })
+          .from(attendanceSessionsTable)
+          .where(sql`lower(${attendanceSessionsTable.venue}) = ${loc.name.toLowerCase()}`)
+      ).length > 0
+    : memoryStore.sessions.some((s) => s.venue.toLowerCase() === loc.name.toLowerCase());
+
+  if (hasSession) {
+    res.status(409).json({
+      error: "Cannot delete this location while attendance sessions reference it. Deactivate it instead.",
+    });
+    return;
+  }
+
+  if (hasDatabaseConnection()) {
+    await db.delete(referenceLocationsTable).where(eq(referenceLocationsTable.id, loc.id));
+  }
+  memoryStore.locationRecords = memoryStore.locationRecords.filter((l) => l.id !== loc.id);
+  memoryStore.syncActiveLocationNames();
+  memoryStore.persistSnapshot();
+  auditRefAction(req, "reference_location", loc.id, "location_deleted", {
+    name: loc.name,
+    building: loc.building,
+  });
+  res.json({ success: true, deletedId: loc.id });
 });
 
 // ---------- BULK IMPORT FROM EXCEL / CSV ----------
