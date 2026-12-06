@@ -120,13 +120,13 @@ export function ReportCardEnhanced({
         </div>
       </div>
 
-      {!data?.students.length || data.totalSessions === 0 ? (
+      {data?.totalSessions === 0 || (!data?.students.length && !data?.sessionTrend?.length) ? (
         <div className="flex items-center gap-3 p-5 text-sm text-muted-foreground">
           <BarChart3 size={18} className="shrink-0 text-primary" />
           <span>
-            {!data?.students.length
-              ? 'Add students to this class roster to generate attendance trends and threshold alerts.'
-              : 'Attendance trends and threshold alerts appear after at least one session is finalized.'}
+            {data?.totalSessions === 0
+              ? 'Attendance trends and threshold alerts appear after at least one session is finalized.'
+              : 'Add students to this class roster to generate attendance trends and threshold alerts.'}
           </span>
         </div>
       ) : (

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull } from "drizzle-orm";
 import ExcelJS from "exceljs";
 import { Router, type IRouter, type Request } from "express";
 import { z } from "zod";
@@ -9,6 +9,7 @@ import {
   attendanceRecordsTable,
   attendanceRosterTable,
   attendanceSessionsTable,
+  authSessionsTable,
   db,
   studentAccountsTable,
   studentClassesTable,
@@ -546,9 +547,31 @@ router.patch("/admin/lecturers/:userId/departments", async (req, res): Promise<v
 // ---------- 4. IDENTITY DISPUTES & SUPPORT (NO GLOBAL STUDENT SEARCH) ----------
 router.get("/admin/disputes", async (req, res): Promise<void> => {
   const scope = getAdminDepartmentScope(req);
-  const disputes = memoryStore.disputes
-    .filter((d) => isInScope(scope, d.department))
-    .map((d) => ({
+  const disputeMap = new Map<
+    string,
+    {
+      id: string;
+      caseType: string;
+      classId: string;
+      courseCode: string;
+      department: string;
+      studentIndex: string;
+      studentName: string;
+      claimReason: string;
+      status: string;
+      resolution: string | null;
+      reassignedIndex: string | null;
+      resolutionNote: string | null;
+      photoViewsCount: number;
+      accountLocked: boolean;
+      createdAt: string;
+      resolvedAt: string | null;
+    }
+  >();
+
+  for (const d of memoryStore.disputes) {
+    if (!isInScope(scope, d.department)) continue;
+    disputeMap.set(d.id, {
       id: d.id,
       caseType: d.caseType,
       classId: d.classId,
@@ -565,8 +588,67 @@ router.get("/admin/disputes", async (req, res): Promise<void> => {
       accountLocked: d.accountLocked,
       createdAt: d.createdAt.toISOString(),
       resolvedAt: d.resolvedAt ? d.resolvedAt.toISOString() : null,
-      // Photos are withheld until explicitly opened via /view-photos so every view is logged!
-    }));
+    });
+  }
+
+  if (hasDatabaseConnection()) {
+    const dbDisputes = await db
+      .select({
+        id: studentIdentityDisputesTable.id,
+        reason: studentIdentityDisputesTable.reason,
+        status: studentIdentityDisputesTable.status,
+        outcome: studentIdentityDisputesTable.outcome,
+        createdAt: studentIdentityDisputesTable.createdAt,
+        resolvedAt: studentIdentityDisputesTable.resolvedAt,
+        studentIndex: studentAccountsTable.indexNumber,
+        studentName: studentAccountsTable.fullName,
+        studentStatus: studentAccountsTable.status,
+        classId: attendanceClassesTable.id,
+        courseCode: attendanceClassesTable.courseCode,
+        department: attendanceClassesTable.department,
+      })
+      .from(studentIdentityDisputesTable)
+      .innerJoin(
+        studentAccountsTable,
+        eq(studentIdentityDisputesTable.studentId, studentAccountsTable.id),
+      )
+      .leftJoin(
+        attendanceRosterTable,
+        eq(studentIdentityDisputesTable.rosterStudentId, attendanceRosterTable.id),
+      )
+      .leftJoin(
+        attendanceClassesTable,
+        eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+      )
+      .orderBy(desc(studentIdentityDisputesTable.createdAt));
+
+    for (const row of dbDisputes) {
+      const dept = row.department ?? "";
+      if (dept && !isInScope(scope, dept)) continue;
+      if (!dept && scope !== null) continue;
+      const existing = disputeMap.get(row.id);
+      disputeMap.set(row.id, {
+        id: row.id,
+        caseType: existing?.caseType ?? "identity_mismatch",
+        classId: row.classId ?? existing?.classId ?? "",
+        courseCode: row.courseCode ?? existing?.courseCode ?? "—",
+        department: dept || existing?.department || "Unassigned",
+        studentIndex: row.studentIndex,
+        studentName: row.studentName,
+        claimReason: row.reason,
+        status: row.status,
+        resolution: row.outcome ?? existing?.resolution ?? null,
+        reassignedIndex: existing?.reassignedIndex ?? null,
+        resolutionNote: existing?.resolutionNote ?? null,
+        photoViewsCount: existing?.photoViewsCount ?? 0,
+        accountLocked: row.studentStatus === "suspended" || row.studentStatus === "locked",
+        createdAt: row.createdAt.toISOString(),
+        resolvedAt: row.resolvedAt ? row.resolvedAt.toISOString() : null,
+      });
+    }
+  }
+
+  const disputes = Array.from(disputeMap.values());
 
   const memoryRecaptures = memoryStore.photoRecaptureRequests
     .filter((r) => isInScope(scope, r.department))
@@ -713,13 +795,64 @@ router.get("/admin/disputes", async (req, res): Promise<void> => {
   res.json({ disputes, recaptures, devices });
 });
 
-router.post("/admin/disputes/:disputeId/view-photos", (req, res): void => {
+router.post("/admin/disputes/:disputeId/view-photos", async (req, res): Promise<void> => {
+  const scope = getAdminDepartmentScope(req);
   const dispute = memoryStore.disputes.find((d) => d.id === req.params.disputeId);
   if (!dispute) {
+    if (hasDatabaseConnection()) {
+      const [dbDispute] = await db
+        .select({
+          id: studentIdentityDisputesTable.id,
+          studentIndex: studentAccountsTable.indexNumber,
+          courseCode: attendanceClassesTable.courseCode,
+          department: attendanceClassesTable.department,
+          portraitKey: attendanceRosterTable.portraitKey,
+        })
+        .from(studentIdentityDisputesTable)
+        .innerJoin(
+          studentAccountsTable,
+          eq(studentIdentityDisputesTable.studentId, studentAccountsTable.id),
+        )
+        .leftJoin(
+          attendanceRosterTable,
+          eq(studentIdentityDisputesTable.rosterStudentId, attendanceRosterTable.id),
+        )
+        .leftJoin(
+          attendanceClassesTable,
+          eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+        )
+        .where(eq(studentIdentityDisputesTable.id, req.params.disputeId))
+        .limit(1);
+
+      if (dbDispute) {
+        if (dbDispute.department && !isInScope(scope, dbDispute.department)) {
+          res.status(403).json({ error: "Department scope does not include this dispute." });
+          return;
+        }
+        recordAudit(req, "dispute_photos", dbDispute.id, "dispute_photos_viewed", {
+          details: {
+            studentIndex: dbDispute.studentIndex,
+            courseCode: dbDispute.courseCode ?? "—",
+          },
+        });
+        memoryStore.addSystemLog({
+          level: "auth",
+          category: "privacy",
+          message: `Dispute photos inspected for case ${dbDispute.id} (${dbDispute.studentIndex}) by ${req.authSession?.email}`,
+          details: { disputeId: dbDispute.id, studentIndex: dbDispute.studentIndex, ip: req.ip },
+        });
+        res.json({
+          disputeId: dbDispute.id,
+          registrationPhotoKey: dbDispute.portraitKey ?? "",
+          checkinPhotoKey: "",
+          photoViewsCount: 1,
+        });
+        return;
+      }
+    }
     res.status(404).json({ error: "Dispute case not found." });
     return;
   }
-  const scope = getAdminDepartmentScope(req);
   if (!isInScope(scope, dispute.department)) {
     res.status(403).json({ error: "Department scope does not include this dispute." });
     return;
@@ -756,7 +889,7 @@ const ResolveDisputeBody = z.object({
   unlockAccount: z.boolean().optional().default(true),
 });
 
-router.post("/admin/disputes/:disputeId/resolve", (req, res): void => {
+router.post("/admin/disputes/:disputeId/resolve", async (req, res): Promise<void> => {
   if (!requireReauth(req, res)) return;
   const parsed = ResolveDisputeBody.safeParse(req.body);
   if (!parsed.success) {
@@ -764,12 +897,80 @@ router.post("/admin/disputes/:disputeId/resolve", (req, res): void => {
     return;
   }
 
+  const scope = getAdminDepartmentScope(req);
   const dispute = memoryStore.disputes.find((d) => d.id === req.params.disputeId);
   if (!dispute) {
+    if (hasDatabaseConnection()) {
+      const [dbDispute] = await db
+        .select({
+          id: studentIdentityDisputesTable.id,
+          studentId: studentIdentityDisputesTable.studentId,
+          status: studentIdentityDisputesTable.status,
+          studentIndex: studentAccountsTable.indexNumber,
+          department: attendanceClassesTable.department,
+        })
+        .from(studentIdentityDisputesTable)
+        .innerJoin(
+          studentAccountsTable,
+          eq(studentIdentityDisputesTable.studentId, studentAccountsTable.id),
+        )
+        .leftJoin(
+          attendanceRosterTable,
+          eq(studentIdentityDisputesTable.rosterStudentId, attendanceRosterTable.id),
+        )
+        .leftJoin(
+          attendanceClassesTable,
+          eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+        )
+        .where(eq(studentIdentityDisputesTable.id, req.params.disputeId))
+        .limit(1);
+
+      if (dbDispute) {
+        if (dbDispute.department && !isInScope(scope, dbDispute.department)) {
+          res.status(403).json({ error: "Department scope does not include this dispute." });
+          return;
+        }
+        if (dbDispute.status !== "open") {
+          res.status(409).json({ error: "This dispute has already been resolved." });
+          return;
+        }
+        const resolvedAt = new Date();
+        await db
+          .update(studentIdentityDisputesTable)
+          .set({
+            status: "resolved",
+            outcome: parsed.data.resolution,
+            resolvedAt,
+            resolvedBy: req.authSession?.email ?? req.authSession?.userId ?? "admin",
+          })
+          .where(eq(studentIdentityDisputesTable.id, dbDispute.id));
+        if (parsed.data.unlockAccount) {
+          await db
+            .update(studentAccountsTable)
+            .set({ status: "active" })
+            .where(eq(studentAccountsTable.id, dbDispute.studentId));
+        }
+        recordAudit(req, "dispute", dbDispute.id, `dispute_resolved_${parsed.data.resolution}`, {
+          reason: parsed.data.reason,
+          before: { status: dbDispute.status },
+          after: { status: "resolved", resolution: parsed.data.resolution },
+        });
+        res.json({
+          dispute: {
+            id: dbDispute.id,
+            status: "resolved",
+            resolution: parsed.data.resolution,
+            resolutionNote: parsed.data.reason,
+            resolvedAt: resolvedAt.toISOString(),
+            accountLocked: !parsed.data.unlockAccount,
+          },
+        });
+        return;
+      }
+    }
     res.status(404).json({ error: "Dispute case not found." });
     return;
   }
-  const scope = getAdminDepartmentScope(req);
   if (!isInScope(scope, dispute.department)) {
     res.status(403).json({ error: "Department scope does not include this dispute." });
     return;
@@ -843,13 +1044,54 @@ router.post("/admin/disputes/:disputeId/resolve", (req, res): void => {
   res.json({ dispute });
 });
 
-router.post("/admin/disputes/:disputeId/unlock-student", (req, res): void => {
+router.post("/admin/disputes/:disputeId/unlock-student", async (req, res): Promise<void> => {
+  const scope = getAdminDepartmentScope(req);
   const dispute = memoryStore.disputes.find((d) => d.id === req.params.disputeId);
   if (!dispute) {
+    if (hasDatabaseConnection()) {
+      const [dbDispute] = await db
+        .select({
+          id: studentIdentityDisputesTable.id,
+          studentId: studentIdentityDisputesTable.studentId,
+          studentIndex: studentAccountsTable.indexNumber,
+          department: attendanceClassesTable.department,
+        })
+        .from(studentIdentityDisputesTable)
+        .innerJoin(
+          studentAccountsTable,
+          eq(studentIdentityDisputesTable.studentId, studentAccountsTable.id),
+        )
+        .leftJoin(
+          attendanceRosterTable,
+          eq(studentIdentityDisputesTable.rosterStudentId, attendanceRosterTable.id),
+        )
+        .leftJoin(
+          attendanceClassesTable,
+          eq(attendanceRosterTable.classId, attendanceClassesTable.id),
+        )
+        .where(eq(studentIdentityDisputesTable.id, req.params.disputeId))
+        .limit(1);
+
+      if (dbDispute) {
+        if (dbDispute.department && !isInScope(scope, dbDispute.department)) {
+          res.status(403).json({ error: "Department scope does not include this dispute." });
+          return;
+        }
+        await db
+          .update(studentAccountsTable)
+          .set({ status: "active" })
+          .where(eq(studentAccountsTable.id, dbDispute.studentId));
+        recordAudit(req, "dispute", dbDispute.id, "student_account_unlocked", {
+          after: { accountLocked: false },
+          details: { studentIndex: dbDispute.studentIndex },
+        });
+        res.json({ success: true, accountLocked: false });
+        return;
+      }
+    }
     res.status(404).json({ error: "Dispute case not found." });
     return;
   }
-  const scope = getAdminDepartmentScope(req);
   if (!isInScope(scope, dispute.department)) {
     res.status(403).json({ error: "Department scope does not include this dispute." });
     return;
@@ -1960,17 +2202,52 @@ router.get("/admin/audit/export", async (req, res): Promise<void> => {
   res.send(csv);
 });
 
-router.get("/admin/system-logs", (_req, res): void => {
-  res.json(memoryStore.systemLogs);
+router.get("/admin/system-logs", async (_req, res): Promise<void> => {
+  if (!hasDatabaseConnection() || memoryStore.systemLogs.length > 0) {
+    res.json(memoryStore.systemLogs);
+    return;
+  }
+  const recentAudits = await db
+    .select()
+    .from(attendanceAuditTable)
+    .orderBy(desc(attendanceAuditTable.createdAt))
+    .limit(50);
+  res.json(
+    recentAudits.map((row) => ({
+      id: row.id,
+      level: row.action.includes("auth") || row.action.includes("sign") ? "auth" : "info",
+      category: row.entityType,
+      message: `${row.action} (${row.entityType} ${row.entityId})`,
+      details: (row.details ?? {}) as Record<string, unknown>,
+      timestamp: row.createdAt.toISOString(),
+    })),
+  );
 });
 
-router.get("/admin/security/status", (req, res): void => {
-  const loginAlerts = memoryStore.systemLogs.filter((l) => l.category === "login_alert" || l.level === "auth").slice(0, 20);
-  const activeSessions = Array.from(memoryStore.authSessions.values()).map((s) => ({
-    email: s.email,
-    role: s.role,
-    expiresAt: new Date(s.expiresAt).toISOString(),
-  }));
+router.get("/admin/security/status", async (req, res): Promise<void> => {
+  const loginAlerts = memoryStore.systemLogs
+    .filter((l) => l.category === "login_alert" || l.level === "auth")
+    .slice(0, 20);
+  const activeSessions = hasDatabaseConnection()
+    ? (
+        await db
+          .select({
+            email: authSessionsTable.email,
+            role: authSessionsTable.role,
+            expiresAt: authSessionsTable.expiresAt,
+          })
+          .from(authSessionsTable)
+          .where(gt(authSessionsTable.expiresAt, new Date()))
+      ).map((s) => ({
+        email: s.email,
+        role: s.role,
+        expiresAt: s.expiresAt.toISOString(),
+      }))
+    : Array.from(memoryStore.authSessions.values()).map((s) => ({
+        email: s.email,
+        role: s.role,
+        expiresAt: new Date(s.expiresAt).toISOString(),
+      }));
 
   res.json({
     currentRole: req.authSession?.role,

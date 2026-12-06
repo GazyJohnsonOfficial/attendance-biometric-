@@ -1018,7 +1018,7 @@ async function buildClassReportData(classId: string, threshold: number) {
         r.sessionId === s.id &&
         (r.status === "present" || r.status === "excused"),
     ).length;
-    const total = roster.length;
+    const total = roster.length > 0 ? roster.length : s.expectedStudents;
     const percentage = total > 0 ? Math.round((attended / total) * 100) : 0;
     return {
       sessionId: s.id,

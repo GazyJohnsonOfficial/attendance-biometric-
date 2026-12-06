@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Suspense, createContext, lazy, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { MutationCache, QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Route, Switch, Redirect, Link, useLocation, Router as WouterRouter } from 'wouter';
 import { QRCodeSVG } from 'qrcode.react';
@@ -46,11 +46,14 @@ import { HistoryPageContent } from '@/components/lecturer/HistoryPage';
 import { ReviewQueuePanel } from '@/components/lecturer/ReviewQueuePanel';
 import { SessionActivityTimeline } from '@/components/lecturer/SessionActivityTimeline';
 import { SessionProgressChart } from '@/components/lecturer/SessionProgressChart';
-import { StudentCheckinPage } from '@/components/student/StudentCheckinPage';
+const StudentCheckinPage = lazy(() =>
+  import('@/components/student/StudentCheckinPage').then((m) => ({ default: m.StudentCheckinPage })),
+);
 import {
   AdminAuthProvider,
   AdminGuard,
   AdminPortal,
+  setMemoryAuthToken,
   SUPER_ADMIN_EMAIL,
   SUPER_ADMIN_USER_ID,
   useAdminAuth,
@@ -105,10 +108,10 @@ const AppAuthContext = createContext<AppAuthValue>({
   isAuthReady: false,
   authRestoreError: null,
   user: null,
-  setUser: () => {},
-  signOut: () => {},
-  signIn: () => {},
-  retryAuthRestore: () => {},
+  setUser: () => { },
+  signOut: () => { },
+  signIn: () => { },
+  retryAuthRestore: () => { },
 });
 
 export function useUser() {
@@ -119,7 +122,7 @@ export function useClerk() {
   const ctx = useContext(AppAuthContext);
   return {
     signOut: ctx.signOut,
-    addListener: () => () => {},
+    addListener: () => () => { },
   };
 }
 
@@ -237,6 +240,8 @@ function SignInPage() {
       return;
     }
 
+    window.localStorage.removeItem('rollcallgo-admin-session');
+    setMemoryAuthToken(null);
     setUser({
       id: res.user.id,
       fullName: res.user.fullName,
@@ -326,7 +331,7 @@ function SignInPage() {
     : null;
 
   useEffect(() => {
-    if (!challengeId) return;
+    if (!challengeId) return undefined;
     const timer = window.setInterval(() => setClockNow(Date.now()), 1000);
     return () => window.clearInterval(timer);
   }, [challengeId]);
@@ -586,18 +591,18 @@ function SignInPage() {
                     <label className="text-sm font-medium text-gray-700 dark:text-gray-300">
                       Password
                     </label>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFormError('');
-                          setResetSuccessMsg('');
-                          setResetMode('request');
-                        }}
-                        className="text-xs font-semibold text-[#171717] hover:underline cursor-pointer"
-                        data-testid="button-forgot-password"
-                      >
-                        Forgot Password?
-                      </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormError('');
+                        setResetSuccessMsg('');
+                        setResetMode('request');
+                      }}
+                      className="text-xs font-semibold text-[#171717] hover:underline cursor-pointer"
+                      data-testid="button-forgot-password"
+                    >
+                      Forgot Password?
+                    </button>
                   </div>
                   <div className="relative">
                     <input
@@ -693,9 +698,9 @@ function SignUpPage() {
   const emailDomain = email.trim().toLowerCase().split('@')[1] ?? '';
   const emailDomainError =
     !allowPersonalEmails &&
-    emailDomain &&
-    allowedStaffDomains.length > 0 &&
-    !allowedStaffDomains.some((domain) => domain.toLowerCase() === emailDomain)
+      emailDomain &&
+      allowedStaffDomains.length > 0 &&
+      !allowedStaffDomains.some((domain) => domain.toLowerCase() === emailDomain)
       ? `Use an approved institutional email domain: ${allowedStaffDomains.map((domain) => `@${domain}`).join(', ')}.`
       : '';
   const matchingDepartments = availableDepartments.filter((department) =>
@@ -904,8 +909,8 @@ function SignUpPage() {
                   allowPersonalEmails
                     ? 'name@example.com'
                     : allowedStaffDomains.length === 1
-                    ? `name@${allowedStaffDomains[0]}`
-                    : 'name@your-institution.edu'
+                      ? `name@${allowedStaffDomains[0]}`
+                      : 'name@your-institution.edu'
                 }
                 autoComplete="email"
                 aria-invalid={Boolean(emailDomainError)}
@@ -1006,11 +1011,10 @@ function SignUpPage() {
               </div>
               <p
                 id="register-password-confirmation"
-                className={`mt-1 text-xs ${
-                  confirmPassword && password.trim() !== confirmPassword.trim()
-                    ? 'text-red-600'
-                    : 'text-gray-500'
-                }`}
+                className={`mt-1 text-xs ${confirmPassword && password.trim() !== confirmPassword.trim()
+                  ? 'text-red-600'
+                  : 'text-gray-500'
+                  }`}
                 aria-live="polite"
               >
                 {confirmPassword && password.trim() !== confirmPassword.trim()
@@ -1129,18 +1133,16 @@ function SignUpPage() {
                                     ? removeDepartment(department)
                                     : addDepartment(department)
                                 }
-                                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b88937] ${
-                                  isSelected
-                                    ? 'bg-[#fbf7ee] text-[#29251d]'
-                                    : 'text-gray-700 hover:bg-gray-50'
-                                }`}
+                                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-left text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b88937] ${isSelected
+                                  ? 'bg-[#fbf7ee] text-[#29251d]'
+                                  : 'text-gray-700 hover:bg-gray-50'
+                                  }`}
                               >
                                 <span
-                                  className={`grid h-4 w-4 shrink-0 place-items-center rounded border ${
-                                    isSelected
-                                      ? 'border-[#171717] bg-[#171717] text-white'
-                                      : 'border-gray-300 bg-white'
-                                  }`}
+                                  className={`grid h-4 w-4 shrink-0 place-items-center rounded border ${isSelected
+                                    ? 'border-[#171717] bg-[#171717] text-white'
+                                    : 'border-gray-300 bg-white'
+                                    }`}
                                   aria-hidden="true"
                                 >
                                   {isSelected && <Check size={12} strokeWidth={3} />}
@@ -1354,7 +1356,14 @@ function Home() {
             <img src="/attendiq-mark.png" alt="" className="h-11 w-11 object-contain" />
             <span className="font-serif text-xl font-extrabold tracking-[-0.05em]">Rollcallgo</span>
           </Link>
-          <nav aria-label="Homepage navigation" className="hidden items-center gap-8 md:flex">
+          <nav aria-label="Homepage navigation" className="hidden items-center gap-5 md:flex">
+            <Link
+              href="/sign-up"
+              className="text-sm font-semibold text-[#17243d] transition hover:text-[#263b5d] hover:underline"
+              data-testid="link-home-register"
+            >
+              Create account
+            </Link>
             <Link
               href="/sign-in"
               className="inline-flex items-center gap-2 rounded-lg bg-[#17243d] px-5 py-3 text-sm font-bold text-white transition hover:bg-[#263b5d]"
@@ -1363,7 +1372,13 @@ function Home() {
               Get started <ArrowRight size={16} />
             </Link>
           </nav>
-          <div className="md:hidden">
+          <div className="flex items-center gap-3 md:hidden">
+            <Link
+              href="/sign-up"
+              className="text-xs font-semibold text-[#17243d] hover:underline"
+            >
+              Create account
+            </Link>
             <Link
               href="/sign-in"
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#17243d] px-3.5 py-2.5 text-xs font-bold text-white"
@@ -1576,11 +1591,10 @@ export function Shell({ children, title }: { children: ReactNode; title: string 
                 data-testid={`nav-${label.toLowerCase()}`}
                 onClick={() => setOpen(false)}
                 title={sidebarCollapsed ? label : undefined}
-                className={`lecturer-nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
-                  active
-                    ? 'bg-gradient-to-br from-[#6558d9] to-[#8b7cf6] text-white shadow-[0_8px_18px_rgba(101,88,217,.18)]'
-                    : 'text-[#8b93a3] hover:bg-[#eef1f7] hover:text-[#6558d9]'
-                } ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : 'md:w-full md:justify-start md:px-3'}`}
+                className={`lecturer-nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${active
+                  ? 'bg-gradient-to-br from-[#6558d9] to-[#8b7cf6] text-white shadow-[0_8px_18px_rgba(101,88,217,.18)]'
+                  : 'text-[#8b93a3] hover:bg-[#eef1f7] hover:text-[#6558d9]'
+                  } ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : 'md:w-full md:justify-start md:px-3'}`}
               >
                 <Icon size={17} />
                 <span className={sidebarCollapsed ? 'lecturer-nav-label md:hidden' : 'lecturer-nav-label'}>{label}</span>
@@ -1953,13 +1967,12 @@ function Dashboard() {
                 >
                   <div className="flex min-w-0 items-start gap-3">
                     <span
-                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${
-                        n.tone === 'warning'
-                          ? 'bg-amber-500'
-                          : n.tone === 'success'
-                            ? 'bg-emerald-600'
-                            : 'bg-slate-400'
-                      }`}
+                      className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${n.tone === 'warning'
+                        ? 'bg-amber-500'
+                        : n.tone === 'success'
+                          ? 'bg-emerald-600'
+                          : 'bg-slate-400'
+                        }`}
                     />
                     <div className="min-w-0">
                       <div className="text-sm font-semibold">{n.title}</div>
@@ -2276,9 +2289,8 @@ function ClassesPage() {
             <button
               type="button"
               onClick={() => setShowArchived(false)}
-              className={`rounded-md px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                !showArchived ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
-              }`}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition cursor-pointer ${!showArchived ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+                }`}
               data-testid="filter-classes-active"
             >
               Active
@@ -2286,9 +2298,8 @@ function ClassesPage() {
             <button
               type="button"
               onClick={() => setShowArchived(true)}
-              className={`rounded-md px-3 py-1 text-xs font-semibold transition cursor-pointer ${
-                showArchived ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
-              }`}
+              className={`rounded-md px-3 py-1 text-xs font-semibold transition cursor-pointer ${showArchived ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+                }`}
               data-testid="filter-classes-archived"
             >
               Archived
@@ -2976,10 +2987,10 @@ function ClassPage({ classId }: { classId: string }) {
             </button>
             {!c.archived && (
               <button
-              type="button"
-              className="btn btn-outline !px-3 whitespace-nowrap shrink-0"
-              onClick={() => setEditOpen(true)}
-              data-testid="button-edit-class"
+                type="button"
+                className="btn btn-outline !px-3 whitespace-nowrap shrink-0"
+                onClick={() => setEditOpen(true)}
+                data-testid="button-edit-class"
               >
                 <Edit3 size={15} /> Edit class
               </button>
@@ -3035,9 +3046,8 @@ function ClassPage({ classId }: { classId: string }) {
               key={key}
               type="button"
               onClick={() => setActiveTab(key)}
-              className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${
-                activeTab === key ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
-              }`}
+              className={`rounded-md px-3.5 py-1.5 text-xs font-semibold transition whitespace-nowrap shrink-0 cursor-pointer ${activeTab === key ? 'bg-primary text-primary-foreground' : 'text-muted-foreground hover:text-foreground'
+                }`}
               data-testid={`tab-class-${key}`}
             >
               {label}
@@ -3556,10 +3566,10 @@ function ClassPage({ classId }: { classId: string }) {
                   {(academicTerms.data ?? [])
                     .filter((term) => term.id !== c.academicTermId)
                     .map((term) => (
-                    <option key={term.id} value={term.id}>
-                      {term.name} · {term.academicYear} ({term.startsOn} – {term.endsOn})
-                    </option>
-                  ))}
+                      <option key={term.id} value={term.id}>
+                        {term.name} · {term.academicYear} ({term.startsOn} – {term.endsOn})
+                      </option>
+                    ))}
                 </select>
               </label>
             </div>
@@ -3679,7 +3689,7 @@ function SessionPage({ sessionId }: { sessionId: string }) {
     }
     return () => {
       if (wakeLockSentinel) {
-        wakeLockSentinel.release().catch(() => {});
+        wakeLockSentinel.release().catch(() => { });
       }
     };
   }, [projectorFullscreen]);
@@ -3690,6 +3700,7 @@ function SessionPage({ sessionId }: { sessionId: string }) {
   }, [code.data?.code, code.data?.rotatesInSeconds]);
 
   const refetchCode = code.refetch;
+  const isFetchingCode = code.isFetching;
   useEffect(() => {
     if (detail.data?.session.status !== 'open' || detail.data?.session.codeMode !== 'rotating') {
       return undefined;
@@ -3697,14 +3708,16 @@ function SessionPage({ sessionId }: { sessionId: string }) {
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => {
         if (prev <= 1) {
-          void refetchCode();
+          if (!isFetchingCode) {
+            void refetchCode();
+          }
           return 0;
         }
         return prev - 1;
       });
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [detail.data?.session.status, detail.data?.session.codeMode, refetchCode]);
+  }, [detail.data?.session.status, detail.data?.session.codeMode, isFetchingCode, refetchCode]);
 
   const formatCountdown = (sec: number) => {
     const clamped = Math.max(0, sec);
@@ -3729,10 +3742,10 @@ function SessionPage({ sessionId }: { sessionId: string }) {
   const searchQuery = studentSearch.trim().toLowerCase();
   const filteredRecords = searchQuery
     ? records.filter(
-        (r) =>
-          r.studentName.toLowerCase().includes(searchQuery) ||
-          r.indexNumber.toLowerCase().includes(searchQuery),
-      )
+      (r) =>
+        r.studentName.toLowerCase().includes(searchQuery) ||
+        r.indexNumber.toLowerCase().includes(searchQuery),
+    )
     : records;
 
   const activeSelectedIds =
@@ -4140,112 +4153,112 @@ function SessionPage({ sessionId }: { sessionId: string }) {
                         <tr
                           key={r.id}
                           data-testid={`row-record-${r.id}`}
-                        className={isChecked ? 'bg-primary/[0.03]' : undefined}
-                      >
-                        {s.status !== 'finalized' && (
-                          <td className="w-10 pl-5 pr-2 py-3">
-                            <input
-                              type="checkbox"
-                              className="h-4 w-4 rounded border-border accent-primary cursor-pointer"
-                              checked={isChecked}
-                              onChange={() => toggleSelectRow(r.id)}
-                              aria-label={`Select ${r.studentName}`}
-                              data-testid={`checkbox-record-${r.id}`}
-                            />
-                          </td>
-                        )}
-                        <td className={s.status !== 'finalized' ? 'px-3 py-3' : 'px-5 py-3'}>
-                          <div className="flex items-center gap-2.5">
-                            {photoSrc ? (
-                              <img
-                                src={photoSrc}
-                                alt={r.studentName}
-                                className="h-9 w-9 shrink-0 rounded-lg border object-cover"
+                          className={isChecked ? 'bg-primary/[0.03]' : undefined}
+                        >
+                          {s.status !== 'finalized' && (
+                            <td className="w-10 pl-5 pr-2 py-3">
+                              <input
+                                type="checkbox"
+                                className="h-4 w-4 rounded border-border accent-primary cursor-pointer"
+                                checked={isChecked}
+                                onChange={() => toggleSelectRow(r.id)}
+                                aria-label={`Select ${r.studentName}`}
+                                data-testid={`checkbox-record-${r.id}`}
                               />
-                            ) : (
-                              <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border bg-muted text-xs font-bold text-muted-foreground">
-                                {r.studentName.slice(0, 1).toUpperCase()}
-                              </span>
-                            )}
-                            <div className="min-w-0">
-                              <div className="text-sm font-semibold">{r.studentName}</div>
-                              <div className="font-mono text-[10px] text-muted-foreground">{r.indexNumber}</div>
-                              {contactParts.length > 0 && (
-                                <div className="truncate text-[11px] text-muted-foreground">
-                                  {contactParts.join(' · ')}
-                                </div>
-                              )}
-                            </div>
-                          </div>
-                        </td>
-                      <td className="px-3 py-3">
-                        <Badge tone={r.status === 'present' ? 'good' : r.status === 'needs_review' ? 'warn' : r.status === 'absent' ? 'bad' : 'neutral'}>
-                          {r.status.replace('_', ' ')}
-                        </Badge>
-                        {s.lateAfterMinutes != null &&
-                          r.status === 'present' &&
-                          r.markedAt != null &&
-                          new Date(r.markedAt).getTime() - new Date(s.startsAt).getTime() > s.lateAfterMinutes * 60000 && (
-                            <span className="ml-1.5 inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
-                              Late
-                            </span>
+                            </td>
                           )}
-                        {r.markedManually && <span className="ml-1.5 text-[10px] text-muted-foreground">manual</span>}
-                      </td>
-                      <td className="px-3 py-3 font-mono text-xs tabular-nums">
-                        {!Number.isNaN(scoreNum) && scoreNum > 0 ? `${Math.round(scoreNum * 100)}%` : '—'}
-                      </td>
-                      <td className="px-3 py-3 text-xs text-muted-foreground">{r.markedAt ? formatDate(r.markedAt) : '—'}</td>
-                      <td className="px-3 py-3 text-xs text-muted-foreground">
-                        {r.flags.length > 0 && (
-                          <div className="mb-1 flex flex-wrap gap-1">
-                            {r.flags.map((flag) => (
-                              <span key={flag} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground">
-                                {flag}
-                              </span>
-                            ))}
-                          </div>
-                        )}
-                        <span>{r.note || (r.flags.length ? '' : '—')}</span>
-                      </td>
-                      <td className="px-5 py-3">
-                        {s.status !== 'finalized' ? (
-                          <div className="flex flex-wrap gap-1">
-                            <button
-                              title="Confirm present"
-                              className="rounded-md border px-2 py-1 text-[10px] font-semibold hover:bg-primary/10 cursor-pointer"
-                              onClick={() => decideRecord(r, 'present')}
-                              data-testid={`button-review-present-${r.id}`}
-                            >
-                              Present
-                            </button>
-                            <button
-                              title="Mark absent"
-                              className="rounded-md border px-2 py-1 text-[10px] font-semibold hover:bg-muted cursor-pointer"
-                              onClick={() => decideRecord(r, 'absent')}
-                              data-testid={`button-review-absent-${r.id}`}
-                            >
-                              Absent
-                            </button>
-                            <button
-                              title="Mark excused"
-                              className="rounded-md border px-2 py-1 text-[10px] font-semibold hover:bg-muted cursor-pointer"
-                              onClick={() => decideRecord(r, 'excused')}
-                              data-testid={`button-review-excused-${r.id}`}
-                            >
-                              Excused
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-muted-foreground">Locked</span>
-                        )}
-                      </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                          <td className={s.status !== 'finalized' ? 'px-3 py-3' : 'px-5 py-3'}>
+                            <div className="flex items-center gap-2.5">
+                              {photoSrc ? (
+                                <img
+                                  src={photoSrc}
+                                  alt={r.studentName}
+                                  className="h-9 w-9 shrink-0 rounded-lg border object-cover"
+                                />
+                              ) : (
+                                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg border bg-muted text-xs font-bold text-muted-foreground">
+                                  {r.studentName.slice(0, 1).toUpperCase()}
+                                </span>
+                              )}
+                              <div className="min-w-0">
+                                <div className="text-sm font-semibold">{r.studentName}</div>
+                                <div className="font-mono text-[10px] text-muted-foreground">{r.indexNumber}</div>
+                                {contactParts.length > 0 && (
+                                  <div className="truncate text-[11px] text-muted-foreground">
+                                    {contactParts.join(' · ')}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-3 py-3">
+                            <Badge tone={r.status === 'present' ? 'good' : r.status === 'needs_review' ? 'warn' : r.status === 'absent' ? 'bad' : 'neutral'}>
+                              {r.status.replace('_', ' ')}
+                            </Badge>
+                            {s.lateAfterMinutes != null &&
+                              r.status === 'present' &&
+                              r.markedAt != null &&
+                              new Date(r.markedAt).getTime() - new Date(s.startsAt).getTime() > s.lateAfterMinutes * 60000 && (
+                                <span className="ml-1.5 inline-flex items-center rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  Late
+                                </span>
+                              )}
+                            {r.markedManually && <span className="ml-1.5 text-[10px] text-muted-foreground">manual</span>}
+                          </td>
+                          <td className="px-3 py-3 font-mono text-xs tabular-nums">
+                            {!Number.isNaN(scoreNum) && scoreNum > 0 ? `${Math.round(scoreNum * 100)}%` : '—'}
+                          </td>
+                          <td className="px-3 py-3 text-xs text-muted-foreground">{r.markedAt ? formatDate(r.markedAt) : '—'}</td>
+                          <td className="px-3 py-3 text-xs text-muted-foreground">
+                            {r.flags.length > 0 && (
+                              <div className="mb-1 flex flex-wrap gap-1">
+                                {r.flags.map((flag) => (
+                                  <span key={flag} className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] text-foreground">
+                                    {flag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <span>{r.note || (r.flags.length ? '' : '—')}</span>
+                          </td>
+                          <td className="px-5 py-3">
+                            {s.status !== 'finalized' ? (
+                              <div className="flex flex-wrap gap-1">
+                                <button
+                                  title="Confirm present"
+                                  className="rounded-md border px-2 py-1 text-[10px] font-semibold hover:bg-primary/10 cursor-pointer"
+                                  onClick={() => decideRecord(r, 'present')}
+                                  data-testid={`button-review-present-${r.id}`}
+                                >
+                                  Present
+                                </button>
+                                <button
+                                  title="Mark absent"
+                                  className="rounded-md border px-2 py-1 text-[10px] font-semibold hover:bg-muted cursor-pointer"
+                                  onClick={() => decideRecord(r, 'absent')}
+                                  data-testid={`button-review-absent-${r.id}`}
+                                >
+                                  Absent
+                                </button>
+                                <button
+                                  title="Mark excused"
+                                  className="rounded-md border px-2 py-1 text-[10px] font-semibold hover:bg-muted cursor-pointer"
+                                  onClick={() => decideRecord(r, 'excused')}
+                                  data-testid={`button-review-excused-${r.id}`}
+                                >
+                                  Excused
+                                </button>
+                              </div>
+                            ) : (
+                              <span className="text-xs text-muted-foreground">Locked</span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             ) : (
               <div className="p-5">
                 <EmptyState
@@ -4326,9 +4339,8 @@ function SessionPage({ sessionId }: { sessionId: string }) {
                   <button
                     type="button"
                     onClick={() => setQrMode('url')}
-                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition-colors ${
-                      qrMode === 'url' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                    }`}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition-colors ${qrMode === 'url' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                      }`}
                     data-testid="tab-qr-url"
                   >
                     <Smartphone size={13} /> Camera Quick Scan
@@ -4336,9 +4348,8 @@ function SessionPage({ sessionId }: { sessionId: string }) {
                   <button
                     type="button"
                     onClick={() => setQrMode('payload')}
-                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition-colors ${
-                      qrMode === 'payload' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
-                    }`}
+                    className={`flex flex-1 items-center justify-center gap-1.5 rounded-md py-1.5 font-medium transition-colors ${qrMode === 'payload' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                      }`}
                     data-testid="tab-qr-token"
                   >
                     <QrCode size={13} /> Student App Token
@@ -4538,9 +4549,8 @@ function SessionPage({ sessionId }: { sessionId: string }) {
       {/* Fullscreen Projector Mode */}
       {projectorFullscreen && s.status === 'open' && code.data && (
         <div
-          className={`fixed inset-0 z-50 flex flex-col justify-between p-6 sm:p-10 transition-colors duration-200 overflow-y-auto ${
-            projectorTheme === 'dark' ? 'bg-[#141f26] text-white' : 'bg-slate-50 text-slate-900'
-          }`}
+          className={`fixed inset-0 z-50 flex flex-col justify-between p-6 sm:p-10 transition-colors duration-200 overflow-y-auto ${projectorTheme === 'dark' ? 'bg-[#141f26] text-white' : 'bg-slate-50 text-slate-900'
+            }`}
         >
           {/* Top Control Bar */}
           <div className="flex w-full max-w-6xl mx-auto items-center justify-between gap-4">
@@ -4562,22 +4572,20 @@ function SessionPage({ sessionId }: { sessionId: string }) {
                 <button
                   type="button"
                   onClick={() => setQrMode('url')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors ${
-                    qrMode === 'url'
-                      ? (projectorTheme === 'dark' ? 'bg-white/20 text-white' : 'bg-slate-900 text-white')
-                      : 'opacity-70 hover:opacity-100'
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors ${qrMode === 'url'
+                    ? (projectorTheme === 'dark' ? 'bg-white/20 text-white' : 'bg-slate-900 text-white')
+                    : 'opacity-70 hover:opacity-100'
+                    }`}
                 >
                   <Smartphone size={13} /> Camera Quick Scan
                 </button>
                 <button
                   type="button"
                   onClick={() => setQrMode('payload')}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors ${
-                    qrMode === 'payload'
-                      ? (projectorTheme === 'dark' ? 'bg-white/20 text-white' : 'bg-slate-900 text-white')
-                      : 'opacity-70 hover:opacity-100'
-                  }`}
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md font-medium transition-colors ${qrMode === 'payload'
+                    ? (projectorTheme === 'dark' ? 'bg-white/20 text-white' : 'bg-slate-900 text-white')
+                    : 'opacity-70 hover:opacity-100'
+                    }`}
                 >
                   <QrCode size={13} /> App Token
                 </button>
@@ -4639,9 +4647,8 @@ function SessionPage({ sessionId }: { sessionId: string }) {
             </div>
 
             {/* Attendance & Countdown Bar */}
-            <div className={`flex flex-wrap items-center justify-center gap-6 rounded-2xl px-6 py-3 text-sm tabular-nums shadow-lg ${
-              projectorTheme === 'dark' ? 'bg-white/5 border border-white/10 text-white/85' : 'bg-white border border-slate-200 text-slate-800'
-            }`}>
+            <div className={`flex flex-wrap items-center justify-center gap-6 rounded-2xl px-6 py-3 text-sm tabular-nums shadow-lg ${projectorTheme === 'dark' ? 'bg-white/5 border border-white/10 text-white/85' : 'bg-white border border-slate-200 text-slate-800'
+              }`}>
               <span className="font-mono">
                 SESSION ID: <strong className="font-bold">{s.id.slice(0, 8).toUpperCase()}</strong>
               </span>
@@ -4668,9 +4675,8 @@ function SessionPage({ sessionId }: { sessionId: string }) {
             </div>
 
             {/* Step-by-step student instructions */}
-            <div className={`max-w-xl rounded-xl p-4 text-xs leading-relaxed ${
-              projectorTheme === 'dark' ? 'bg-white/5 border border-white/10 text-white/70' : 'bg-white border border-slate-200 text-slate-600'
-            }`}>
+            <div className={`max-w-xl rounded-xl p-4 text-xs leading-relaxed ${projectorTheme === 'dark' ? 'bg-white/5 border border-white/10 text-white/70' : 'bg-white border border-slate-200 text-slate-600'
+              }`}>
               <div className="font-bold mb-1 uppercase tracking-wider text-[10px]">How to submit attendance:</div>
               <div className="flex flex-col sm:flex-row items-center justify-center gap-4 text-left sm:text-center">
                 <span>1. Point phone camera at QR code</span>
@@ -4901,16 +4907,27 @@ function HistoryPage() {
 function Router() {
   const [location] = useLocation();
   const { isAuthReady, isSignedIn, authRestoreError, retryAuthRestore } = useUser();
+  const { isAdminAuthReady, isAdminSignedIn } = useAdminAuth();
   const authStatus = <AuthRestoreStatus error={authRestoreError} retry={retryAuthRestore} />;
   return (
     <ErrorBoundary resetKey={location}>
       <Switch>
         <Route path="/">
-          {!isAuthReady || authRestoreError ? authStatus : isSignedIn ? <Redirect to="/app" /> : <Home />}
+          {!isAuthReady || !isAdminAuthReady || authRestoreError
+            ? authStatus
+            : isAdminSignedIn
+              ? <Redirect to="/admin/dashboard" />
+              : isSignedIn
+                ? <Redirect to="/app" />
+                : <Home />}
         </Route>
         <Route path="/sign-in/*?" component={SignInPage} />
         <Route path="/sign-up/*?" component={SignUpPage} />
-        <Route path="/check-in" component={StudentCheckinPage} />
+        <Route path="/check-in">
+          <Suspense fallback={<div className="p-8 text-center text-sm text-muted-foreground">Loading check-in…</div>}>
+            <StudentCheckinPage />
+          </Suspense>
+        </Route>
         <Route path="/app"><Guard><Dashboard /></Guard></Route>
         <Route path="/classes"><Guard><ClassesPage /></Guard></Route>
         <Route path="/classes/:classId">{(params: { classId?: string } | undefined) => <Guard><ClassPage classId={params ? (params.classId ?? '') : ''} /></Guard>}</Route>
