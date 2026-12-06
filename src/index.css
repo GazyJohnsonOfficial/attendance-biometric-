@@ -129,33 +129,6 @@
   background: #5548c7;
 }
 
-.lecturer-workspace .lecturer-sidebar {
-  width: 256px;
-}
-
-.lecturer-workspace .lecturer-main {
-  width: auto;
-}
-
-@media (min-width: 768px) {
-  .lecturer-workspace .lecturer-sidebar.md\:w-\[76px\] {
-    width: 76px;
-  }
-}
-
-@media (min-width: 768px) {
-}
-.admin-sidebar .admin-signout {
-  position: absolute;
-  right: 13px;
-  bottom: 12px;
-}
-@media (max-width: 767px) {
-  .admin-sidebar .admin-signout {
-    position: static;
-  }
-}
-
 .auth-shell {
   --auth-ink: #171717;
   --auth-muted: #737373;

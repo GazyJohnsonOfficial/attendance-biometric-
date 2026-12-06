@@ -1556,7 +1556,7 @@ export function Shell({ children, title }: { children: ReactNode; title: string 
   return (
     <div className="lecturer-workspace flex min-h-[100dvh] bg-[#f5f7fb] text-[#1f2937]">
       <aside className={`lecturer-sidebar fixed inset-y-0 left-0 z-40 flex flex-col border-r border-[#e8ebf2] bg-[#f8f9fc] px-3 py-4 shadow-xl transition-[width,transform] duration-300 ease-in-out md:translate-x-0 md:shadow-none ${open ? 'translate-x-0' : '-translate-x-full'} ${sidebarCollapsed ? 'md:w-[76px]' : 'md:w-[256px]'} w-[256px]`}>
-        <div className="flex items-center justify-between pb-4 md:justify-center">
+        <div className={`flex items-center justify-between pb-4 ${sidebarCollapsed ? 'md:justify-center' : 'md:justify-start'}`}>
           <Link href="/app" className={`flex min-w-0 items-center ${sidebarCollapsed ? 'md:justify-center' : 'gap-2.5'}`} onClick={() => setOpen(false)}>
             <img
               src="/rollcallgo-logo.png"
@@ -1591,10 +1591,10 @@ export function Shell({ children, title }: { children: ReactNode; title: string 
                 data-testid={`nav-${label.toLowerCase()}`}
                 onClick={() => setOpen(false)}
                 title={sidebarCollapsed ? label : undefined}
-                className={`lecturer-nav-link flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${active
+                className={`lecturer-nav-link flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition whitespace-nowrap shrink-0 ${active
                   ? 'bg-gradient-to-br from-[#6558d9] to-[#8b7cf6] text-white shadow-[0_8px_18px_rgba(101,88,217,.18)]'
                   : 'text-[#8b93a3] hover:bg-[#eef1f7] hover:text-[#6558d9]'
-                  } ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : 'md:w-full md:justify-start md:px-3'}`}
+                  } ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : 'md:justify-start'}`}
               >
                 <Icon size={17} />
                 <span className={sidebarCollapsed ? 'lecturer-nav-label md:hidden' : 'lecturer-nav-label'}>{label}</span>
@@ -1614,7 +1614,7 @@ export function Shell({ children, title }: { children: ReactNode; title: string 
         )}
         <div className="mt-auto border-t border-[#edf0f5] pt-3">
           <button
-            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-[#8b93a3] transition hover:bg-[#eef1f7] hover:text-[#252b37] ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0' : ''}`}
+            className={`flex w-full items-center gap-2 rounded-lg px-3 py-2.5 text-xs font-semibold text-[#8b93a3] transition hover:bg-[#eef1f7] hover:text-[#252b37] ${sidebarCollapsed ? 'md:w-12 md:justify-center md:px-0 md:mx-auto' : ''}`}
             aria-label="Sign out"
             data-testid="button-sign-out"
             title={sidebarCollapsed ? 'Sign out' : undefined}
@@ -1630,11 +1630,11 @@ export function Shell({ children, title }: { children: ReactNode; title: string 
         </div>
       </aside>
       {open && <button className="fixed inset-0 z-30 bg-black/40 md:hidden" onClick={() => setOpen(false)} aria-label="Close navigation overlay" />}
-      <div className={`lecturer-main flex min-h-[100dvh] w-full flex-1 flex-col transition-[padding] duration-300 ${sidebarCollapsed ? 'md:pl-[76px]' : 'md:pl-[256px]'}`}>
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#edf0f5] bg-white/95 px-4 backdrop-blur-md sm:px-8">
-          <div className="flex items-center gap-3">
+      <div className={`lecturer-main flex min-h-[100dvh] w-full min-w-0 overflow-x-hidden flex-1 flex-col transition-[padding] duration-300 ${sidebarCollapsed ? 'md:pl-[76px]' : 'md:pl-[256px]'}`}>
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-[#edf0f5] bg-white/95 px-4 backdrop-blur-md sm:px-8">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <button
-              className="rounded-lg p-2 text-[#697386] transition hover:bg-[#eef1f7] hover:text-[#252b37]"
+              className="shrink-0 rounded-lg p-2 text-[#697386] transition hover:bg-[#eef1f7] hover:text-[#252b37]"
               onClick={() => {
                 if (window.matchMedia('(max-width: 767px)').matches) {
                   setOpen((isOpen) => !isOpen);
@@ -1648,9 +1648,9 @@ export function Shell({ children, title }: { children: ReactNode; title: string 
             >
               <Menu size={18} />
             </button>
-            <span className="font-serif text-base font-bold text-[#252b37] sm:text-lg">{title}</span>
+            <span className="truncate font-serif text-base font-bold text-[#252b37] sm:text-lg">{title}</span>
           </div>
-          <div className="flex items-center gap-2.5 text-xs text-[#697386] sm:gap-3">
+          <div className="flex shrink-0 items-center gap-2.5 text-xs text-[#697386] sm:gap-3">
             <span className="hidden sm:inline">Lecturer</span>
             <Link href="/settings" className="grid h-9 w-9 place-items-center rounded-full bg-[#e8ebf5] text-xs font-bold text-[#6558d9]" aria-label="Open lecturer settings">
               {displayName.charAt(0).toUpperCase()}

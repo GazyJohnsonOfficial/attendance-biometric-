@@ -678,8 +678,8 @@ export function AdminPortal() {
           sidebarOpen ? 'translate-x-0' : '-translate-x-full'
         } ${sidebarCollapsed ? 'md:w-[76px]' : 'md:w-[256px]'} w-[256px]`}
       >
-        <div className="flex items-center justify-between pb-4 md:justify-center">
-          <div className={`flex items-center ${sidebarCollapsed ? 'md:justify-center' : 'gap-2.5'}`}>
+        <div className={`flex items-center justify-between pb-4 ${sidebarCollapsed ? 'md:justify-center' : 'md:justify-start'}`}>
+          <div className={`flex min-w-0 items-center ${sidebarCollapsed ? 'md:justify-center' : 'gap-2.5'}`}>
             <img
               src="/rollcallgo-logo.png"
               alt="Rollcallgo"
@@ -798,15 +798,15 @@ export function AdminPortal() {
 
       {/* Main Content Area */}
       <div
-        className={`admin-main flex-1 flex flex-col min-h-[100dvh] w-full transition-[padding] duration-300 ${
+        className={`admin-main flex-1 min-w-0 overflow-x-hidden flex flex-col min-h-[100dvh] w-full transition-[padding] duration-300 ${
           sidebarCollapsed ? 'md:pl-[76px]' : 'md:pl-[256px]'
         }`}
       >
-        <header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-[#edf0f5] bg-white/95 px-4 sm:px-8 backdrop-blur-md">
-          <div className="flex items-center gap-3">
+        <header className="sticky top-0 z-20 flex h-16 items-center justify-between gap-3 border-b border-[#edf0f5] bg-white/95 px-4 sm:px-8 backdrop-blur-md">
+          <div className="flex min-w-0 flex-1 items-center gap-3">
             <button
               type="button"
-              className="rounded-lg p-2 hover:bg-muted"
+              className="shrink-0 rounded-lg p-2 hover:bg-muted"
               onClick={() => {
                 if (window.matchMedia('(max-width: 767px)').matches) {
                   setSidebarOpen((open) => !open);
@@ -818,11 +818,11 @@ export function AdminPortal() {
             >
               <Menu size={18} />
             </button>
-            <span className="font-serif text-base sm:text-lg font-bold text-[#252b37]">
+            <span className="truncate font-serif text-base sm:text-lg font-bold text-[#252b37]">
               {activeTab === 'overview' ? 'Dashboard' : tabTitles[activeTab]}
             </span>
           </div>
-          <div className="flex items-center gap-2.5 text-xs text-[#697386]">
+          <div className="flex shrink-0 items-center gap-2.5 text-xs text-[#697386]">
             <span className="hidden sm:inline">
               Administrator
             </span>

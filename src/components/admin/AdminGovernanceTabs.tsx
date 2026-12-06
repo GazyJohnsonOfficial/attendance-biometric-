@@ -768,7 +768,7 @@ export function AdminSettingsTab({
 
         {isSuperAdmin && (
           <div className="flex flex-wrap items-end justify-between gap-3 border-t pt-4">
-            <label className="block flex-1 min-w-[240px] text-xs font-semibold">
+            <label className="block w-full flex-1 sm:min-w-[240px] text-xs font-semibold">
               Audit reason for policy update (optional)
               <input
                 className="field mt-1.5"
