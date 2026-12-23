@@ -101,15 +101,19 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
     final openCount =
         widget.classes.where((c) => c.activeSession?.status == 'open').length;
     final scheduledCount = widget.classes.fold<int>(0, (sum, c) {
-      final nonCancelled = c.upcomingSessions.where((s) => !s.isCancelled).length;
+      final nonCancelled =
+          c.upcomingSessions.where((s) => !s.isCancelled).length;
       if (nonCancelled > 0) return sum + nonCancelled;
-      return sum + (c.scheduledSession != null && !c.scheduledSession!.isCancelled ? 1 : 0);
+      return sum +
+          (c.scheduledSession != null && !c.scheduledSession!.isCancelled
+              ? 1
+              : 0);
     });
     final programmes = _programmes;
     final levels = _levels;
 
     return Scaffold(
-      backgroundColor: kAppBg,
+      backgroundColor: const Color(0xFFF4F6FB),
       extendBody: true,
       body: SafeArea(
         bottom: false,
@@ -122,23 +126,25 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                 onRefresh: widget.onRefresh,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 118),
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
                   children: [
-                    // Top Header
+                    // Header Bar
                     Row(
                       children: [
                         _CircleNavButton(
                           icon: Icons.chevron_left_rounded,
-                          iconSize: 26,
+                          iconSize: 24,
                           onTap: () => widget.onTabChanged(0),
                         ),
                         const Expanded(
                           child: Text(
                             'My Courses & Programme',
                             textAlign: TextAlign.center,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontWeight: FontWeight.w800,
-                              fontSize: 18,
+                              fontSize: 17,
                               color: kAppDeepNavy,
                               letterSpacing: -0.3,
                             ),
@@ -154,40 +160,56 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
 
                     const SizedBox(height: 18),
 
-                    // Programme & Academic Term Hero Card
+                    // Borderless Programme & Academic Term Hero Card
                     Container(
                       clipBehavior: Clip.antiAlias,
                       decoration: BoxDecoration(
                         gradient: const LinearGradient(
                           begin: Alignment.topLeft,
                           end: Alignment.bottomRight,
-                          colors: [Color(0xFF060E36), kAppDeepNavy, Color(0xFF1E3A8A)],
+                          colors: [
+                            Color(0xFF0A1445),
+                            kAppDeepNavy,
+                            Color(0xFF1D3B8B),
+                          ],
                         ),
                         borderRadius: BorderRadius.circular(28),
                         boxShadow: [
                           BoxShadow(
-                            color: kAppDeepNavy.withValues(alpha: 0.24),
-                            blurRadius: 26,
-                            offset: const Offset(0, 12),
+                            color: kAppDeepNavy.withValues(alpha: 0.22),
+                            blurRadius: 28,
+                            offset: const Offset(0, 14),
                           ),
                         ],
                       ),
                       child: Stack(
                         children: [
                           Positioned(
-                            top: -36,
-                            right: -28,
+                            top: -42,
+                            right: -30,
                             child: Container(
-                              width: 130,
-                              height: 130,
+                              width: 145,
+                              height: 145,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
                                 color: Colors.white.withValues(alpha: 0.06),
                               ),
                             ),
                           ),
+                          Positioned(
+                            bottom: -55,
+                            left: -25,
+                            child: Container(
+                              width: 120,
+                              height: 120,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: kAppRollcallOrange.withValues(alpha: 0.08),
+                              ),
+                            ),
+                          ),
                           Padding(
-                            padding: const EdgeInsets.all(20),
+                            padding: const EdgeInsets.all(22),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -196,35 +218,34 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                                     Flexible(
                                       child: Container(
                                         padding: const EdgeInsets.symmetric(
-                                          horizontal: 11,
-                                          vertical: 5,
+                                          horizontal: 12,
+                                          vertical: 6,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: kAppRollcallOrange
-                                              .withValues(alpha: 0.18),
+                                          color: Colors.white
+                                              .withValues(alpha: 0.13),
                                           borderRadius:
                                               BorderRadius.circular(20),
-                                          border: Border.all(
-                                            color: kAppRollcallOrange
-                                                .withValues(alpha: 0.35),
-                                          ),
                                         ),
                                         child: Row(
                                           mainAxisSize: MainAxisSize.min,
                                           children: [
-                                            const Icon(
-                                              Icons.calendar_today_rounded,
-                                              size: 12,
-                                              color: kAppRollcallOrange,
+                                            Container(
+                                              width: 6,
+                                              height: 6,
+                                              decoration: const BoxDecoration(
+                                                color: kAppRollcallOrange,
+                                                shape: BoxShape.circle,
+                                              ),
                                             ),
-                                            const SizedBox(width: 6),
+                                            const SizedBox(width: 7),
                                             Flexible(
                                               child: Text(
                                                 _termDisplay,
                                                 maxLines: 1,
                                                 overflow: TextOverflow.ellipsis,
                                                 style: const TextStyle(
-                                                  color: kAppRollcallOrange,
+                                                  color: Colors.white,
                                                   fontSize: 11.5,
                                                   fontWeight: FontWeight.w700,
                                                 ),
@@ -237,12 +258,12 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                                     const SizedBox(width: 10),
                                     Container(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 5,
+                                        horizontal: 12,
+                                        vertical: 6,
                                       ),
                                       decoration: BoxDecoration(
-                                        color: Colors.white
-                                            .withValues(alpha: 0.12),
+                                        color:
+                                            Colors.white.withValues(alpha: 0.13),
                                         borderRadius: BorderRadius.circular(20),
                                       ),
                                       child: Text(
@@ -251,12 +272,13 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                                           color: Colors.white,
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w700,
+                                          letterSpacing: 0.3,
                                         ),
                                       ),
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: 16),
+                                const SizedBox(height: 18),
                                 Text(
                                   programmes.isNotEmpty
                                       ? programmes.join(' · ')
@@ -265,7 +287,7 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                                           : 'Student Programme'),
                                   style: const TextStyle(
                                     color: Colors.white,
-                                    fontSize: 21,
+                                    fontSize: 22,
                                     fontWeight: FontWeight.w800,
                                     letterSpacing: -0.5,
                                     height: 1.2,
@@ -285,19 +307,15 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                                     fontWeight: FontWeight.w500,
                                   ),
                                 ),
-                                const SizedBox(height: 18),
+                                const SizedBox(height: 20),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                     horizontal: 12,
-                                    vertical: 10,
+                                    vertical: 12,
                                   ),
                                   decoration: BoxDecoration(
                                     color: Colors.white.withValues(alpha: 0.10),
-                                    borderRadius: BorderRadius.circular(16),
-                                    border: Border.all(
-                                      color:
-                                          Colors.white.withValues(alpha: 0.14),
-                                    ),
+                                    borderRadius: BorderRadius.circular(18),
                                   ),
                                   child: Row(
                                     children: [
@@ -310,7 +328,7 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                                         label: 'Live now',
                                         value: '$openCount',
                                         accent: openCount > 0
-                                            ? const Color(0xFF34D399)
+                                            ? const Color(0xFF4ADE80)
                                             : null,
                                       ),
                                       _HeroDivider(),
@@ -330,13 +348,18 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
 
                     const SizedBox(height: 18),
 
-                    // Search Field
+                    // Borderless Search Field
                     Container(
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(24),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                        boxShadow: kCardShadow,
+                        borderRadius: BorderRadius.circular(20),
+                        boxShadow: const [
+                          BoxShadow(
+                            color: Color(0x0B0F172A),
+                            blurRadius: 18,
+                            offset: Offset(0, 6),
+                          ),
+                        ],
                       ),
                       child: TextField(
                         controller: _searchController,
@@ -375,15 +398,15 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                           border: InputBorder.none,
                           contentPadding: const EdgeInsets.symmetric(
                             horizontal: 14,
-                            vertical: 14,
+                            vertical: 15,
                           ),
                         ),
                       ),
                     ),
 
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
 
-                    // Status & Programme Filter Strip
+                    // Borderless Status & Programme Filter Strip
                     SingleChildScrollView(
                       scrollDirection: Axis.horizontal,
                       child: Row(
@@ -413,44 +436,64 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                       ),
                     ),
 
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 20),
 
                     // Section Title
                     Row(
                       children: [
-                        const Text(
-                          'Enrolled Courses',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: kAppDeepNavy,
+                        const Expanded(
+                          child: Text(
+                            'Enrolled Courses',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 17.5,
+                              fontWeight: FontWeight.w800,
+                              color: kAppDeepNavy,
+                              letterSpacing: -0.3,
+                            ),
                           ),
                         ),
-                        const Spacer(),
-                        Text(
-                          '${filtered.length} ${filtered.length == 1 ? 'course' : 'courses'}',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: kAppTextMuted,
+                        const SizedBox(width: 8),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            '${filtered.length} ${filtered.length == 1 ? 'course' : 'courses'}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: kAppTextMuted,
+                            ),
                           ),
                         ),
                       ],
                     ),
 
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 14),
 
                     if (filtered.isEmpty)
                       Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 24,
-                          vertical: 34,
+                          vertical: 36,
                         ),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(24),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                          boxShadow: kCardShadow,
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x0B0F172A),
+                              blurRadius: 20,
+                              offset: Offset(0, 8),
+                            ),
+                          ],
                         ),
                         child: Column(
                           children: [
@@ -458,7 +501,7 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                               width: 60,
                               height: 60,
                               decoration: const BoxDecoration(
-                                color: Color(0xFFEFF6FF),
+                                color: Color(0xFFEEF2FF),
                                 shape: BoxShape.circle,
                               ),
                               child: const Icon(
@@ -532,9 +575,15 @@ class _CircleNavButton extends StatelessWidget {
         width: 44,
         height: 44,
         decoration: const BoxDecoration(
-          color: kAppCardWhite,
+          color: Colors.white,
           shape: BoxShape.circle,
-          boxShadow: kCardShadow,
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x0C0F172A),
+              blurRadius: 14,
+              offset: Offset(0, 4),
+            ),
+          ],
         ),
         child: Icon(icon, size: iconSize, color: kAppDeepNavy),
       ),
@@ -562,7 +611,7 @@ class _HeroMetric extends StatelessWidget {
             value,
             style: TextStyle(
               color: accent ?? Colors.white,
-              fontSize: 18,
+              fontSize: 19,
               fontWeight: FontWeight.w800,
             ),
           ),
@@ -587,7 +636,7 @@ class _HeroDivider extends StatelessWidget {
     return Container(
       width: 1,
       height: 26,
-      color: Colors.white.withValues(alpha: 0.16),
+      color: Colors.white.withValues(alpha: 0.14),
     );
   }
 }
@@ -611,18 +660,30 @@ class _FilterChipPill extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
           decoration: BoxDecoration(
             color: selected ? kAppDeepNavy : Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(
-              color: selected ? kAppDeepNavy : const Color(0xFFE2E8F0),
-            ),
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: selected
+                ? [
+                    BoxShadow(
+                      color: kAppDeepNavy.withValues(alpha: 0.18),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ]
+                : const [
+                    BoxShadow(
+                      color: Color(0x080F172A),
+                      blurRadius: 10,
+                      offset: Offset(0, 3),
+                    ),
+                  ],
           ),
           child: Text(
             label,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: 12.5,
               fontWeight: FontWeight.w700,
               color: selected ? Colors.white : kAppTextMuted,
             ),
@@ -669,7 +730,8 @@ class _RedesignedCourseCard extends StatelessWidget {
             : null);
     final recentCancelled = cancelledUpcoming.isNotEmpty
         ? cancelledUpcoming.first
-        : (course.scheduledSession != null && course.scheduledSession!.isCancelled
+        : (course.scheduledSession != null &&
+                course.scheduledSession!.isCancelled
             ? course.scheduledSession
             : null);
     final lecturer = course.lecturerName.trim().isNotEmpty
@@ -679,282 +741,327 @@ class _RedesignedCourseCard extends StatelessWidget {
       if (course.semester.trim().isNotEmpty) course.semester.trim(),
       if (course.academicYear.trim().isNotEmpty) course.academicYear.trim(),
     ].join(' · ');
-    final accentColor = isOpen
+
+    final Color statusBg = isOpen
+        ? const Color(0xFFECFDF5)
+        : scheduled != null
+            ? const Color(0xFFFEF3C7)
+            : recentCancelled != null
+                ? const Color(0xFFFEE2E2)
+                : const Color(0xFFF1F5F9);
+    final Color statusText = isOpen
+        ? const Color(0xFF047857)
+        : scheduled != null
+            ? const Color(0xFFB45309)
+            : recentCancelled != null
+                ? const Color(0xFFB91C1C)
+                : kAppTextMuted;
+    final String statusLabel = isOpen
+        ? 'Open now'
+        : scheduled != null
+            ? (nonCancelledUpcoming.length > 1
+                ? '${nonCancelledUpcoming.length} scheduled'
+                : 'Scheduled')
+            : recentCancelled != null
+                ? 'Lecture cancelled'
+                : 'Enrolled';
+
+    final Color avatarBg = isOpen
+        ? const Color(0xFFECFDF5)
+        : recentCancelled != null && scheduled == null
+            ? const Color(0xFFFEE2E2)
+            : const Color(0xFFEEF2FF);
+    final Color avatarIconColor = isOpen
         ? const Color(0xFF059669)
         : recentCancelled != null && scheduled == null
             ? const Color(0xFFDC2626)
             : kAppRoyalBlue;
 
     return Container(
-      margin: const EdgeInsets.only(bottom: 14),
-      clipBehavior: Clip.antiAlias,
+      margin: const EdgeInsets.only(bottom: 16),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(
-          color: isOpen ? const Color(0xFF34D399) : const Color(0xFFE2E8F0),
-          width: isOpen ? 1.5 : 1,
-        ),
-        boxShadow: kCardShadow,
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0D0F172A),
+            blurRadius: 22,
+            offset: Offset(0, 8),
+          ),
+        ],
       ),
       child: Material(
         color: Colors.transparent,
+        borderRadius: BorderRadius.circular(24),
         child: InkWell(
           onTap: onTap,
-          child: IntrinsicHeight(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+          borderRadius: BorderRadius.circular(24),
+          child: Padding(
+            padding: const EdgeInsets.all(18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(width: 5, color: accentColor),
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: accentColor.withValues(alpha: 0.10),
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                              child: Text(
-                                course.courseCode,
-                                style: TextStyle(
-                                  color: accentColor,
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w800,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 9,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF8FAFC),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: const Color(0xFFE2E8F0),
-                                ),
-                              ),
-                              child: Text(
-                                'Level ${course.level}',
-                                style: const TextStyle(
-                                  color: kAppDeepNavy,
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            const Spacer(),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 5,
-                              ),
-                              decoration: BoxDecoration(
-                                color: isOpen
-                                    ? const Color(0xFFECFDF5)
-                                    : scheduled != null
-                                        ? const Color(0xFFFEF3C7)
-                                        : const Color(0xFFF1F5F9),
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  if (isOpen) ...[
-                                    Container(
-                                      width: 7,
-                                      height: 7,
-                                      decoration: const BoxDecoration(
-                                        color: Color(0xFF059669),
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 5),
-                                  ],
-                                  Text(
-                                    isOpen
-                                        ? 'Open now'
-                                        : scheduled != null
-                                            ? (nonCancelledUpcoming.length > 1
-                                                ? '${nonCancelledUpcoming.length} scheduled'
-                                                : 'Scheduled')
-                                            : recentCancelled != null
-                                                ? 'Lecture cancelled'
-                                                : 'Active',
-                                    style: TextStyle(
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.w700,
-                                      color: isOpen
-                                          ? const Color(0xFF047857)
-                                          : scheduled != null
-                                              ? const Color(0xFFB45309)
-                                              : recentCancelled != null
-                                                  ? const Color(0xFFB91C1C)
-                                                  : kAppTextMuted,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 11),
-                        Text(
-                          course.courseTitle,
-                          style: const TextStyle(
-                            fontSize: 17.5,
-                            fontWeight: FontWeight.w800,
-                            color: kAppDeepNavy,
-                            letterSpacing: -0.35,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(
-                              color: const Color(0xFFE2E8F0),
-                            ),
-                          ),
-                          child: Column(
+                // Top Row: Course Icon + Code/Level + Status Badge
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      width: 46,
+                      height: 46,
+                      decoration: BoxDecoration(
+                        color: avatarBg,
+                        borderRadius: BorderRadius.circular(15),
+                      ),
+                      child: Icon(
+                        isOpen
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.menu_book_rounded,
+                        color: avatarIconColor,
+                        size: 22,
+                      ),
+                    ),
+                    const SizedBox(width: 13),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
                             children: [
-                              if (course.programme.trim().isNotEmpty) ...[
-                                _CourseDetailRow(
-                                  icon: Icons.school_outlined,
-                                  label: 'Programme',
-                                  value: course.programme.trim(),
+                              Flexible(
+                                child: Text(
+                                  course.courseCode,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: kAppRoyalBlue,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.4,
+                                  ),
                                 ),
-                                const SizedBox(height: 7),
-                              ],
-                              _CourseDetailRow(
-                                icon: Icons.person_outline_rounded,
-                                label: 'Lecturer',
-                                value: lecturer,
                               ),
-                              if (term.isNotEmpty) ...[
-                                const SizedBox(height: 7),
-                                _CourseDetailRow(
-                                  icon: Icons.date_range_outlined,
-                                  label: 'Term',
-                                  value: term,
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  '· Level ${course.level}',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: kAppTextMuted,
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                  ),
                                 ),
-                              ],
+                              ),
                             ],
                           ),
-                        ),
-                        const SizedBox(height: 12),
-                        if (recentCancelled != null) ...[
-                          Container(
-                            width: double.infinity,
-                            margin: const EdgeInsets.only(bottom: 10),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 11,
-                              vertical: 8,
-                            ),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFEF2F2),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: const Color(0xFFFECACA),
-                              ),
-                            ),
-                            child: Text(
-                              'Cancelled: ${recentCancelled.topic}'
-                              '${(recentCancelled.cancelReason?.trim().isNotEmpty ?? false) ? ' · ${recentCancelled.cancelReason!.trim()}' : ''}',
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFFB91C1C),
-                              ),
+                          const SizedBox(height: 3),
+                          Text(
+                            course.courseTitle,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: kAppDeepNavy,
+                              letterSpacing: -0.35,
+                              height: 1.2,
                             ),
                           ),
                         ],
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                isOpen
-                                    ? 'Room: ${course.activeSession!.venue}'
-                                    : scheduled != null
-                                        ? 'Next: ${_formatSchedule(scheduled.startsAt)} · ${scheduled.venue}'
-                                        : (course.department.isNotEmpty
-                                            ? course.department
-                                            : 'Course active'),
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: kAppTextMuted,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: statusBg,
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isOpen) ...[
+                            Container(
+                              width: 7,
+                              height: 7,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFF059669),
+                                shape: BoxShape.circle,
                               ),
                             ),
-                            const SizedBox(width: 8),
-                            if (isOpen)
-                              ElevatedButton.icon(
-                                onPressed: onCheckInTap,
-                                icon: const Icon(
-                                  Icons.qr_code_scanner_rounded,
-                                  size: 15,
-                                ),
-                                label: const Text('Check in'),
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: kAppRoyalBlue,
-                                  foregroundColor: Colors.white,
-                                  elevation: 0,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 9,
-                                  ),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(14),
-                                  ),
-                                  textStyle: const TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              )
-                            else
-                              const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    'View details',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: kAppRoyalBlue,
-                                    ),
-                                  ),
-                                  SizedBox(width: 2),
-                                  Icon(
-                                    Icons.chevron_right_rounded,
-                                    size: 18,
-                                    color: kAppRoyalBlue,
-                                  ),
-                                ],
-                              ),
+                            const SizedBox(width: 5),
                           ],
+                          Text(
+                            statusLabel,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: statusText,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+
+                const SizedBox(height: 14),
+
+                // Borderless Soft Info Block
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF6F8FC),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    children: [
+                      if (course.programme.trim().isNotEmpty) ...[
+                        _CourseDetailRow(
+                          icon: Icons.school_outlined,
+                          label: 'Programme',
+                          value: course.programme.trim(),
+                        ),
+                        const SizedBox(height: 8),
+                      ],
+                      _CourseDetailRow(
+                        icon: Icons.person_outline_rounded,
+                        label: 'Lecturer',
+                        value: lecturer,
+                      ),
+                      if (term.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        _CourseDetailRow(
+                          icon: Icons.calendar_today_outlined,
+                          label: 'Term',
+                          value: term,
                         ),
                       ],
+                    ],
+                  ),
+                ),
+
+                if (recentCancelled != null) ...[
+                  const SizedBox(height: 10),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 9,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFF1F2),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      'Cancelled: ${recentCancelled.topic}'
+                      '${(recentCancelled.cancelReason?.trim().isNotEmpty ?? false) ? ' · ${recentCancelled.cancelReason!.trim()}' : ''}',
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFFB91C1C),
+                      ),
                     ),
                   ),
+                ],
+
+                const SizedBox(height: 14),
+
+                // Footer Schedule + Action
+                Row(
+                  children: [
+                    Icon(
+                      isOpen
+                          ? Icons.location_on_outlined
+                          : Icons.schedule_rounded,
+                      size: 15,
+                      color: kAppTextMuted,
+                    ),
+                    const SizedBox(width: 5),
+                    Expanded(
+                      child: Text(
+                        isOpen
+                            ? 'Room: ${course.activeSession!.venue}'
+                            : scheduled != null
+                                ? 'Next: ${_formatSchedule(scheduled.startsAt)} · ${scheduled.venue}'
+                                : (course.department.isNotEmpty
+                                    ? course.department
+                                    : 'Active semester course'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: kAppTextMuted,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    if (isOpen)
+                      ElevatedButton.icon(
+                        onPressed: onCheckInTap,
+                        icon: const Icon(
+                          Icons.qr_code_scanner_rounded,
+                          size: 15,
+                        ),
+                        label: const Text('Check in'),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: kAppRoyalBlue,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 15,
+                            vertical: 10,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          textStyle: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      )
+                    else
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEEF2FF),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'View course',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: kAppRoyalBlue,
+                              ),
+                            ),
+                            SizedBox(width: 3),
+                            Icon(
+                              Icons.arrow_forward_rounded,
+                              size: 14,
+                              color: kAppRoyalBlue,
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
                 ),
               ],
             ),
@@ -983,17 +1090,18 @@ class _CourseDetailRow extends StatelessWidget {
         Icon(icon, size: 15, color: kAppRoyalBlue),
         const SizedBox(width: 8),
         Text(
-          '$label:',
+          label,
           style: const TextStyle(
             fontSize: 12,
             color: kAppTextMuted,
             fontWeight: FontWeight.w600,
           ),
         ),
-        const SizedBox(width: 6),
+        const SizedBox(width: 8),
         Expanded(
           child: Text(
             value,
+            textAlign: TextAlign.right,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
