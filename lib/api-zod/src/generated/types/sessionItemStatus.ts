@@ -14,4 +14,5 @@ export const SessionItemStatus = {
   open: 'open',
   closed: 'closed',
   finalized: 'finalized',
+  cancelled: 'cancelled',
 } as const;

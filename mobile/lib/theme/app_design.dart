@@ -1,23 +1,27 @@
 import 'package:flutter/material.dart';
 
-/// Design tokens: Sleek Black / Monochrome Theme
-const Color kAppBlack = Color(0xFF111827); // Sleek modern black for primary buttons, active icons, titles
-const Color kAppBlackDark = Color(0xFF1C1C1E);
-const Color kAppBlackDeep = Color(0xFF000000);
-const Color kAppBlackHalo = Color(0x14111827);
+/// Design tokens: Unified ROLLCALLGO Theme (Deep Navy, Royal Blue, Rollcall Orange)
+const Color kAppDeepNavy = Color(0xFF081140);
+const Color kAppRoyalBlue = Color(0xFF2563EB);
+const Color kAppRollcallOrange = Color(0xFFF59E0B);
 
-// Alias to maintain full compatibility across codebase without green
-const Color kAppGreen = Color(0xFF111827);
-const Color kAppGreenDark = Color(0xFF1C1C1E);
-const Color kAppGreenDeep = Color(0xFF000000);
-const Color kAppGreenHalo = Color(0x14111827);
+const Color kAppBlack = kAppDeepNavy; // Primary buttons, active icons, titles
+const Color kAppBlackDark = Color(0xFF0F172A);
+const Color kAppBlackDeep = Color(0xFF050A24);
+const Color kAppBlackHalo = Color(0x18081140);
 
-const Color kAppBg = Color(0xFFF7F8FA); // Clean off-white background
+// Alias to maintain full compatibility across codebase
+const Color kAppGreen = kAppRoyalBlue;
+const Color kAppGreenDark = Color(0xFF1D4ED8);
+const Color kAppGreenDeep = kAppDeepNavy;
+const Color kAppGreenHalo = Color(0x182563EB);
+
+const Color kAppBg = Color(0xFFF6F8FC); // Clean airy off-white background
 const Color kAppCardWhite = Colors.white;
 
-const Color kAppTextDark = Color(0xFF111827); // Deep black for titles and primary labels
-const Color kAppTextMuted = Color(0xFF8E8E93); // Soft gray for captions and secondary details
-const Color kAppTableHeader = Color(0xFF374151); // Dark charcoal table header pill
+const Color kAppTextDark = Color(0xFF0B1120); // Deep navy-black for titles
+const Color kAppTextMuted = Color(0xFF64748B); // Cool slate for captions
+const Color kAppTableHeader = Color(0xFF1E293B); // Slate-navy table header pill
 
 // Soft modern shadow for cards
 const List<BoxShadow> kCardShadow = [

@@ -74,7 +74,7 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
       );
       final controller = CameraController(
         camera,
-        ResolutionPreset.medium,
+        ResolutionPreset.high,
         enableAudio: false,
       );
       await controller.initialize();
@@ -163,11 +163,11 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
         biometricConsentActive: widget.user.biometricConsentActive,
         boundDeviceId: widget.user.boundDeviceId,
       );
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-              response['message'] ?? 'Portrait submitted for campus review.'),
-        ),
+      showAppToast(
+        context,
+        type: AppPopupType.success,
+        title: 'Portrait Submitted',
+        message: response['message'] ?? 'Portrait submitted for campus review.',
       );
       Navigator.pushReplacement(
         context,
@@ -222,7 +222,18 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
               ),
             ),
             child: cameraReady
-                ? CameraPreview(cameraController!)
+                ? LayoutBuilder(
+                    builder: (context, constraints) {
+                      final size = cameraController!.value.previewSize;
+                      final aspectRatio = size!.height / size.width;
+                      return Center(
+                        child: AspectRatio(
+                          aspectRatio: aspectRatio,
+                          child: CameraPreview(cameraController),
+                        ),
+                      );
+                    },
+                  )
                 : const Center(
                     child: CircularProgressIndicator(color: Colors.white)),
           ),
@@ -412,28 +423,19 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
           ),
 
           if (_cameraError != null)
-            Positioned(
-              left: 28,
-              right: 28,
-              bottom: 116,
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.78),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      'Camera unavailable: $_cameraError',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white),
+            Positioned.fill(
+              child: ColoredBox(
+                color: Colors.black.withValues(alpha: 0.72),
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: AppErrorState(
+                      title: 'Camera unavailable',
+                      message: _cameraError!,
+                      actionLabel: 'Try Again',
+                      onAction: _initializeCamera,
                     ),
-                    TextButton(
-                      onPressed: _initializeCamera,
-                      child: const Text('Try camera again'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             )

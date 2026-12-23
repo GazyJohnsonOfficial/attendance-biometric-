@@ -11,6 +11,8 @@ import 'class_details_screen.dart';
 import 'notifications_screen.dart';
 import 's9_history_screen.dart';
 import 's11_profile_screen.dart';
+import 'student_courses_screen.dart';
+import 'student_home_view.dart';
 
 class S4MyClassesScreen extends StatefulWidget {
   final ApiService api;
@@ -31,8 +33,7 @@ class S4MyClassesScreen extends StatefulWidget {
 class _S4MyClassesScreenState extends State<S4MyClassesScreen>
     with WidgetsBindingObserver {
   int _selectedTabIndex = 0;
-  int _viewMode =
-      0; // 0 = Summary (Image 1), 1 = My Space / Schedule (Image 4/5)
+  int _viewMode = 2;
   List<EnrolledClass> _classes = [];
   List<AttendanceHistoryRecord> _records = [];
   List<PendingPhotoRequest> _pendingPhotoRequests = [];
@@ -40,6 +41,9 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
   String? _announcementsError;
   int _attendedCount = 0;
   int _absentCount = 0;
+  String _currentSemester = '';
+  String _currentAcademicYear = '';
+  String _studentDepartment = '';
   bool _isLoading = true;
   String? _loadError;
   Timer? _clockTimer;
@@ -55,14 +59,13 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
       _loadData(showLoading: false);
       if (!mounted) return;
       final title = message.notification?.title;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            title?.trim().isNotEmpty == true
-                ? title!
-                : 'Rollcallgo has a classroom update.',
-          ),
-        ),
+      showAppToast(
+        context,
+        type: AppPopupType.info,
+        title: 'Classroom Update',
+        message: title?.trim().isNotEmpty == true
+            ? title!
+            : 'Rollcallgo has a new classroom update.',
       );
     });
     _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -111,6 +114,10 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
       if (!mounted) return;
       setState(() {
         _classes = summary['classes'] as List<EnrolledClass>;
+        _currentSemester = (summary['currentSemester'] ?? '') as String;
+        _currentAcademicYear =
+            (summary['currentAcademicYear'] ?? '') as String;
+        _studentDepartment = (summary['studentDepartment'] ?? '') as String;
         _pendingPhotoRequests =
             summary['pendingPhotoRequests'] as List<PendingPhotoRequest>;
         _announcements = announcements;
@@ -135,7 +142,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
       });
       showAppErrorDialog(
         context,
-        title: 'Classes could not load',
+        title: 'Courses could not load',
         message: message,
         actionLabel: 'Try Again',
         barrierDismissible: false,
@@ -277,6 +284,10 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
 
   void _onNavTap(int index) {
     if (index == 1) {
+      setState(() => _selectedTabIndex = 1);
+      return;
+    }
+    if (index == 2) {
       final target = _openClass;
       if (target != null) {
         Navigator.push(
@@ -291,22 +302,26 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
           ),
         );
       } else {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(_classes.isEmpty
-                ? 'No classes enrolled yet to check in.'
-                : 'No active attendance session is open right now.'),
-          ),
+        showAppPopup(
+          context,
+          type: AppPopupType.info,
+          title: _classes.isEmpty
+              ? 'No Courses Enrolled Yet'
+              : 'No Active Session Open',
+          message: _classes.isEmpty
+              ? 'You are not enrolled in any course yet. Once your lecturer adds your index number to a roster, your courses will appear here.'
+              : 'None of your enrolled courses have an open check-in session right now.',
+          actionLabel: 'Got it',
         );
       }
       return;
     }
-    if (index == 2) {
-      setState(() => _selectedTabIndex = 1);
-      return;
-    }
     if (index == 3) {
       setState(() => _selectedTabIndex = 2);
+      return;
+    }
+    if (index == 4) {
+      setState(() => _selectedTabIndex = 3);
       return;
     }
     setState(() => _selectedTabIndex = 0);
@@ -315,18 +330,112 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
   @override
   Widget build(BuildContext context) {
     if (_selectedTabIndex == 1) {
+      return StudentCoursesScreen(
+        studentIndex: widget.studentIndex,
+        department:
+            _studentDepartment.isNotEmpty
+                ? _studentDepartment
+                : (_effectiveUser?.department ?? ''),
+        currentSemester: _currentSemester,
+        currentAcademicYear: _currentAcademicYear,
+        classes: _classes,
+        isLoading: _isLoading,
+        onRefresh: _loadData,
+        onTabChanged: _onNavTap,
+        onClassTap: (cls) => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ClassDetailsScreen(
+              api: widget.api,
+              enrolledClass: cls,
+              studentIndex: widget.studentIndex,
+            ),
+          ),
+        ),
+        onCheckInTap: (cls) => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => S6JoinSessionScreen(
+              api: widget.api,
+              enrolledClass: cls,
+              studentIndex: widget.studentIndex,
+              onTabChanged: _onNavTap,
+            ),
+          ),
+        ),
+      );
+    }
+    if (_selectedTabIndex == 2) {
       return S9HistoryScreen(
         api: widget.api,
         studentIndex: widget.studentIndex,
         onTabChanged: _onNavTap,
       );
     }
-    if (_selectedTabIndex == 2) {
+    if (_selectedTabIndex == 3) {
       return S11ProfileScreen(
         api: widget.api,
         studentIndex: widget.studentIndex,
         user: _effectiveUser,
         onTabChanged: _onNavTap,
+      );
+    }
+
+    if (_viewMode == 2) {
+      return StudentHomeView(
+        greetingName: _fullName.split(' ').first,
+        initials: _initials,
+        currentSemester: _currentSemester,
+        currentAcademicYear: _currentAcademicYear,
+        studentDepartment: _studentDepartment.isNotEmpty
+            ? _studentDepartment
+            : (_effectiveUser?.department ?? ''),
+        classes: _classes,
+        attendedCount: _attendedCount,
+        absentCount: _absentCount,
+        latestTodayRecord: _latestTodayRecord,
+        pendingPhotoRequests: _pendingPhotoRequests,
+        announcements: _announcements,
+        announcementsError: _announcementsError,
+        isLoading: _isLoading,
+        onRefresh: _loadData,
+        onNotificationsTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => NotificationsScreen(
+              api: widget.api,
+              announcements: _announcements,
+              announcementError: _announcementsError,
+              pendingPhotoRequests: _pendingPhotoRequests,
+              onPhotoRequestTap: _openPhotoRequest,
+              classes: _classes,
+              studentIndex: widget.studentIndex,
+            ),
+          ),
+        ),
+        onPhotoRequestTap: _openPhotoRequest,
+        onTabChanged: _onNavTap,
+        onClassTap: (cls) => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ClassDetailsScreen(
+              api: widget.api,
+              enrolledClass: cls,
+              studentIndex: widget.studentIndex,
+            ),
+          ),
+        ),
+        onCheckInTap: (cls) => Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => S6JoinSessionScreen(
+              api: widget.api,
+              enrolledClass: cls,
+              studentIndex: widget.studentIndex,
+              onTabChanged: _onNavTap,
+            ),
+          ),
+        ),
       );
     }
 
@@ -339,21 +448,32 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
         .toList();
 
     return Scaffold(
-      backgroundColor: kAppBg,
+      backgroundColor: kAppDeepNavy,
       extendBody: true,
       body: SafeArea(
         bottom: false,
         child: _isLoading
-            ? const Center(child: CircularProgressIndicator(color: kAppGreen))
+            ? const Center(
+                child: CircularProgressIndicator(color: kAppRollcallOrange))
             : _loadError != null
-                ? const SizedBox.expand()
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: AppErrorState(
+                        title: 'Classes could not load',
+                        message: _loadError!,
+                        actionLabel: 'Try Again',
+                        onAction: () => _loadData(),
+                      ),
+                    ),
+                  )
                 : RefreshIndicator(
-                    color: kAppGreen,
+                    color: kAppRollcallOrange,
                     onRefresh: () async => _loadData(),
                     child: ListView(
                       padding: const EdgeInsets.fromLTRB(20, 14, 20, 110),
                       children: [
-                        // ── Top Bar (Exact Match Image 1 & 4) ────────────────────
+                        // ── Top Bar (Updated with new theme) ────────────────────
                         Row(
                           children: [
                             if (_viewMode == 0) ...[
@@ -365,7 +485,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                       _dayLabel,
                                       style: const TextStyle(
                                         fontSize: 12.5,
-                                        color: kAppTextMuted,
+                                        color: Colors.white70,
                                         fontWeight: FontWeight.w400,
                                       ),
                                     ),
@@ -375,24 +495,26 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                       style: const TextStyle(
                                         fontSize: 15,
                                         fontWeight: FontWeight.w700,
-                                        color: kAppTextDark,
+                                        color: Colors.white,
                                       ),
                                     ),
                                   ],
                                 ),
                               ),
                             ] else ...[
-                              // Grid icon button from Image 4
+                              // Grid icon button
                               Container(
                                 width: 44,
                                 height: 44,
-                                decoration: const BoxDecoration(
-                                  color: kAppCardWhite,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.16),
                                   shape: BoxShape.circle,
-                                  boxShadow: kCardShadow,
+                                  border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.26)),
                                 ),
                                 child: const Icon(Icons.grid_view_rounded,
-                                    size: 20, color: kAppTextDark),
+                                    size: 20, color: Colors.white),
                               ),
                               const Spacer(),
                             ],
@@ -404,11 +526,14 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                   context,
                                   MaterialPageRoute(
                                     builder: (_) => NotificationsScreen(
+                                      api: widget.api,
                                       announcements: _announcements,
                                       announcementError: _announcementsError,
                                       pendingPhotoRequests:
                                           _pendingPhotoRequests,
                                       onPhotoRequestTap: _openPhotoRequest,
+                                      classes: _classes,
+                                      studentIndex: widget.studentIndex,
                                     ),
                                   ),
                                 );
@@ -416,16 +541,18 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                               child: Container(
                                 width: 44,
                                 height: 44,
-                                decoration: const BoxDecoration(
-                                  color: kAppCardWhite,
+                                decoration: BoxDecoration(
+                                  color: Colors.white.withValues(alpha: 0.16),
                                   shape: BoxShape.circle,
-                                  boxShadow: kCardShadow,
+                                  border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.26)),
                                 ),
                                 child: Stack(
                                   alignment: Alignment.center,
                                   children: [
                                     const Icon(Icons.notifications_none_rounded,
-                                        color: kAppTextDark, size: 22),
+                                        color: Colors.white, size: 22),
                                     if (_pendingPhotoRequests.isNotEmpty ||
                                         _announcements.isNotEmpty)
                                       Positioned(
@@ -435,7 +562,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                           width: 8,
                                           height: 8,
                                           decoration: const BoxDecoration(
-                                            color: Color(0xFFEF4444),
+                                            color: kAppRollcallOrange,
                                             shape: BoxShape.circle,
                                           ),
                                         ),
@@ -447,7 +574,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                             const SizedBox(width: 10),
                             CircleAvatar(
                               radius: 22,
-                              backgroundColor: kAppGreen,
+                              backgroundColor: kAppRoyalBlue,
                               child: Text(
                                 _initials,
                                 style: const TextStyle(
@@ -461,7 +588,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
 
                         const SizedBox(height: 22),
 
-                        // ── Hero Heading (Exact Match Image 1 & 4) ────────────────
+                        // ── Hero Heading (Updated with new theme) ────────────────
                         Text(
                           _viewMode == 0
                               ? "Today's\nSummary"
@@ -469,7 +596,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                           style: const TextStyle(
                             fontSize: 36,
                             fontWeight: FontWeight.w800,
-                            color: kAppTextDark,
+                            color: Colors.white,
                             height: 1.12,
                             letterSpacing: -0.6,
                           ),
@@ -477,13 +604,14 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
 
                         const SizedBox(height: 20),
 
-                        // ── Segmented Switcher (Image 4/5) ────────────────────────
+                        // ── Segmented Switcher (Updated with new theme) ────────────────
                         Container(
                           padding: const EdgeInsets.all(4),
                           decoration: BoxDecoration(
-                            color: kAppCardWhite,
+                            color: Colors.white.withValues(alpha: 0.16),
                             borderRadius: BorderRadius.circular(32),
-                            boxShadow: kCardShadow,
+                            border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.26)),
                           ),
                           child: Row(
                             children: [
@@ -496,7 +624,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                         vertical: 11),
                                     decoration: BoxDecoration(
                                       color: _viewMode == 0
-                                          ? kAppGreen
+                                          ? kAppRoyalBlue
                                           : Colors.transparent,
                                       borderRadius: BorderRadius.circular(28),
                                     ),
@@ -509,7 +637,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                           size: 16,
                                           color: _viewMode == 0
                                               ? Colors.white
-                                              : kAppTextDark,
+                                              : Colors.white70,
                                         ),
                                         const SizedBox(width: 7),
                                         Text(
@@ -519,7 +647,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                             fontWeight: FontWeight.w600,
                                             color: _viewMode == 0
                                                 ? Colors.white
-                                                : kAppTextDark,
+                                                : Colors.white70,
                                           ),
                                         ),
                                       ],
@@ -536,7 +664,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                         vertical: 11),
                                     decoration: BoxDecoration(
                                       color: _viewMode == 1
-                                          ? kAppTextDark
+                                          ? kAppRoyalBlue
                                           : Colors.transparent,
                                       borderRadius: BorderRadius.circular(28),
                                     ),
@@ -549,7 +677,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                           size: 15,
                                           color: _viewMode == 1
                                               ? Colors.white
-                                              : kAppTextDark,
+                                              : Colors.white70,
                                         ),
                                         const SizedBox(width: 7),
                                         Text(
@@ -559,7 +687,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                             fontWeight: FontWeight.w600,
                                             color: _viewMode == 1
                                                 ? Colors.white
-                                                : kAppTextDark,
+                                                : Colors.white70,
                                           ),
                                         ),
                                       ],
@@ -574,14 +702,15 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                         const SizedBox(height: 20),
 
                         if (_viewMode == 0) ...[
-                          // ── Clock In / Clock Out Card (Exact Match Image 1) ──────
+                          // ── Clock In / Clock Out Card (Updated with new theme) ──────
                           Container(
                             padding: const EdgeInsets.symmetric(
                                 horizontal: 20, vertical: 16),
                             decoration: BoxDecoration(
-                              color: kAppCardWhite,
+                              color: Colors.white.withValues(alpha: 0.16),
                               borderRadius: BorderRadius.circular(22),
-                              boxShadow: kCardShadow,
+                              border: Border.all(
+                                  color: Colors.white.withValues(alpha: 0.26)),
                             ),
                             child: Row(
                               children: [
@@ -593,7 +722,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                       const Text('Latest Check-in',
                                           style: TextStyle(
                                               fontSize: 12,
-                                              color: kAppTextMuted)),
+                                              color: Colors.white70)),
                                       const SizedBox(height: 4),
                                       Text(
                                           todayRecord == null
@@ -604,7 +733,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                           style: const TextStyle(
                                               fontSize: 18,
                                               fontWeight: FontWeight.w700,
-                                              color: kAppTextDark)),
+                                              color: Colors.white)),
                                     ],
                                   ),
                                 ),
@@ -616,7 +745,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                       const Text("Today's Status",
                                           style: TextStyle(
                                               fontSize: 12,
-                                              color: kAppTextMuted)),
+                                              color: Colors.white70)),
                                       const SizedBox(height: 4),
                                       Text(
                                           todayRecord == null
@@ -626,7 +755,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                           style: const TextStyle(
                                               fontSize: 18,
                                               fontWeight: FontWeight.w700,
-                                              color: kAppTextDark)),
+                                              color: Colors.white)),
                                     ],
                                   ),
                                 ),
@@ -651,9 +780,16 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                         horizontal: 20, vertical: 12),
                                     decoration: BoxDecoration(
                                       color: openCls != null
-                                          ? kAppGreen
-                                          : const Color(0xFFE5E7EB),
+                                          ? kAppRoyalBlue
+                                          : Colors.white
+                                              .withValues(alpha: 0.16),
                                       borderRadius: BorderRadius.circular(26),
+                                      border: Border.all(
+                                        color: openCls != null
+                                            ? Colors.transparent
+                                            : Colors.white
+                                                .withValues(alpha: 0.26),
+                                      ),
                                     ),
                                     child: Text(
                                       openCls != null
@@ -662,7 +798,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                       style: TextStyle(
                                         color: openCls != null
                                             ? Colors.white
-                                            : kAppTextMuted,
+                                            : Colors.white70,
                                         fontWeight: FontWeight.w700,
                                         fontSize: 13,
                                       ),
@@ -681,13 +817,17 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                               child: Container(
                                 padding: const EdgeInsets.all(14),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFFEF3C7),
+                                  color:
+                                      kAppRollcallOrange.withValues(alpha: 0.2),
                                   borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                      color: kAppRollcallOrange.withValues(
+                                          alpha: 0.5)),
                                 ),
                                 child: const Row(
                                   children: [
                                     Icon(Icons.shield_outlined,
-                                        color: Color(0xFFB45309), size: 22),
+                                        color: kAppRollcallOrange, size: 22),
                                     SizedBox(width: 10),
                                     Expanded(
                                       child: Text(
@@ -695,11 +835,11 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                         style: TextStyle(
                                             fontWeight: FontWeight.w600,
                                             fontSize: 13,
-                                            color: Color(0xFF92400E)),
+                                            color: Colors.white),
                                       ),
                                     ),
                                     Icon(Icons.chevron_right,
-                                        color: Color(0xFFB45309)),
+                                        color: kAppRollcallOrange),
                                   ],
                                 ),
                               ),
@@ -708,11 +848,12 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
 
                           if (_announcementsError != null) ...[
                             const SizedBox(height: 14),
-                            Text(
-                              'Announcements could not load: $_announcementsError',
-                              style: const TextStyle(
-                                color: Color(0xFFB91C1C),
-                                fontSize: 12,
+                            AppErrorState(
+                              title: 'Announcements could not load',
+                              message: _announcementsError!,
+                              actionLabel: 'Got it',
+                              onAction: () => setState(
+                                () => _announcementsError = null,
                               ),
                             ),
                           ],
@@ -721,14 +862,14 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                             const Row(
                               children: [
                                 Icon(Icons.campaign_outlined,
-                                    color: kAppGreen, size: 20),
+                                    color: kAppRollcallOrange, size: 20),
                                 SizedBox(width: 8),
                                 Text(
                                   'Institutional announcements',
                                   style: TextStyle(
                                     fontSize: 16,
                                     fontWeight: FontWeight.w700,
-                                    color: kAppTextDark,
+                                    color: Colors.white,
                                   ),
                                 ),
                               ],
@@ -739,9 +880,11 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                 margin: const EdgeInsets.only(bottom: 10),
                                 padding: const EdgeInsets.all(14),
                                 decoration: BoxDecoration(
-                                  color: kAppCardWhite,
+                                  color: Colors.white.withValues(alpha: 0.16),
                                   borderRadius: BorderRadius.circular(16),
-                                  boxShadow: kCardShadow,
+                                  border: Border.all(
+                                      color:
+                                          Colors.white.withValues(alpha: 0.26)),
                                 ),
                                 child: Column(
                                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -749,7 +892,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                     Text(
                                       announcement['title']?.toString() ?? '',
                                       style: const TextStyle(
-                                        color: kAppTextDark,
+                                        color: Colors.white,
                                         fontSize: 13,
                                         fontWeight: FontWeight.w700,
                                       ),
@@ -758,7 +901,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                     Text(
                                       announcement['message']?.toString() ?? '',
                                       style: const TextStyle(
-                                        color: kAppTextMuted,
+                                        color: Colors.white70,
                                         fontSize: 12,
                                         height: 1.4,
                                       ),
@@ -771,7 +914,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
 
                           const SizedBox(height: 24),
 
-                          // ── Request Status Section (Exact Match Image 1) ────────
+                          // ── Request Status Section (Updated with new theme) ────────
                           Row(
                             children: [
                               const Expanded(
@@ -782,7 +925,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                   style: TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w700,
-                                      color: kAppTextDark),
+                                      color: Colors.white),
                                 ),
                               ),
                               GestureDetector(
@@ -790,7 +933,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                 child: const Text('See All',
                                     style: TextStyle(
                                         fontSize: 13,
-                                        color: kAppTextMuted,
+                                        color: Colors.white70,
                                         fontWeight: FontWeight.w500)),
                               ),
                             ],
@@ -814,7 +957,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
 
                           const SizedBox(height: 26),
 
-                          // ── Enrolled Classes ────────────────────────────────────
+                          // ── Enrolled Classes (Updated with new theme) ────────────────────────────────────
                           Row(
                             children: [
                               const Expanded(
@@ -825,7 +968,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                   style: TextStyle(
                                       fontSize: 16,
                                       fontWeight: FontWeight.w700,
-                                      color: kAppTextDark),
+                                      color: Colors.white),
                                 ),
                               ),
                               GestureDetector(
@@ -833,7 +976,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                 child: const Text('See All',
                                     style: TextStyle(
                                         fontSize: 13,
-                                        color: kAppTextMuted,
+                                        color: Colors.white70,
                                         fontWeight: FontWeight.w500)),
                               ),
                             ],
@@ -867,13 +1010,13 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                               },
                             ),
                         ] else ...[
-                          // ── My Space Schedule Overview (Exact Match Image 4/5) ──
+                          // ── My Space Schedule Overview (Updated with new theme) ──
                           const Text(
                             'First steps',
                             style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w700,
-                                color: kAppTextDark),
+                                color: Colors.white),
                           ),
                           const SizedBox(height: 12),
                           _FirstStepCard(
@@ -907,7 +1050,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                             style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w700,
-                                color: kAppTextDark),
+                                color: Colors.white),
                           ),
                           const SizedBox(height: 12),
                           if (scheduledClasses.isNotEmpty)
@@ -918,14 +1061,16 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                 child: Container(
                                   padding: const EdgeInsets.all(16),
                                   decoration: BoxDecoration(
-                                    color: kAppCardWhite,
+                                    color: Colors.white.withValues(alpha: 0.16),
                                     borderRadius: BorderRadius.circular(16),
-                                    boxShadow: kCardShadow,
+                                    border: Border.all(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.26)),
                                   ),
                                   child: Row(
                                     children: [
                                       const Icon(Icons.event_outlined,
-                                          color: kAppGreen),
+                                          color: kAppRollcallOrange),
                                       const SizedBox(width: 12),
                                       Expanded(
                                         child: Column(
@@ -936,7 +1081,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                               '${cls.courseCode} · ${session.topic}',
                                               style: const TextStyle(
                                                 fontWeight: FontWeight.w700,
-                                                color: kAppTextDark,
+                                                color: Colors.white,
                                               ),
                                             ),
                                             const SizedBox(height: 4),
@@ -944,7 +1089,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                               '${_formatSessionStart(session.startsAt)} · ${session.venue}',
                                               style: const TextStyle(
                                                 fontSize: 12,
-                                                color: kAppTextMuted,
+                                                color: Colors.white70,
                                               ),
                                             ),
                                           ],
@@ -959,13 +1104,15 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                             Container(
                               padding: const EdgeInsets.all(16),
                               decoration: BoxDecoration(
-                                color: kAppCardWhite,
+                                color: Colors.white.withValues(alpha: 0.16),
                                 borderRadius: BorderRadius.circular(16),
-                                boxShadow: kCardShadow,
+                                border: Border.all(
+                                    color:
+                                        Colors.white.withValues(alpha: 0.26)),
                               ),
                               child: const Text(
                                 'No upcoming sessions have been scheduled.',
-                                style: TextStyle(color: kAppTextMuted),
+                                style: TextStyle(color: Colors.white70),
                               ),
                             ),
                           if (_pendingPhotoRequests.isNotEmpty) ...[
@@ -975,21 +1122,33 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                               style: TextStyle(
                                 fontSize: 17,
                                 fontWeight: FontWeight.w700,
-                                color: kAppTextDark,
+                                color: Colors.white,
                               ),
                             ),
                             const SizedBox(height: 10),
                             ..._pendingPhotoRequests.map((request) => Card(
-                                  color: kAppCardWhite,
+                                  color: Colors.white.withValues(alpha: 0.16),
                                   elevation: 0,
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(16),
+                                    side: BorderSide(
+                                        color: Colors.white
+                                            .withValues(alpha: 0.26)),
+                                  ),
                                   child: ListTile(
                                     leading: const Icon(
-                                        Icons.assignment_ind_outlined),
+                                        Icons.assignment_ind_outlined,
+                                        color: Colors.white),
                                     title: Text(
-                                        '${request.courseCode} · ${request.courseTitle}'),
-                                    subtitle: Text(request.lecturerName),
-                                    trailing:
-                                        const Icon(Icons.chevron_right_rounded),
+                                        '${request.courseCode} · ${request.courseTitle}',
+                                        style: const TextStyle(
+                                            color: Colors.white)),
+                                    subtitle: Text(request.lecturerName,
+                                        style: const TextStyle(
+                                            color: Colors.white70)),
+                                    trailing: const Icon(
+                                        Icons.chevron_right_rounded,
+                                        color: Colors.white70),
                                     onTap: () => _openPhotoRequest(request),
                                   ),
                                 )),
@@ -1007,7 +1166,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
   }
 }
 
-// ── Stat Card (Image 1: Request Status) ───────────────────────────────────────
+// ── Stat Card (Updated with new theme) ───────────────────────────────────────
 class _StatCard extends StatelessWidget {
   final String label;
   final String value;
@@ -1019,9 +1178,9 @@ class _StatCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 8),
         decoration: BoxDecoration(
-          color: kAppCardWhite,
+          color: Colors.white.withValues(alpha: 0.16),
           borderRadius: BorderRadius.circular(18),
-          boxShadow: kCardShadow,
+          border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
         ),
         child: Column(
           children: [
@@ -1030,7 +1189,7 @@ class _StatCard extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 22,
                 fontWeight: FontWeight.w800,
-                color: kAppGreen,
+                color: kAppRollcallOrange,
               ),
             ),
             const SizedBox(height: 4),
@@ -1039,7 +1198,7 @@ class _StatCard extends StatelessWidget {
               style: const TextStyle(
                 fontSize: 12,
                 fontWeight: FontWeight.w500,
-                color: kAppTextMuted,
+                color: Colors.white70,
               ),
             ),
           ],
@@ -1049,7 +1208,7 @@ class _StatCard extends StatelessWidget {
   }
 }
 
-// ── Task Grid Card (Exact Match Image 1) ─────────────────────────────────────
+// ── Task Grid Card (Updated with new theme) ─────────────────────────────────────
 class _TaskCard extends StatelessWidget {
   final EnrolledClass cls;
   final VoidCallback? onTap;
@@ -1062,9 +1221,9 @@ class _TaskCard extends StatelessWidget {
 
     return Container(
       decoration: BoxDecoration(
-        color: kAppCardWhite,
+        color: Colors.white.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(20),
-        boxShadow: kCardShadow,
+        border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
       ),
       child: Material(
         color: Colors.transparent,
@@ -1082,15 +1241,15 @@ class _TaskCard extends StatelessWidget {
                   height: 44,
                   decoration: BoxDecoration(
                     color: isOpen
-                        ? const Color(0xFFFEF3C7)
-                        : const Color(0xFFF3F4F6),
+                        ? kAppRollcallOrange.withValues(alpha: 0.3)
+                        : Colors.white.withValues(alpha: 0.1),
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Icon(
                     isOpen
                         ? Icons.laptop_chromebook_rounded
                         : Icons.menu_book_rounded,
-                    color: isOpen ? const Color(0xFFD97706) : kAppTextDark,
+                    color: isOpen ? kAppRollcallOrange : Colors.white,
                     size: 21,
                   ),
                 ),
@@ -1107,7 +1266,7 @@ class _TaskCard extends StatelessWidget {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(
-                                color: kAppGreen,
+                                color: kAppRollcallOrange,
                                 fontSize: 12,
                                 fontWeight: FontWeight.w700,
                               ),
@@ -1119,8 +1278,8 @@ class _TaskCard extends StatelessWidget {
                                 horizontal: 10, vertical: 5),
                             decoration: BoxDecoration(
                               color: isOpen
-                                  ? const Color(0xFFFEF3C7)
-                                  : const Color(0xFFF3F4F6),
+                                  ? kAppRollcallOrange.withValues(alpha: 0.3)
+                                  : Colors.white.withValues(alpha: 0.1),
                               borderRadius: BorderRadius.circular(12),
                             ),
                             child: Text(
@@ -1133,8 +1292,8 @@ class _TaskCard extends StatelessWidget {
                                 fontSize: 10.5,
                                 fontWeight: FontWeight.w600,
                                 color: isOpen
-                                    ? const Color(0xFFD97706)
-                                    : kAppTextMuted,
+                                    ? kAppRollcallOrange
+                                    : Colors.white70,
                               ),
                             ),
                           ),
@@ -1146,7 +1305,7 @@ class _TaskCard extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          color: kAppTextDark,
+                          color: Colors.white,
                           fontSize: 16,
                           fontWeight: FontWeight.w700,
                           height: 1.25,
@@ -1216,7 +1375,7 @@ class _ClassCardDetail extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, size: 14, color: kAppTextMuted),
+        Icon(icon, size: 14, color: Colors.white70),
         const SizedBox(width: 5),
         Expanded(
           child: Text(
@@ -1224,7 +1383,7 @@ class _ClassCardDetail extends StatelessWidget {
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              color: kAppTextMuted,
+              color: Colors.white70,
               fontSize: 11.5,
               height: 1.2,
             ),
@@ -1235,7 +1394,7 @@ class _ClassCardDetail extends StatelessWidget {
   }
 }
 
-// ── First Steps Row Card (Image 4) ───────────────────────────────────────────
+// ── First Steps Row Card (Updated with new theme) ───────────────────────────────────────────
 class _FirstStepCard extends StatelessWidget {
   final IconData icon;
   final String title;
@@ -1249,9 +1408,9 @@ class _FirstStepCard extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: kAppCardWhite,
+          color: Colors.white.withValues(alpha: 0.16),
           borderRadius: BorderRadius.circular(18),
-          boxShadow: kCardShadow,
+          border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
         ),
         child: Row(
           children: [
@@ -1259,10 +1418,10 @@ class _FirstStepCard extends StatelessWidget {
               width: 38,
               height: 38,
               decoration: BoxDecoration(
-                color: const Color(0xFFF3F4F6),
+                color: Colors.white.withValues(alpha: 0.1),
                 borderRadius: BorderRadius.circular(10),
               ),
-              child: Icon(icon, size: 18, color: kAppTextDark),
+              child: Icon(icon, size: 18, color: Colors.white),
             ),
             const SizedBox(width: 14),
             Expanded(
@@ -1271,18 +1430,18 @@ class _FirstStepCard extends StatelessWidget {
                 style: const TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
-                    color: kAppTextDark),
+                    color: Colors.white),
               ),
             ),
             Container(
               width: 28,
               height: 28,
-              decoration: const BoxDecoration(
-                color: Color(0xFFF3F4F6),
+              decoration: BoxDecoration(
+                color: Colors.white.withValues(alpha: 0.1),
                 shape: BoxShape.circle,
               ),
-              child: const Icon(Icons.close_rounded,
-                  size: 14, color: kAppTextMuted),
+              child: const Icon(Icons.chevron_right_rounded,
+                  size: 14, color: Colors.white70),
             ),
           ],
         ),
@@ -1297,21 +1456,24 @@ class _EmptyClassesCard extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(28),
       decoration: BoxDecoration(
-        color: kAppCardWhite,
+        color: Colors.white.withValues(alpha: 0.16),
         borderRadius: BorderRadius.circular(20),
-        boxShadow: kCardShadow,
+        border: Border.all(color: Colors.white.withValues(alpha: 0.26)),
       ),
       child: const Column(
         children: [
-          Icon(Icons.menu_book_outlined, size: 44, color: kAppTextMuted),
+          Icon(Icons.menu_book_outlined, size: 44, color: Colors.white70),
           SizedBox(height: 10),
           Text('No classes yet',
-              style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+              style: TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                  color: Colors.white)),
           SizedBox(height: 6),
           Text(
             'Classes appear here when a lecturer adds your matching name and index number to a roster. Check that your index number is typed correctly, including O and 0.',
             textAlign: TextAlign.center,
-            style: TextStyle(color: kAppTextMuted, fontSize: 13, height: 1.4),
+            style: TextStyle(color: Colors.white70, fontSize: 13, height: 1.4),
           ),
         ],
       ),

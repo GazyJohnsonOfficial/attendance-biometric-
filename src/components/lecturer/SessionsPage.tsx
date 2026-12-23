@@ -28,7 +28,7 @@ function parseLocalBoundary(dateStr: string, endOfDay: boolean): number | null {
 export function SessionsPageContent() {
   const sessions = useAllSessions();
   const classes = useAllClasses(true);
-  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'scheduled' | 'closed' | 'finalized'>('all');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'open' | 'scheduled' | 'closed' | 'finalized' | 'cancelled'>('all');
   const [classFilter, setClassFilter] = useState('all');
   const [dateFrom, setDateFrom] = useState('');
   const [dateTo, setDateTo] = useState('');
@@ -167,7 +167,7 @@ export function SessionsPageContent() {
 
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
           <div className="flex flex-wrap gap-1 rounded-lg border bg-card p-1">
-            {(['all', 'open', 'scheduled', 'closed', 'finalized'] as const).map((tab) => (
+            {(['all', 'open', 'scheduled', 'closed', 'finalized', 'cancelled'] as const).map((tab) => (
               <button
                 key={tab}
                 type="button"
@@ -272,9 +272,11 @@ export function SessionsPageContent() {
                           ? 'text-emerald-700'
                           : s.status === 'closed'
                             ? 'text-amber-700'
-                            : s.status === 'scheduled'
-                              ? 'text-primary'
-                              : 'text-muted-foreground'
+                            : s.status === 'cancelled'
+                              ? 'text-rose-700'
+                              : s.status === 'scheduled'
+                                ? 'text-primary'
+                                : 'text-muted-foreground'
                       }`}
                     >
                       {s.status}

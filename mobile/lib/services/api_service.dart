@@ -5,6 +5,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../models/student_models.dart';
 
 class ApiService {
@@ -18,10 +19,13 @@ class ApiService {
 
   static String get _defaultBaseUrl {
     if (_configuredBaseUrl.isNotEmpty) return _configuredBaseUrl;
+    if (kIsWeb) return '/api';
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:3000/api';
+      // Use computer's IP for physical device (192.168.100.2)
+      // Change this to your computer's local IP when running on physical device
+      return 'http://192.168.100.2:4000/api';
     }
-    return 'http://localhost:3000/api';
+    return 'http://localhost:4000/api';
   }
 
   String baseUrl;
@@ -50,21 +54,56 @@ class ApiService {
       await _clearPersistedSession();
       return;
     }
+    final encodedUser = jsonEncode(user.toJson());
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sessionTokenKey, token);
+      await prefs.setString(_sessionUserKey, encodedUser);
+      return;
+    }
     await _secureStorage.write(key: _sessionTokenKey, value: token);
-    await _secureStorage.write(
-      key: _sessionUserKey,
-      value: jsonEncode(user.toJson()),
-    );
+    await _secureStorage.write(key: _sessionUserKey, value: encodedUser);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_sessionTokenKey, token);
+      await prefs.setString(_sessionUserKey, encodedUser);
+    } catch (_) {}
   }
 
   Future<void> _clearPersistedSession() async {
-    await _secureStorage.delete(key: _sessionTokenKey);
-    await _secureStorage.delete(key: _sessionUserKey);
+    if (!kIsWeb) {
+      try {
+        await _secureStorage.delete(key: _sessionTokenKey);
+        await _secureStorage.delete(key: _sessionUserKey);
+      } catch (_) {}
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_sessionTokenKey);
+      await prefs.remove(_sessionUserKey);
+    } catch (_) {}
   }
 
   Future<StudentUser?> restoreSession() async {
-    final token = await _secureStorage.read(key: _sessionTokenKey);
-    final rawUser = await _secureStorage.read(key: _sessionUserKey);
+    String? token;
+    String? rawUser;
+    if (kIsWeb) {
+      final prefs = await SharedPreferences.getInstance();
+      token = prefs.getString(_sessionTokenKey);
+      rawUser = prefs.getString(_sessionUserKey);
+    } else {
+      try {
+        token = await _secureStorage.read(key: _sessionTokenKey);
+        rawUser = await _secureStorage.read(key: _sessionUserKey);
+      } catch (_) {}
+      if (token == null || rawUser == null) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          token ??= prefs.getString(_sessionTokenKey);
+          rawUser ??= prefs.getString(_sessionUserKey);
+        } catch (_) {}
+      }
+    }
     if (token == null || rawUser == null) {
       await _clearPersistedSession();
       return null;
@@ -548,6 +587,9 @@ class ApiService {
       'classes': rawList
           .map((c) => EnrolledClass.fromJson(Map<String, dynamic>.from(c)))
           .toList(),
+      'currentSemester': (data['currentSemester'] ?? '') as String,
+      'currentAcademicYear': (data['currentAcademicYear'] ?? '') as String,
+      'studentDepartment': (data['studentDepartment'] ?? '') as String,
       'pendingPhotoRequestsCount':
           (data['pendingPhotoRequestsCount'] ?? 0) as int,
       'pendingPhotoRequests': rawRequests

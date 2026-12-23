@@ -102,6 +102,8 @@ export const attendanceSessionsTable = pgTable(
     pinMoved: boolean("pin_moved").notNull().default(false),
     locationSkipped: boolean("location_skipped").notNull().default(false),
     status: text("status").notNull().default("scheduled"),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    cancelReason: text("cancel_reason"),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -185,8 +187,40 @@ export const attendanceAuditTable = pgTable(
   ],
 );
 
+export const courseAnnouncementsTable = pgTable(
+  "course_announcements",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    classId: uuid("class_id")
+      .notNull()
+      .references(() => attendanceClassesTable.id, { onDelete: "cascade" }),
+    sessionId: uuid("session_id").references(() => attendanceSessionsTable.id, {
+      onDelete: "set null",
+    }),
+    lecturerUserId: text("lecturer_user_id").notNull(),
+    category: text("category").notNull().default("general"),
+    title: text("title").notNull(),
+    message: text("message").notNull(),
+    sendEmail: boolean("send_email").notNull().default(true),
+    sentEmailCount: integer("sent_email_count").notNull().default(0),
+    failedEmailCount: integer("failed_email_count").notNull().default(0),
+    emailStatus: text("email_status").notNull().default("not_sent"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("course_announcements_class_created_idx").on(
+      table.classId,
+      table.createdAt,
+    ),
+    index("course_announcements_session_idx").on(table.sessionId),
+  ],
+);
+
 export type AttendanceClass = typeof attendanceClassesTable.$inferSelect;
 export type AttendanceRosterStudent =
   typeof attendanceRosterTable.$inferSelect;
 export type AttendanceSession = typeof attendanceSessionsTable.$inferSelect;
 export type AttendanceRecord = typeof attendanceRecordsTable.$inferSelect;
+export type CourseAnnouncement = typeof courseAnnouncementsTable.$inferSelect;

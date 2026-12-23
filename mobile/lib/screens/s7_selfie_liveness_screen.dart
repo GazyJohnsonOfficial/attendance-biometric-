@@ -95,7 +95,7 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
       );
       final controller = CameraController(
         camera,
-        ResolutionPreset.medium,
+        ResolutionPreset.high,
         enableAudio: false,
       );
       await controller.initialize();
@@ -131,11 +131,15 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
       case 'blink_twice':
         return 'Blink, then capture with eyes closed';
       case 'turn_head_left':
-        return 'Turn your head slightly';
+        return 'Turn your head slightly left';
       case 'turn_head_right':
-        return 'Turn your head slightly';
+        return 'Turn your head slightly right';
       case 'smile':
         return 'Smile naturally';
+      case 'tilt_up':
+        return 'Tilt your head up slightly';
+      case 'tilt_down':
+        return 'Tilt your head down slightly';
       default:
         return 'Look directly at camera';
     }
@@ -355,7 +359,18 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
               ),
             ),
             child: cameraReady
-                ? CameraPreview(cameraController!)
+                ? LayoutBuilder(
+                    builder: (context, constraints) {
+                      final size = cameraController!.value.previewSize;
+                      final aspectRatio = size!.height / size.width;
+                      return Center(
+                        child: AspectRatio(
+                          aspectRatio: aspectRatio,
+                          child: CameraPreview(cameraController),
+                        ),
+                      );
+                    },
+                  )
                 : const Center(
                     child: CircularProgressIndicator(color: Colors.white)),
           ),
@@ -458,28 +473,19 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
           ),
 
           if (_cameraError != null)
-            Positioned(
-              left: 28,
-              right: 28,
-              bottom: 116,
-              child: Container(
-                padding: const EdgeInsets.all(14),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.78),
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      'Camera unavailable: $_cameraError',
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(color: Colors.white),
+            Positioned.fill(
+              child: ColoredBox(
+                color: Colors.black.withValues(alpha: 0.72),
+                child: Center(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(24),
+                    child: AppErrorState(
+                      title: 'Camera unavailable',
+                      message: _cameraError!,
+                      actionLabel: 'Try Again',
+                      onAction: _initializeCamera,
                     ),
-                    TextButton(
-                      onPressed: _initializeCamera,
-                      child: const Text('Try camera again'),
-                    ),
-                  ],
+                  ),
                 ),
               ),
             )

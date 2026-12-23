@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../models/student_models.dart';
 import '../services/api_service.dart';
 import 'department_setup_screen.dart';
+import 'onboarding_screen.dart';
 import 'phone_setup_screen.dart';
 import 's3_face_capture_screen.dart';
 import 's4_my_classes_screen.dart';
@@ -15,585 +17,251 @@ class SplashScreen extends StatefulWidget {
 }
 
 class _SplashScreenState extends State<SplashScreen>
-    with TickerProviderStateMixin {
-  late final AnimationController _enterController;
-  late final AnimationController _pulseController;
-  late final Animation<double> _fadeIn;
-  late final Animation<double> _heroSlide;
-  late final Animation<double> _bottomSlide;
-  String? _restoreError;
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _launchController;
+  late final Animation<double> _bgSlideX;
+  late final Animation<double> _logoRevealWidth;
+  late final Animation<double> _logoSlideInX;
+  late final Animation<double> _logoSlideOutX;
+  late final Animation<double> _logoOpacity;
+  late final Animation<double> _exitToWhite;
+
+  bool _navigated = false;
+  bool _precached = false;
+  bool _sessionCheckStarted = false;
 
   @override
   void initState() {
     super.initState();
-    _enterController = AnimationController(
+
+    _launchController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 950),
+      duration: const Duration(milliseconds: 3800),
     );
 
-    _pulseController = AnimationController(
-      vsync: this,
-      duration: const Duration(seconds: 4),
-    )..repeat(reverse: true);
-
-    _fadeIn = CurvedAnimation(parent: _enterController, curve: Curves.easeOut);
-
-    _heroSlide = Tween<double>(begin: 24, end: 0).animate(
+    // Smooth continuous left-to-right glide across the entire launch
+    _bgSlideX = Tween<double>(begin: -0.06, end: 0.06).animate(
       CurvedAnimation(
-        parent: _enterController,
-        curve: const Interval(0.0, 0.75, curve: Curves.easeOutCubic),
+        parent: _launchController,
+        curve: Curves.easeInOutSine,
       ),
     );
 
-    _bottomSlide = Tween<double>(begin: 36, end: 0).animate(
+    // Left-to-right reveal & slide for the logo (runs together with bg glide)
+    _logoRevealWidth = Tween<double>(begin: 0.0, end: 1.0).animate(
       CurvedAnimation(
-        parent: _enterController,
-        curve: const Interval(0.3, 1.0, curve: Curves.easeOutCubic),
+        parent: _launchController,
+        curve: const Interval(0.08, 0.40, curve: Curves.easeOutCubic),
+      ),
+    );
+    _logoSlideInX = Tween<double>(begin: -0.06, end: 0.0).animate(
+      CurvedAnimation(
+        parent: _launchController,
+        curve: const Interval(0.08, 0.40, curve: Curves.easeOutCubic),
       ),
     );
 
-    _enterController.forward();
-    _restoreAccount();
+    // Synchronized exit to the right + fade out
+    _logoSlideOutX = Tween<double>(begin: 0.0, end: 0.08).animate(
+      CurvedAnimation(
+        parent: _launchController,
+        curve: const Interval(0.72, 0.94, curve: Curves.easeInCubic),
+      ),
+    );
+    _logoOpacity = TweenSequence<double>([
+      TweenSequenceItem(tween: ConstantTween<double>(1.0), weight: 72),
+      TweenSequenceItem(
+        tween: Tween<double>(begin: 1.0, end: 0.0)
+            .chain(CurveTween(curve: Curves.easeOut)),
+        weight: 22,
+      ),
+      TweenSequenceItem(tween: ConstantTween<double>(0.0), weight: 6),
+    ]).animate(_launchController);
+
+    // Seamless fade to solid white before instant route swap (zero route-fade glitch)
+    _exitToWhite = Tween<double>(begin: 0.0, end: 1.0).animate(
+      CurvedAnimation(
+        parent: _launchController,
+        curve: const Interval(0.76, 0.95, curve: Curves.easeInOut),
+      ),
+    );
+
+    _launchController.addStatusListener((status) {
+      if (status == AnimationStatus.completed) {
+        _goToOnboarding();
+      }
+    });
+
+    _launchController.forward();
   }
 
-  Future<void> _restoreAccount() async {
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_precached) {
+      _precached = true;
+      precacheImage(const AssetImage('assets/images/splash_animated_bg.jpg'), context);
+      precacheImage(const AssetImage('assets/images/rollcallgo_logo.png'), context);
+      // Precache onboarding photos during splash so transition has zero image-decode pop
+      precacheImage(const AssetImage('assets/images/onboard_user_1.png'), context);
+      precacheImage(const AssetImage('assets/images/onboard_user_2.png'), context);
+      precacheImage(const AssetImage('assets/images/onboard_user_3.png'), context);
+    }
+    if (!_sessionCheckStarted) {
+      _sessionCheckStarted = true;
+      _tryRestoreSession();
+    }
+  }
+
+  Future<void> _tryRestoreSession() async {
     try {
       final api = Provider.of<ApiService>(context, listen: false);
       final user = await api.restoreSession();
-      if (!mounted || user == null) return;
-
-      final Widget nextScreen;
-      if (!user.departmentActive) {
-        nextScreen = DepartmentSetupScreen(api: api, user: user);
-      } else if (user.phone?.trim().isNotEmpty != true) {
-        nextScreen = PhoneSetupScreen(api: api, user: user);
-      } else if (!user.faceEnrolled && user.biometricConsentActive) {
-        nextScreen = S3FaceCaptureScreen(api: api, user: user);
-      } else {
-        nextScreen = S4MyClassesScreen(
-          api: api,
-          studentIndex: user.indexNumber,
-          user: user,
-        );
-      }
-
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => nextScreen),
-      );
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _restoreError =
-            'Your saved sign-in could not be restored. Sign in again to continue.';
-      });
-      debugPrint('Student session restore failed: $error');
+      if (!mounted || _navigated || user == null) return;
+      _navigateToAuthenticatedHome(api, user);
+    } catch (_) {
+      // Fall back to standard splash -> onboarding flow if no stored session.
     }
+  }
+
+  void _navigateToAuthenticatedHome(ApiService api, StudentUser user) {
+    if (!mounted || _navigated) return;
+    _navigated = true;
+    final Widget destination;
+    if (!user.departmentActive) {
+      destination = DepartmentSetupScreen(api: api, user: user);
+    } else if (user.phone?.trim().isNotEmpty != true) {
+      destination = PhoneSetupScreen(api: api, user: user);
+    } else if (!user.faceEnrolled && user.biometricConsentActive) {
+      destination = S3FaceCaptureScreen(api: api, user: user);
+    } else {
+      destination = S4MyClassesScreen(
+        api: api,
+        studentIndex: user.indexNumber,
+        user: user,
+      );
+    }
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        transitionDuration: const Duration(milliseconds: 220),
+        pageBuilder: (_, __, ___) => destination,
+        transitionsBuilder: (_, anim, __, child) =>
+            FadeTransition(opacity: anim, child: child),
+      ),
+    );
+  }
+
+  void _goToOnboarding() {
+    if (!mounted || _navigated) return;
+    _navigated = true;
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder(
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+        pageBuilder: (_, __, ___) => const OnboardingScreen(),
+      ),
+    );
   }
 
   @override
   void dispose() {
-    _enterController.dispose();
-    _pulseController.dispose();
+    _launchController.dispose();
     super.dispose();
-  }
-
-  void _startOnboarding() {
-    Navigator.of(context).pushReplacementNamed('/onboarding');
-  }
-
-  void _goToSignIn() {
-    Navigator.of(context).pushReplacementNamed('/login');
   }
 
   @override
   Widget build(BuildContext context) {
-    const obsidianBg = Color(0xFF0B1120);
-    const slateSurface = Color(0xFF131C31);
-    const slateBorder = Color(0xFF243047);
-
     return Scaffold(
-      backgroundColor: obsidianBg,
-      body: Stack(
-        fit: StackFit.expand,
-        children: [
-          // Subtle animated biometric grid & scan-ring backdrop
-          CustomPaint(
-            painter: _BiometricBackdropPainter(animation: _pulseController),
-          ),
+      backgroundColor: const Color(0xFF1D4ED8),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final w = constraints.maxWidth;
+          final h = constraints.maxHeight;
 
-          SafeArea(
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                return SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(24, 14, 24, 18),
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      minHeight: (constraints.maxHeight - 32)
-                          .clamp(0.0, double.infinity),
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        // Top institutional status pill
-                        FadeTransition(
-                          opacity: _fadeIn,
-                          child: Center(
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 7),
-                              decoration: BoxDecoration(
-                                color: slateSurface.withValues(alpha: 0.9),
-                                borderRadius: BorderRadius.circular(24),
-                                border: Border.all(color: slateBorder),
-                              ),
-                              child: const Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(Icons.shield_outlined,
-                                      color: Color(0xFFCBD5E1), size: 14),
-                                  SizedBox(width: 7),
-                                  Text(
-                                    'UNIVERSITY BIOMETRIC ATTENDANCE',
-                                    style: TextStyle(
-                                      color: Color(0xFFCBD5E1),
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w700,
-                                      letterSpacing: 1.0,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 18),
-
-                        // Center Hero: Custom Biometric Scan Emblem + Title + Value Prop
-                        AnimatedBuilder(
-                          animation: _enterController,
-                          builder: (context, child) {
-                            return FadeTransition(
-                              opacity: _fadeIn,
-                              child: Transform.translate(
-                                offset: Offset(0, _heroSlide.value),
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: Column(
-                            children: [
-                              AnimatedBuilder(
-                                animation: _pulseController,
-                                builder: (context, _) {
-                                  final floatY = math.sin(
-                                          _pulseController.value * math.pi) *
-                                      3;
-                                  return Transform.translate(
-                                    offset: Offset(0, floatY),
-                                    child: SizedBox(
-                                      width: 96,
-                                      height: 96,
-                                      child: CustomPaint(
-                                        painter: _BiometricEmblemPainter(
-                                          pulse: _pulseController.value,
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                              const SizedBox(height: 16),
-                              const Text(
-                                'Rollcallgo',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 36,
-                                  fontWeight: FontWeight.w800,
-                                  letterSpacing: -0.9,
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              const Padding(
-                                padding: EdgeInsets.symmetric(horizontal: 12),
-                                child: Text(
-                                  'Verified classroom check-in bound directly to your student index number and phone.',
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: Color(0xFF94A3B8),
-                                    fontSize: 13.5,
-                                    height: 1.45,
-                                  ),
-                                ),
-                              ),
-                              if (_restoreError != null) ...[
-                                const SizedBox(height: 12),
-                                Text(
-                                  _restoreError!,
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    color: Color(0xFFFCA5A5),
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-
-                        const SizedBox(height: 18),
-
-                        // 3 Core System Guarantees + CTA Dock
-                        AnimatedBuilder(
-                          animation: _enterController,
-                          builder: (context, child) {
-                            return FadeTransition(
-                              opacity: _fadeIn,
-                              child: Transform.translate(
-                                offset: Offset(0, _bottomSlide.value),
-                                child: child,
-                              ),
-                            );
-                          },
-                          child: Column(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 14, vertical: 12),
-                                decoration: BoxDecoration(
-                                  color: slateSurface.withValues(alpha: 0.85),
-                                  borderRadius: BorderRadius.circular(20),
-                                  border: Border.all(color: slateBorder),
-                                ),
-                                child: const Column(
-                                  children: [
-                                    _GuaranteeRow(
-                                      icon: Icons.phonelink_lock_rounded,
-                                      title: 'Registered Device',
-                                      detail:
-                                          'A phone is linked to your verified student account',
-                                    ),
-                                    Divider(
-                                        height: 14, color: Color(0xFF1E293B)),
-                                    _GuaranteeRow(
-                                      icon: Icons.face_retouching_natural,
-                                      title: 'Face Match & Lecturer Review',
-                                      detail:
-                                          'Server matching is active; liveness still needs review',
-                                    ),
-                                    Divider(
-                                        height: 14, color: Color(0xFF1E293B)),
-                                    _GuaranteeRow(
-                                      icon: Icons.qr_code_scanner_rounded,
-                                      title: 'Rotating Projector Codes',
-                                      detail:
-                                          'Use a signed student-app QR or session code',
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-
-                              // Primary Pill CTA ("Get started")
-                              GestureDetector(
-                                onTap: _startOnboarding,
-                                child: Container(
-                                  height: 58,
-                                  padding:
-                                      const EdgeInsets.fromLTRB(24, 6, 7, 6),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white,
-                                    borderRadius: BorderRadius.circular(32),
-                                    boxShadow: [
-                                      BoxShadow(
-                                        color: Colors.black
-                                            .withValues(alpha: 0.35),
-                                        blurRadius: 24,
-                                        offset: const Offset(0, 10),
-                                      ),
-                                    ],
-                                  ),
-                                  child: Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      const Text(
-                                        'Get started',
-                                        style: TextStyle(
-                                          color: obsidianBg,
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                      Container(
-                                        width: 44,
-                                        height: 44,
-                                        decoration: const BoxDecoration(
-                                          color: obsidianBg,
-                                          shape: BoxShape.circle,
-                                        ),
-                                        child: const Icon(
-                                          Icons.arrow_forward_rounded,
-                                          color: Colors.white,
-                                          size: 21,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 12),
-
-                              // Direct Sign-In Shortcut for returning students
-                              GestureDetector(
-                                onTap: _goToSignIn,
-                                behavior: HitTestBehavior.opaque,
-                                child: const Padding(
-                                  padding: EdgeInsets.symmetric(vertical: 4),
-                                  child: Row(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      Text(
-                                        'Already registered? ',
-                                        style: TextStyle(
-                                          color: Color(0xFF94A3B8),
-                                          fontSize: 13.5,
-                                        ),
-                                      ),
-                                      Text(
-                                        'Sign in',
-                                        style: TextStyle(
-                                          color: Colors.white,
-                                          fontSize: 13.5,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              },
+          final bgChild = RepaintBoundary(
+            child: Image.asset(
+              'assets/images/splash_animated_bg.jpg',
+              fit: BoxFit.cover,
+              width: w,
+              height: h,
+              filterQuality: FilterQuality.medium,
             ),
-          ),
-        ],
+          );
+
+          final logoChild = RepaintBoundary(
+            child: Image.asset(
+              'assets/images/rollcallgo_logo.png',
+              fit: BoxFit.contain,
+              opacity: _logoOpacity,
+              filterQuality: FilterQuality.medium,
+            ),
+          );
+
+          return AnimatedBuilder(
+            animation: _launchController,
+            builder: (context, _) {
+              final t = _launchController.value;
+              final bgOffsetX = _bgSlideX.value * w;
+              final logoOffsetX = (_logoSlideInX.value + _logoSlideOutX.value) * w;
+              final logoBreathScale = 1.0 + math.sin(t * math.pi) * 0.025;
+              final exitAlpha = _exitToWhite.value.clamp(0.0, 1.0);
+
+              return ColoredBox(
+                color: Colors.white,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // 1. Animated blue wave + icon pattern background gliding left-to-right
+                    Transform.translate(
+                      offset: Offset(bgOffsetX, 0),
+                      child: Transform.scale(
+                        scale: 1.14,
+                        child: bgChild,
+                      ),
+                    ),
+
+                    // 2. ROLLCALLGO emblem & wordmark animating left-to-right in sync
+                    Transform.translate(
+                      offset: Offset(logoOffsetX, 0),
+                      child: Transform.scale(
+                        scale: logoBreathScale,
+                        child: ClipRect(
+                          clipper: _HorizontalRevealClipper(
+                            _logoRevealWidth.value.clamp(0.0, 1.0),
+                          ),
+                          child: logoChild,
+                        ),
+                      ),
+                    ),
+
+                    // 3. Seamless fade to solid white matching OnboardingScreen
+                    if (exitAlpha > 0)
+                      IgnorePointer(
+                        child: ColoredBox(
+                          color: Colors.white.withValues(alpha: exitAlpha),
+                        ),
+                      ),
+                  ],
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }
 }
 
-class _GuaranteeRow extends StatelessWidget {
-  final IconData icon;
-  final String title;
-  final String detail;
-
-  const _GuaranteeRow({
-    required this.icon,
-    required this.title,
-    required this.detail,
-  });
+class _HorizontalRevealClipper extends CustomClipper<Rect> {
+  final double progress;
+  _HorizontalRevealClipper(this.progress);
 
   @override
-  Widget build(BuildContext context) {
-    return Row(
-      children: [
-        Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(
-            color: const Color(0xFF1E293B),
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(icon, color: Colors.white, size: 17),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 1),
-              Text(
-                detail,
-                style: const TextStyle(
-                  color: Color(0xFF94A3B8),
-                  fontSize: 11.5,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _BiometricEmblemPainter extends CustomPainter {
-  final double pulse;
-  _BiometricEmblemPainter({required this.pulse});
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width / 2, size.height / 2);
-
-    // Outer ambient ring
-    final outerRing = Paint()
-      ..color = Colors.white.withValues(alpha: 0.08 + pulse * 0.06)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-    canvas.drawCircle(center, size.width * 0.48, outerRing);
-
-    // Inner glass disc
-    final discPaint = Paint()
-      ..color = const Color(0xFF1E293B)
-      ..style = PaintingStyle.fill;
-    canvas.drawCircle(center, size.width * 0.39, discPaint);
-
-    final discBorder = Paint()
-      ..color = Colors.white.withValues(alpha: 0.22)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4;
-    canvas.drawCircle(center, size.width * 0.39, discBorder);
-
-    // 4 Corner scan reticle brackets
-    final reticlePaint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.6
-      ..strokeCap = StrokeCap.round;
-
-    final b = size.width * 0.21;
-    final len = size.width * 0.09;
-    final left = center.dx - b;
-    final right = center.dx + b;
-    final top = center.dy - b;
-    final bottom = center.dy + b;
-
-    // Top-left
-    canvas.drawPath(
-      Path()
-        ..moveTo(left, top + len)
-        ..lineTo(left, top)
-        ..lineTo(left + len, top),
-      reticlePaint,
-    );
-    // Top-right
-    canvas.drawPath(
-      Path()
-        ..moveTo(right - len, top)
-        ..lineTo(right, top)
-        ..lineTo(right, top + len),
-      reticlePaint,
-    );
-    // Bottom-left
-    canvas.drawPath(
-      Path()
-        ..moveTo(left, bottom - len)
-        ..lineTo(left, bottom)
-        ..lineTo(left + len, bottom),
-      reticlePaint,
-    );
-    // Bottom-right
-    canvas.drawPath(
-      Path()
-        ..moveTo(right - len, bottom)
-        ..lineTo(right, bottom)
-        ..lineTo(right, bottom - len),
-      reticlePaint,
-    );
-
-    // Minimalist biometric face contour inside brackets
-    final faceStroke = Paint()
-      ..color = const Color(0xFFE2E8F0)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.2
-      ..strokeCap = StrokeCap.round;
-
-    // Eyes
-    final eyePaint = Paint()
-      ..color = Colors.white
-      ..style = PaintingStyle.fill;
-    canvas.drawCircle(Offset(center.dx - 7, center.dy - 4), 2.0, eyePaint);
-    canvas.drawCircle(Offset(center.dx + 7, center.dy - 4), 2.0, eyePaint);
-
-    // Nose vertical guide
-    canvas.drawLine(
-      Offset(center.dx, center.dy - 4),
-      Offset(center.dx, center.dy + 3),
-      faceStroke,
-    );
-
-    // Smile / verified arc
-    canvas.drawArc(
-      Rect.fromCenter(
-          center: Offset(center.dx, center.dy + 5), width: 16, height: 10),
-      0.15 * math.pi,
-      0.7 * math.pi,
-      false,
-      faceStroke,
-    );
-
-    // Subtle moving horizontal scan beam
-    final scanY = top + 6 + (bottom - top - 12) * pulse;
-    final scanPaint = Paint()
-      ..color = Colors.white.withValues(alpha: 0.45)
-      ..strokeWidth = 1.6;
-    canvas.drawLine(
-        Offset(left + 4, scanY), Offset(right - 4, scanY), scanPaint);
+  Rect getClip(Size size) {
+    return Rect.fromLTWH(0, 0, size.width * progress, size.height);
   }
 
   @override
-  bool shouldRepaint(_BiometricEmblemPainter oldDelegate) =>
-      oldDelegate.pulse != pulse;
-}
-
-class _BiometricBackdropPainter extends CustomPainter {
-  final Animation<double> animation;
-  _BiometricBackdropPainter({required this.animation})
-      : super(repaint: animation);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final center = Offset(size.width * 0.5, size.height * 0.34);
-    final t = animation.value;
-
-    // Subtle radial spotlight behind emblem
-    final glowPaint = Paint()
-      ..shader = RadialGradient(
-        colors: [
-          const Color(0xFF1E293B).withValues(alpha: 0.55),
-          const Color(0xFF0B1120).withValues(alpha: 0.0),
-        ],
-      ).createShader(
-          Rect.fromCircle(center: center, radius: size.width * 0.72));
-    canvas.drawCircle(center, size.width * 0.72, glowPaint);
-
-    // Subtle concentric biometric rings
-    final ringPaint = Paint()
-      ..color = const Color(0xFF1E293B).withValues(alpha: 0.55)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0;
-
-    for (final factor in [0.28, 0.46, 0.66]) {
-      canvas.drawCircle(center, size.width * factor + t * 4, ringPaint);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_BiometricBackdropPainter oldDelegate) => true;
+  bool shouldReclip(_HorizontalRevealClipper oldClipper) =>
+      oldClipper.progress != progress;
 }

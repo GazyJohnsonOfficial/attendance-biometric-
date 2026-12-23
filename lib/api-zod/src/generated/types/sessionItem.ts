@@ -19,6 +19,8 @@ export interface SessionItem {
   codeMode: SessionItemCodeMode;
   radiusM: number;
   status: SessionItemStatus;
+  cancelledAt?: Date | null;
+  cancelReason?: string | null;
   rosterCount: number;
   checkedInCount: number;
   reviewCount: number;

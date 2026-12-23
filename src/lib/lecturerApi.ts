@@ -590,6 +590,79 @@ export function useReopenSession() {
   });
 }
 
+export interface CourseAnnouncementItem {
+  id: string;
+  classId: string;
+  sessionId?: string | null;
+  lecturerUserId: string;
+  category: 'general' | 'schedule_update' | 'attendance_alert' | 'attendance_open' | 'cancelled' | string;
+  title: string;
+  message: string;
+  sendEmail: boolean;
+  sentEmailCount: number;
+  failedEmailCount: number;
+  emailStatus: string;
+  createdAt: string;
+  sessionTopic?: string | null;
+  sessionStartsAt?: string | null;
+  sessionStatus?: string | null;
+}
+
+export function useCancelSession() {
+  return useMutation({
+    mutationFn: ({
+      sessionId,
+      reason,
+      notifyStudents = true,
+      sendEmail = true,
+    }: {
+      sessionId: string;
+      reason: string;
+      notifyStudents?: boolean;
+      sendEmail?: boolean;
+    }) =>
+      customFetch<SessionItem & { warnings?: string[] }>(`/api/sessions/${sessionId}/cancel`, {
+        method: 'POST',
+        body: JSON.stringify({ reason, notifyStudents, sendEmail }),
+      }),
+  });
+}
+
+export function useClassAnnouncements(classId: string) {
+  return useQuery({
+    queryKey: ['lecturer', 'class-announcements', classId] as const,
+    queryFn: () => customFetch<CourseAnnouncementItem[]>(`/api/classes/${classId}/announcements`),
+    enabled: Boolean(classId),
+  });
+}
+
+export function useCreateClassAnnouncement() {
+  return useMutation({
+    mutationFn: ({
+      classId,
+      title,
+      message,
+      category = 'general',
+      sessionId = null,
+      sendEmail = true,
+    }: {
+      classId: string;
+      title: string;
+      message: string;
+      category?: 'general' | 'schedule_update' | 'attendance_alert';
+      sessionId?: string | null;
+      sendEmail?: boolean;
+    }) =>
+      customFetch<CourseAnnouncementItem & { emailDelivery?: EmailDeliverySummary }>(
+        `/api/classes/${classId}/announcements`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ title, message, category, sessionId, sendEmail }),
+        },
+      ),
+  });
+}
+
 export function useClassReportThreshold(classId: string, threshold: number) {
   return useQuery({
     queryKey: lecturerKeys.reportThreshold(classId, threshold),

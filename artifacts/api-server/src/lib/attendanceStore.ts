@@ -162,9 +162,26 @@ export interface StoredSession {
   locationAccuracyM: number | null;
   pinMoved: boolean;
   locationSkipped: boolean;
-  status: "scheduled" | "open" | "closed" | "finalized";
+  status: "scheduled" | "open" | "closed" | "finalized" | "cancelled";
+  cancelledAt?: Date | null;
+  cancelReason?: string | null;
   createdAt: Date;
   finalizedAt: Date | null;
+}
+
+export interface StoredCourseAnnouncement {
+  id: string;
+  classId: string;
+  sessionId: string | null;
+  lecturerUserId: string;
+  category: string;
+  title: string;
+  message: string;
+  sendEmail: boolean;
+  sentEmailCount: number;
+  failedEmailCount: number;
+  emailStatus: string;
+  createdAt: Date;
 }
 
 export interface StoredRecord {
@@ -403,6 +420,7 @@ export class MemoryAttendanceStore {
     updatedAt: daysAgo(30, 8, 0).toISOString(),
   };
   academicTerms: StoredAcademicTerm[] = [];
+  courseAnnouncements: StoredCourseAnnouncement[] = [];
   referenceRequests: StoredReferenceRequest[] = [];
   departments: string[] = [];
   programmes: string[] = [];

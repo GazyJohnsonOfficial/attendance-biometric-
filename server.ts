@@ -55,14 +55,16 @@ async function startServer() {
   app.use("/api", handleApiServerError);
 
   // Vite development middleware or static production serving
-  if (process.env.NODE_ENV !== "production") {
+  if (process.env.NODE_ENV !== "production" && process.env.SERVE_STATIC !== "true") {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
     });
     app.use(vite.middlewares);
   } else {
-    const distPath = path.resolve(__dirname, "dist");
+    const distPath = process.env.STUDENT_MOBILE_STATIC === "true"
+      ? path.resolve(__dirname, "mobile", "build", "web")
+      : path.resolve(__dirname, "dist");
     app.use(express.static(distPath));
     app.get("/*splat", (_req, res) => {
       res.sendFile(path.resolve(distPath, "index.html"));

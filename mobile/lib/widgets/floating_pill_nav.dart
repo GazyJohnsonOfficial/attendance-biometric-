@@ -15,8 +15,9 @@ class FloatingPillNav extends StatelessWidget {
   Widget build(BuildContext context) {
     final items = [
       (Icons.home_rounded, 'Home', 'Home'),
-      (Icons.access_time_filled_rounded, 'Attendance', 'Attendance'),
-      (Icons.folder_outlined, 'History', 'History'),
+      (Icons.menu_book_rounded, 'Courses', 'Courses'),
+      (Icons.qr_code_scanner_rounded, 'Check In', 'Attendance'),
+      (Icons.history_rounded, 'History', 'History'),
       (Icons.person_rounded, 'Profile', 'Profile'),
     ];
 
@@ -30,6 +31,7 @@ class FloatingPillNav extends StatelessWidget {
           decoration: BoxDecoration(
             color: kAppCardWhite,
             borderRadius: BorderRadius.circular(28),
+            border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
             boxShadow: kDockShadow,
           ),
           child: Row(
@@ -47,13 +49,14 @@ class FloatingPillNav extends StatelessWidget {
                       onTap: () => onTap(i),
                       borderRadius: BorderRadius.circular(22),
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 200),
+                        duration: const Duration(milliseconds: 220),
+                        curve: Curves.easeOutCubic,
                         padding: const EdgeInsets.symmetric(
-                          vertical: 6,
+                          vertical: 7,
                           horizontal: 2,
                         ),
                         decoration: BoxDecoration(
-                          color: active ? kAppBlack : Colors.transparent,
+                          color: active ? kAppRoyalBlue : Colors.transparent,
                           borderRadius: BorderRadius.circular(22),
                         ),
                         child: Column(

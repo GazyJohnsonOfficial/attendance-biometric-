@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/api_service.dart';
+import '../theme/app_design.dart';
 import '../widgets/auth_ui.dart';
 import '../widgets/error_result.dart';
 
@@ -21,6 +22,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen>
   bool _isSending = false;
   bool _sent = false;
   bool _complete = false;
+  bool _obscurePass = true;
+  bool _obscureConfirm = true;
   String? _challengeId;
 
   late final AnimationController _animController;
@@ -32,14 +35,15 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen>
     super.initState();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 650),
+      duration: const Duration(milliseconds: 500),
     );
     _fadeIn = CurvedAnimation(parent: _animController, curve: Curves.easeOut);
     _slideUp = Tween<Offset>(
-      begin: const Offset(0, 0.05),
+      begin: const Offset(0, 0.03),
       end: Offset.zero,
     ).animate(
-        CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic));
+      CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic),
+    );
 
     _animController.forward();
   }
@@ -57,30 +61,33 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen>
   Future<void> _submit() async {
     final value = _emailController.text.trim();
     if (value.isEmpty) {
-      showAppErrorDialog(
+      showAppToast(
         context,
-        title: 'Reset request could not be sent',
-        message: 'Please enter your index number or university email.',
+        type: AppPopupType.warning,
+        title: 'Account Needed',
+        message: 'Please enter your index number or email.',
       );
       return;
     }
 
     if (_sent) {
       if (_codeController.text.trim().length != 6) {
-        showAppErrorDialog(
+        showAppToast(
           context,
-          title: 'Reset code required',
+          type: AppPopupType.warning,
+          title: 'Reset Code Needed',
           message: 'Enter the 6-digit code sent to your registered email.',
         );
         return;
       }
       if (_passwordController.text.length < 6 ||
           _passwordController.text != _confirmPasswordController.text) {
-        showAppErrorDialog(
+        showAppToast(
           context,
-          title: 'Password could not be updated',
+          type: AppPopupType.warning,
+          title: 'Check Your Password',
           message:
-              'Use a password with at least 6 characters and make sure both password fields match.',
+              'Use at least 6 characters and ensure both password fields match.',
         );
         return;
       }
@@ -92,6 +99,12 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen>
         _challengeId = await widget.api.requestPasswordReset(value);
         if (!mounted) return;
         setState(() => _sent = true);
+        showAppToast(
+          context,
+          type: AppPopupType.success,
+          title: 'Reset Code Sent',
+          message: 'Check your email for the 6-digit reset code.',
+        );
       } else {
         final challengeId = _challengeId;
         if (challengeId == null) {
@@ -121,153 +134,168 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: kAuthBg,
-      body: SafeArea(
-        child: FadeTransition(
-          opacity: _fadeIn,
-          child: SlideTransition(
-            position: _slideUp,
-            child: SingleChildScrollView(
-              padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  const AuthTopBar(),
-                  const SizedBox(height: 30),
-                  const AuthHeader(
-                    title: 'Forgot password?',
-                    subtitle:
-                        'Enter your university email or index number to request a password reset on your registered account.',
-                  ),
-                  const SizedBox(height: 30),
-                  AuthCard(
-                    child: _complete
-                        ? Column(
-                            children: [
-                              Container(
-                                width: 56,
-                                height: 56,
-                                decoration: const BoxDecoration(
-                                  color: Color(0xFFF3F4F6),
-                                  shape: BoxShape.circle,
-                                ),
-                                child: const Icon(
-                                  Icons.mark_email_read_outlined,
-                                  color: kAuthBlack,
-                                  size: 28,
-                                ),
+    final String title = _complete
+        ? 'Password updated'
+        : _sent
+            ? 'Check your email'
+            : 'Forgot password?';
+    final String subtitle = _complete
+        ? 'Your credentials are refreshed and ready for sign in.'
+        : _sent
+            ? 'Enter the 6-digit code and set a new password.'
+            : 'Enter your email or index number to reset access.';
+
+    return AuthWaveScaffold(
+      distributeVertically: true,
+      topBar: const AuthTopBar(title: 'Account recovery'),
+      bodyContent: FadeTransition(
+        opacity: _fadeIn,
+        child: SlideTransition(
+          position: _slideUp,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              AuthHeader(title: title, subtitle: subtitle),
+              const SizedBox(height: 26),
+              AnimatedSwitcher(
+                duration: const Duration(milliseconds: 260),
+                child: _complete
+                    ? Column(
+                        key: const ValueKey('reset-complete'),
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Center(
+                            child: Container(
+                              width: 68,
+                              height: 68,
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFECFDF5),
+                                shape: BoxShape.circle,
                               ),
-                              const SizedBox(height: 14),
+                              child: const Icon(
+                                Icons.mark_email_read_outlined,
+                                color: Color(0xFF059669),
+                                size: 32,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 18),
+                          const Text(
+                            'Your password has been updated. Sign in with your new credentials.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              color: kAuthTextMuted,
+                              height: 1.45,
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          AuthPrimaryButton(
+                            label: 'Back to Sign In',
+                            icon: Icons.arrow_forward_rounded,
+                            onPressed: () => Navigator.of(context).pop(),
+                          ),
+                        ],
+                      )
+                    : !_sent
+                        ? Column(
+                            key: const ValueKey('reset-request'),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              AuthLabeledField(
+                                label: 'Index Number or Email',
+                                controller: _emailController,
+                                hintText: 'e.g. 5231001 or ama@university.edu',
+                                prefixIcon: Icons.mail_outline_rounded,
+                                keyboardType: TextInputType.emailAddress,
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _submit(),
+                              ),
+                              const SizedBox(height: 22),
+                              AuthPrimaryButton(
+                                label: 'Send Reset Code',
+                                isLoading: _isSending,
+                                onPressed: _submit,
+                                icon: Icons.arrow_forward_rounded,
+                              ),
+                            ],
+                          )
+                        : Column(
+                            key: const ValueKey('reset-verify'),
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
                               const Text(
-                                'Password Updated',
+                                '6-Digit Reset Code',
                                 style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w800,
-                                  color: kAuthTextDark,
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: kAppDeepNavy,
                                 ),
                               ),
                               const SizedBox(height: 8),
-                              const Text(
-                                'Your password has been updated. Sign in with your new password.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  color: kAuthTextMuted,
-                                  height: 1.45,
+                              AuthOtpInput(controller: _codeController),
+                              const SizedBox(height: 16),
+                              AuthLabeledField(
+                                label: 'New Password',
+                                controller: _passwordController,
+                                hintText: 'At least 6 characters',
+                                prefixIcon: Icons.lock_outline_rounded,
+                                obscureText: _obscurePass,
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscurePass
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.visibility_outlined,
+                                    color: kAuthTextMuted,
+                                    size: 19,
+                                  ),
+                                  onPressed: () => setState(
+                                      () => _obscurePass = !_obscurePass),
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              AuthLabeledField(
+                                label: 'Confirm New Password',
+                                controller: _confirmPasswordController,
+                                hintText: 'Enter password again',
+                                prefixIcon: Icons.lock_outline_rounded,
+                                obscureText: _obscureConfirm,
+                                suffixIcon: IconButton(
+                                  icon: Icon(
+                                    _obscureConfirm
+                                        ? Icons.visibility_off_outlined
+                                        : Icons.visibility_outlined,
+                                    color: kAuthTextMuted,
+                                    size: 19,
+                                  ),
+                                  onPressed: () => setState(() =>
+                                      _obscureConfirm = !_obscureConfirm),
                                 ),
                               ),
                               const SizedBox(height: 22),
                               AuthPrimaryButton(
-                                label: 'Back to Sign In',
-                                onPressed: () => Navigator.of(context).pop(),
+                                label: 'Update Password',
+                                isLoading: _isSending,
+                                onPressed: _submit,
+                                icon: Icons.check_rounded,
                               ),
                             ],
-                          )
-                        : !_sent
-                            ? Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  AuthLabeledField(
-                                    label: 'Index Number or University Email',
-                                    controller: _emailController,
-                                    hintText:
-                                        'e.g. 5231001 or ama@university.edu',
-                                    prefixIcon: Icons.mail_outline_rounded,
-                                    keyboardType: TextInputType.emailAddress,
-                                    textInputAction: TextInputAction.done,
-                                    onSubmitted: (_) => _submit(),
-                                  ),
-                                  const SizedBox(height: 20),
-                                  AuthPrimaryButton(
-                                    label: 'Send Reset Instructions',
-                                    isLoading: _isSending,
-                                    onPressed: _submit,
-                                    icon: Icons.arrow_forward_rounded,
-                                  ),
-                                ],
-                              )
-                            : Column(
-                                crossAxisAlignment: CrossAxisAlignment.stretch,
-                                children: [
-                                  const Text(
-                                    'Enter the code sent to your registered email and choose a new password.',
-                                    style: TextStyle(
-                                      color: kAuthTextMuted,
-                                      fontSize: 13,
-                                      height: 1.45,
-                                    ),
-                                  ),
-                                  const SizedBox(height: 18),
-                                  AuthLabeledField(
-                                    label: '6-digit reset code',
-                                    controller: _codeController,
-                                    hintText: '000000',
-                                    prefixIcon: Icons.password_rounded,
-                                    keyboardType: TextInputType.number,
-                                  ),
-                                  const SizedBox(height: 14),
-                                  AuthLabeledField(
-                                    label: 'New password',
-                                    controller: _passwordController,
-                                    hintText: 'At least 6 characters',
-                                    prefixIcon: Icons.lock_outline_rounded,
-                                    obscureText: true,
-                                  ),
-                                  const SizedBox(height: 14),
-                                  AuthLabeledField(
-                                    label: 'Confirm new password',
-                                    controller: _confirmPasswordController,
-                                    hintText: 'Enter the password again',
-                                    prefixIcon: Icons.lock_outline_rounded,
-                                    obscureText: true,
-                                  ),
-                                  const SizedBox(height: 20),
-                                  AuthPrimaryButton(
-                                    label: 'Update Password',
-                                    isLoading: _isSending,
-                                    onPressed: _submit,
-                                    icon: Icons.check_rounded,
-                                  ),
-                                ],
-                              ),
-                  ),
-                  const SizedBox(height: 28),
-                  GestureDetector(
-                    onTap: () => Navigator.of(context).pop(),
-                    child: const Text(
-                      'Back to sign in',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600,
-                        color: kAuthBlack,
-                      ),
-                    ),
-                  ),
-                ],
+                          ),
               ),
-            ),
+            ],
+          ),
+        ),
+      ),
+      footerContent: GestureDetector(
+        onTap: () => Navigator.of(context).pop(),
+        child: const Text(
+          'Back to sign in',
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13.5,
+            fontWeight: FontWeight.w700,
+            color: kAppRoyalBlue,
           ),
         ),
       ),

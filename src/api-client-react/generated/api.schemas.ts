@@ -27,6 +27,7 @@ export const SessionItemStatus = {
   open: 'open',
   closed: 'closed',
   finalized: 'finalized',
+  cancelled: 'cancelled',
 } as const;
 
 export interface SessionItem {
@@ -50,6 +51,10 @@ export interface SessionItem {
   pinMoved?: boolean;
   locationSkipped?: boolean;
   status: SessionItemStatus;
+  /** @nullable */
+  cancelledAt?: string | null;
+  /** @nullable */
+  cancelReason?: string | null;
   rosterCount: number;
   registeredCount?: number;
   faceEnrolledCount?: number;

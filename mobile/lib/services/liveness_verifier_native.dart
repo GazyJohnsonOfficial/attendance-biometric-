@@ -36,6 +36,8 @@ Future<LivenessVerification> verifyLivenessPhoto(
       'turn_head_right' =>
         (face.headEulerAngleY?.abs() ?? 0) >= 15,
       'smile' => (face.smilingProbability ?? 0) >= 0.6,
+      'tilt_up' => (face.headEulerAngleX ?? 0) <= -15,
+      'tilt_down' => (face.headEulerAngleX ?? 0) >= 15,
       _ => true,
     };
 

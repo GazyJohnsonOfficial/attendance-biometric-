@@ -3,10 +3,10 @@ import { MutationCache, QueryClient, QueryClientProvider, useMutation, useQuery,
 import { Route, Switch, Redirect, Link, useLocation, Router as WouterRouter } from 'wouter';
 import { QRCodeSVG } from 'qrcode.react';
 import {
-  Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen, ChevronsUpDown,
+  Activity, Archive, ArchiveRestore, ArrowLeft, ArrowRight, ArrowUpRight, Ban, BarChart3, Bell, BookOpen, ChevronsUpDown,
   CalendarDays, Check, CheckCircle2, Clock3, Copy, Download, Edit3, ExternalLink, Eye, EyeOff, FileSpreadsheet, FileText,
-  GraduationCap, LayoutDashboard, LoaderCircle, LogOut, MapPin, Maximize2, Menu, Minimize2, Moon, Pin, PinOff, Plus, Printer, QrCode, Radio,
-  RotateCcw, Search, Settings, ShieldCheck, Smartphone, Sun, Trash2, UserPlus, Users, X,
+  GraduationCap, LayoutDashboard, LoaderCircle, LogOut, MapPin, Maximize2, Megaphone, Menu, Minimize2, Moon, Pin, PinOff, Plus, Printer, QrCode, Radio,
+  RotateCcw, Search, Send, Settings, ShieldCheck, Smartphone, Sun, Trash2, UserPlus, Users, X,
   AlertTriangle, ClipboardList, RefreshCw,
 } from 'lucide-react';
 import {
@@ -28,7 +28,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover
 import { toast as dispatchToast, useToast } from '@/hooks/use-toast';
 import {
   confirmLecturerPasswordReset, downloadApiFile, lecturerKeys, loginUnified, logoutUnified,
-  requestLecturerPasswordReset, resendTwoFactor, useAcademicTerms, useAllClasses, useAllSessions, useBulkDecideRecords, useCopyClass, useExtendSession,
+  requestLecturerPasswordReset, resendTwoFactor, useAcademicTerms, useAllClasses, useAllSessions, useBulkDecideRecords, useCancelSession, useClassAnnouncements, useCopyClass, useCreateClassAnnouncement, useExtendSession,
   useLearnedAcademic, useLearnedCourses, useLearnedDepartments, useLearnedLocations,
   lecturerRegistrationDepartmentsKey, useLearnedProgrammeRecords, useLecturerNotifications,
   useLecturerProfile, useOpenSession, useRegisterLecturer, useRegistrationDepartments, useReopenSession, useSessionActivity, useSubmitReferenceRequest,
@@ -1787,7 +1787,23 @@ function formatTermRange(startsOn?: string | null, endsOn?: string | null) {
 }
 
 function StatusBadge({ status }: { status: string }) {
-  return <Badge tone={status === 'open' ? 'good' : status === 'finalized' ? 'neutral' : status === 'closed' ? 'warn' : 'neutral'}>{status.replace('_', ' ')}</Badge>;
+  return (
+    <Badge
+      tone={
+        status === 'open'
+          ? 'good'
+          : status === 'cancelled'
+            ? 'bad'
+            : status === 'finalized'
+              ? 'neutral'
+              : status === 'closed'
+                ? 'warn'
+                : 'neutral'
+      }
+    >
+      {status.replace('_', ' ')}
+    </Badge>
+  );
 }
 
 function Dashboard() {
@@ -2697,13 +2713,25 @@ function ClassPage({ classId }: { classId: string }) {
   const learnedCourses = useLearnedCourses();
   const submitRefRequest = useSubmitReferenceRequest();
   const createSession = useCreateSession();
+  const cancelSession = useCancelSession();
+  const classAnnouncements = useClassAnnouncements(classId);
+  const createAnnouncement = useCreateClassAnnouncement();
   const updateClass = useUpdateClass();
   const copyClass = useCopyClass();
   const qc = useQueryClient();
 
-  const [activeTab, setActiveTab] = useState<'roster' | 'identity' | 'sessions' | 'reports'>('roster');
+  const [activeTab, setActiveTab] = useState<'roster' | 'identity' | 'sessions' | 'announcements' | 'reports'>('roster');
   const [reportThreshold, setReportThreshold] = useState(75);
   const [createOpen, setCreateOpen] = useState(false);
+  const [announceOpen, setAnnounceOpen] = useState(false);
+  const [announceTitle, setAnnounceTitle] = useState('');
+  const [announceMessage, setAnnounceMessage] = useState('');
+  const [announceCategory, setAnnounceCategory] = useState<'general' | 'schedule_update' | 'attendance_alert'>('general');
+  const [announceSessionId, setAnnounceSessionId] = useState('');
+  const [announceSendEmail, setAnnounceSendEmail] = useState(true);
+  const [cancelTargetSessionId, setCancelTargetSessionId] = useState<string | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelSendEmail, setCancelSendEmail] = useState(true);
   const [importOpen, setImportOpen] = useState(false);
   const [studentModal, setStudentModal] = useState<{ open: boolean; target?: typeof roster.data extends { rows: Array<infer R> } ? R | null : never }>({ open: false });
   const [removeTarget, setRemoveTarget] = useState<NonNullable<typeof roster.data>['rows'][number] | null>(null);
@@ -3007,9 +3035,19 @@ function ClassPage({ classId }: { classId: string }) {
               </button>
             )}
             {!c.archived && !termHasEnded && (
-              <button className="btn btn-primary whitespace-nowrap shrink-0" onClick={() => setCreateOpen(true)} data-testid="button-start-session">
-                <Plus size={16} /> Start session
-              </button>
+              <>
+                <button
+                  type="button"
+                  className="btn btn-outline whitespace-nowrap shrink-0"
+                  onClick={() => setAnnounceOpen(true)}
+                  data-testid="button-send-announcement"
+                >
+                  <Megaphone size={15} /> Send announcement
+                </button>
+                <button className="btn btn-primary whitespace-nowrap shrink-0" onClick={() => setCreateOpen(true)} data-testid="button-start-session">
+                  <Plus size={16} /> Schedule / start lecture
+                </button>
+              </>
             )}
           </div>
         }
@@ -3038,7 +3076,8 @@ function ClassPage({ classId }: { classId: string }) {
             [
               ['roster', 'Roster'],
               ['identity', 'Identity check'],
-              ['sessions', 'Sessions'],
+              ['sessions', 'Lectures & sessions'],
+              ['announcements', `Announcements${classAnnouncements.data?.length ? ` (${classAnnouncements.data.length})` : ''}`],
               ['reports', 'Reports'],
             ] as const
           ).map(([key, label]) => (
@@ -3233,28 +3272,127 @@ function ClassPage({ classId }: { classId: string }) {
           ) : sessions.data?.length ? (
             <div className="divide-y">
               {sessions.data.map((s) => (
-                <Link href={`/sessions/${s.id}`} key={s.id} data-testid={`link-class-session-${s.id}`} className="block px-5 py-4 hover:bg-muted/30">
-                  <div className="flex items-start justify-between gap-3">
-                    <div>
-                      <div className="font-semibold">{s.topic}</div>
+                <div key={s.id} className="px-5 py-4 hover:bg-muted/30">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <Link href={`/sessions/${s.id}`} data-testid={`link-class-session-${s.id}`} className="min-w-0 flex-1">
+                      <div className="font-semibold hover:text-primary">{s.topic}</div>
                       <div className="mt-1 text-xs text-muted-foreground">
-                        {formatDate(s.startsAt)} · {s.venue}
+                        {formatDate(s.startsAt)} — {formatDate(s.endsAt)} · {s.venue}
                       </div>
+                      {s.status === 'cancelled' && s.cancelReason && (
+                        <div className="mt-1.5 text-xs font-medium text-rose-700">
+                          Cancelled: {s.cancelReason}
+                        </div>
+                      )}
+                    </Link>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {(s.status === 'scheduled' || s.status === 'open') && !c.archived && !termHasEnded && (
+                        <button
+                          type="button"
+                          className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 cursor-pointer"
+                          onClick={() => {
+                            setCancelTargetSessionId(s.id);
+                            setCancelReason('');
+                            setCancelSendEmail(true);
+                          }}
+                          data-testid={`button-cancel-session-${s.id}`}
+                        >
+                          Cancel lecture
+                        </button>
+                      )}
+                      <StatusBadge status={s.status} />
                     </div>
-                    <StatusBadge status={s.status} />
                   </div>
                   <div className="mt-3 flex items-center justify-between text-xs tabular-nums">
                     <span className="text-muted-foreground">
-                      {s.checkedInCount} of {s.rosterCount} checked in
+                      {s.status === 'cancelled'
+                        ? 'Does not count toward required sessions'
+                        : `${s.checkedInCount} of ${s.rosterCount} checked in`}
                     </span>
                     {s.reviewCount > 0 && <Badge tone="warn">{s.reviewCount} review</Badge>}
                   </div>
-                </Link>
+                </div>
               ))}
             </div>
           ) : (
             <div className="p-5">
-              <EmptyState title="No sessions yet" body="Start an attendance session when your class is ready." />
+              <EmptyState title="No sessions yet" body="Schedule or start an attendance lecture when your class is ready." />
+            </div>
+          )}
+        </section>
+      )}
+
+      {activeTab === 'announcements' && (
+        <section className="surface mt-5 overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b px-5 py-4">
+            <div>
+              <div className="eyebrow">Student messaging</div>
+              <h2 className="mt-1 font-bold">Course announcements & lecture alerts</h2>
+            </div>
+            {!c.archived && !termHasEnded && (
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setAnnounceOpen(true)}
+                data-testid="button-tab-send-announcement"
+              >
+                <Send size={15} /> Send announcement
+              </button>
+            )}
+          </div>
+          {classAnnouncements.isLoading ? (
+            <div className="p-5"><LoadingBlock rows={3} /></div>
+          ) : classAnnouncements.isError ? (
+            <div className="p-5"><ErrorState retry={() => classAnnouncements.refetch()} /></div>
+          ) : classAnnouncements.data?.length ? (
+            <div className="divide-y">
+              {classAnnouncements.data.map((item) => (
+                <div key={item.id} className="px-5 py-4">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold">{item.title}</span>
+                        <Badge
+                          tone={
+                            item.category === 'cancelled'
+                              ? 'bad'
+                              : item.category === 'attendance_open' || item.category === 'attendance_alert'
+                                ? 'warn'
+                                : 'neutral'
+                          }
+                        >
+                          {item.category.replace('_', ' ')}
+                        </Badge>
+                      </div>
+                      <p className="mt-1.5 whitespace-pre-wrap text-sm leading-relaxed text-muted-foreground">
+                        {item.message}
+                      </p>
+                      {item.sessionTopic && (
+                        <div className="mt-2 inline-flex items-center gap-1.5 rounded-md border bg-muted/40 px-2.5 py-1 text-xs text-foreground">
+                          <CalendarDays size={13} className="text-primary" />
+                          Linked lecture: {item.sessionTopic}
+                          {item.sessionStartsAt ? ` (${formatDate(item.sessionStartsAt)})` : ''}
+                        </div>
+                      )}
+                    </div>
+                    <div className="text-right text-xs text-muted-foreground">
+                      <div>{formatDate(item.createdAt)}</div>
+                      <div className="mt-1">
+                        {item.sendEmail
+                          ? `In-app + Email (${item.sentEmailCount} sent)`
+                          : 'In-app notice only'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="p-5">
+              <EmptyState
+                title="No announcements yet"
+                body="Send a message to notify students on this course via both in-app notifications and email."
+              />
             </div>
           )}
         </section>
@@ -3274,7 +3412,7 @@ function ClassPage({ classId }: { classId: string }) {
       )}
 
       {createOpen && (
-        <Modal title="Start an attendance session" close={() => setCreateOpen(false)}>
+        <Modal title="Schedule or start a lecture session" close={() => setCreateOpen(false)}>
           <form onSubmit={newSession} className="space-y-4">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-muted/30 px-3.5 py-2.5 text-xs tabular-nums">
               <span>
@@ -3619,6 +3757,208 @@ function ClassPage({ classId }: { classId: string }) {
           onClose={() => setRemoveTarget(null)}
         />
       )}
+
+      {announceOpen && (
+        <Modal title={`Send announcement · ${c.courseCode}`} close={() => setAnnounceOpen(false)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createAnnouncement.mutate(
+                {
+                  classId,
+                  title: announceTitle,
+                  message: announceMessage,
+                  category: announceCategory,
+                  sessionId: announceSessionId || null,
+                  sendEmail: announceSendEmail,
+                },
+                {
+                  onSuccess: (res) => {
+                    qc.invalidateQueries({ queryKey: ['lecturer', 'class-announcements', classId] });
+                    setAnnounceOpen(false);
+                    setAnnounceTitle('');
+                    setAnnounceMessage('');
+                    setAnnounceSessionId('');
+                    toast({
+                      title: 'Announcement sent to course students',
+                      description: announceSendEmail
+                        ? `Delivered in-app and via email (${res.sentEmailCount} emailed).`
+                        : 'Delivered to student in-app notifications.',
+                    });
+                  },
+                },
+              );
+            }}
+            className="space-y-4"
+          >
+            <label className="block text-xs font-semibold">
+              Headline
+              <input
+                className="field mt-1.5"
+                name="title"
+                value={announceTitle}
+                onChange={(e) => setAnnounceTitle(e.target.value)}
+                placeholder="e.g. Room moved to Auditorium B or Bring lab manual"
+                minLength={2}
+                maxLength={160}
+                required
+                data-testid="input-announcement-title"
+              />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-semibold">
+                Category
+                <select
+                  className="field mt-1.5"
+                  value={announceCategory}
+                  onChange={(e) =>
+                    setAnnounceCategory(e.target.value as 'general' | 'schedule_update' | 'attendance_alert')
+                  }
+                  data-testid="select-announcement-category"
+                >
+                  <option value="general">General announcement</option>
+                  <option value="schedule_update">Schedule / venue update</option>
+                  <option value="attendance_alert">Attendance alert</option>
+                </select>
+              </label>
+              <label className="block text-xs font-semibold">
+                Link to a lecture session (optional)
+                <select
+                  className="field mt-1.5"
+                  value={announceSessionId}
+                  onChange={(e) => setAnnounceSessionId(e.target.value)}
+                  data-testid="select-announcement-session"
+                >
+                  <option value="">General course message</option>
+                  {(sessions.data ?? []).map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {item.topic} ({item.status})
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label className="block text-xs font-semibold">
+              Message to students
+              <textarea
+                className="field mt-1.5 min-h-28"
+                value={announceMessage}
+                onChange={(e) => setAnnounceMessage(e.target.value)}
+                placeholder="Write clearly for all enrolled students on this course..."
+                minLength={3}
+                maxLength={2000}
+                required
+                data-testid="input-announcement-message"
+              />
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border bg-muted/35 p-3 text-xs">
+              <input
+                type="checkbox"
+                checked={announceSendEmail}
+                onChange={(e) => setAnnounceSendEmail(e.target.checked)}
+                className="mt-0.5 accent-primary"
+                data-testid="checkbox-announcement-email"
+              />
+              <span>
+                <b>Also send email to enrolled students</b>
+                <span className="mt-1 block text-muted-foreground">
+                  Students always receive an in-app notification; keep this checked to email their university inbox too.
+                </span>
+              </span>
+            </label>
+            {createAnnouncement.isError && <InlineError text="Could not send course announcement." />}
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-outline" onClick={() => setAnnounceOpen(false)}>Cancel</button>
+              <button
+                type="submit"
+                disabled={createAnnouncement.isPending}
+                className="btn btn-primary"
+                data-testid="button-confirm-send-announcement"
+              >
+                {createAnnouncement.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <Send size={15} />}
+                Send message
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {cancelTargetSessionId && (
+        <Modal title="Cancel scheduled lecture" close={() => setCancelTargetSessionId(null)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              cancelSession.mutate(
+                {
+                  sessionId: cancelTargetSessionId,
+                  reason: cancelReason,
+                  notifyStudents: true,
+                  sendEmail: cancelSendEmail,
+                },
+                {
+                  onSuccess: () => {
+                    qc.invalidateQueries({ queryKey: getListClassSessionsQueryKey(classId) });
+                    qc.invalidateQueries({ queryKey: getGetAttendanceOverviewQueryKey() });
+                    qc.invalidateQueries({ queryKey: lecturerKeys.allSessions });
+                    qc.invalidateQueries({ queryKey: ['lecturer', 'class-announcements', classId] });
+                    setCancelTargetSessionId(null);
+                    setCancelReason('');
+                    toast({
+                      title: 'Lecture cancelled',
+                      description: 'Students on this course have been notified and the lecture is excluded from attendance percentage.',
+                    });
+                  },
+                },
+              );
+            }}
+            className="space-y-4"
+          >
+            <p className="text-xs leading-5 text-muted-foreground">
+              Cancelling marks this lecture as cancelled and removes it from attendance requirement calculations. Enrolled students see the cancellation reason in-app.
+            </p>
+            <label className="block text-xs font-semibold">
+              Reason for cancellation
+              <textarea
+                className="field mt-1.5 min-h-24"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="e.g. Faculty seminar conflict; makeup session will be scheduled on Thursday."
+                minLength={3}
+                maxLength={500}
+                required
+                data-testid="input-cancel-lecture-reason"
+              />
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border bg-muted/35 p-3 text-xs">
+              <input
+                type="checkbox"
+                checked={cancelSendEmail}
+                onChange={(e) => setCancelSendEmail(e.target.checked)}
+                className="mt-0.5 accent-primary"
+              />
+              <span>
+                <b>Send cancellation email & push notice</b>
+                <span className="mt-1 block text-muted-foreground">
+                  Posts a cancellation notice in-app and emails all enrolled students immediately.
+                </span>
+              </span>
+            </label>
+            {cancelSession.isError && <InlineError text="Could not cancel this lecture session." />}
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-outline" onClick={() => setCancelTargetSessionId(null)}>Keep lecture</button>
+              <button
+                type="submit"
+                disabled={cancelSession.isPending}
+                className="btn bg-rose-600 text-white hover:bg-rose-700"
+                data-testid="button-confirm-cancel-lecture"
+              >
+                {cancelSession.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <Ban size={15} />}
+                Cancel lecture
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
     </Shell>
   );
 }
@@ -3653,6 +3993,8 @@ function SessionPage({ sessionId }: { sessionId: string }) {
   const extendSession = useExtendSession();
   const closeSession = useCloseSession();
   const reopenSession = useReopenSession();
+  const cancelSession = useCancelSession();
+  const createAnnouncement = useCreateClassAnnouncement();
   const finalize = useFinalizeSession();
   const manual = useCreateManualMark();
   const decide = useDecideAttendanceRecord();
@@ -3664,6 +4006,14 @@ function SessionPage({ sessionId }: { sessionId: string }) {
   const [confirmFinalize, setConfirmFinalize] = useState(false);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [reopenReason, setReopenReason] = useState('');
+  const [cancelOpen, setCancelOpen] = useState(false);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancelSendEmail, setCancelSendEmail] = useState(true);
+  const [notifyOpen, setNotifyOpen] = useState(false);
+  const [notifyTitle, setNotifyTitle] = useState('');
+  const [notifyMessage, setNotifyMessage] = useState('');
+  const [notifyCategory, setNotifyCategory] = useState<'general' | 'schedule_update' | 'attendance_alert'>('attendance_alert');
+  const [notifySendEmail, setNotifySendEmail] = useState(true);
   const [projectorFullscreen, setProjectorFullscreen] = useState(false);
   const [projectorPinned, setProjectorPinned] = useState(false);
   const [qrMode, setQrMode] = useState<'url' | 'payload'>('payload');
@@ -3964,6 +4314,34 @@ function SessionPage({ sessionId }: { sessionId: string }) {
                 Finalize session <Check size={15} />
               </button>
             )}
+            {(s.status === 'scheduled' || s.status === 'open') && (
+              <button
+                type="button"
+                className="btn border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100"
+                onClick={() => {
+                  setCancelReason('');
+                  setCancelSendEmail(true);
+                  setCancelOpen(true);
+                }}
+                data-testid="button-cancel-session"
+              >
+                <Ban size={15} /> Cancel lecture
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-outline"
+              onClick={() => {
+                setNotifyTitle('');
+                setNotifyMessage('');
+                setNotifyCategory(s.status === 'open' ? 'attendance_alert' : 'schedule_update');
+                setNotifySendEmail(true);
+                setNotifyOpen(true);
+              }}
+              data-testid="button-notify-class"
+            >
+              <Megaphone size={15} /> Notify class
+            </button>
             {(s.status === 'closed' || s.status === 'finalized') && (
               <button
                 type="button"
@@ -3978,6 +4356,13 @@ function SessionPage({ sessionId }: { sessionId: string }) {
           </div>
         }
       />
+
+      {s.status === 'cancelled' && (
+        <div className="surface mb-5 border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-900" role="status">
+          <strong>This lecture was cancelled.</strong>{' '}
+          {s.cancelReason ? `Reason: ${s.cancelReason}` : 'Enrolled students have been notified.'}
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
@@ -4826,6 +5211,177 @@ function SessionPage({ sessionId }: { sessionId: string }) {
               <button type="button" className="btn btn-outline" onClick={() => setReopenOpen(false)}>Cancel</button>
               <button type="submit" disabled={reopenSession.isPending} className="btn btn-primary" data-testid="button-confirm-reopen">
                 {reopenSession.isPending ? 'Reopening…' : 'Reopen session'}
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {cancelOpen && (
+        <Modal title="Cancel lecture session" close={() => setCancelOpen(false)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              cancelSession.mutate(
+                {
+                  sessionId,
+                  reason: cancelReason,
+                  notifyStudents: true,
+                  sendEmail: cancelSendEmail,
+                },
+                {
+                  onSuccess: () => {
+                    refresh();
+                    qc.invalidateQueries({ queryKey: getListClassSessionsQueryKey(s.classId) });
+                    qc.invalidateQueries({ queryKey: ['lecturer', 'class-announcements', s.classId] });
+                    setCancelOpen(false);
+                    toast({
+                      title: 'Lecture cancelled',
+                      description: 'Students have been notified and the lecture is excluded from attendance percentage.',
+                    });
+                  },
+                },
+              );
+            }}
+            className="space-y-4"
+          >
+            <p className="text-xs leading-5 text-muted-foreground">
+              Cancelling stops check-in and notifies all students enrolled in this course. Cancelled sessions do not penalize student attendance percentages.
+            </p>
+            <label className="block text-xs font-semibold">
+              Reason for cancellation
+              <textarea
+                className="field mt-1.5 min-h-24"
+                value={cancelReason}
+                onChange={(e) => setCancelReason(e.target.value)}
+                placeholder="e.g. Lecturer illness or venue conflict; makeup date TBA."
+                minLength={3}
+                maxLength={500}
+                required
+                data-testid="input-session-cancel-reason"
+              />
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border bg-muted/35 p-3 text-xs">
+              <input
+                type="checkbox"
+                checked={cancelSendEmail}
+                onChange={(e) => setCancelSendEmail(e.target.checked)}
+                className="mt-0.5 accent-primary"
+              />
+              <span>
+                <b>Send cancellation email & push notice</b>
+                <span className="mt-1 block text-muted-foreground">
+                  Notifies enrolled students in the app and sends email alerts.
+                </span>
+              </span>
+            </label>
+            {cancelSession.isError && <InlineError text="Could not cancel this lecture." />}
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-outline" onClick={() => setCancelOpen(false)}>Keep lecture</button>
+              <button
+                type="submit"
+                disabled={cancelSession.isPending}
+                className="btn bg-rose-600 text-white hover:bg-rose-700"
+                data-testid="button-confirm-session-cancel"
+              >
+                {cancelSession.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <Ban size={15} />}
+                Cancel lecture
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {notifyOpen && (
+        <Modal title="Notify students about this lecture" close={() => setNotifyOpen(false)}>
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              createAnnouncement.mutate(
+                {
+                  classId: s.classId,
+                  title: notifyTitle,
+                  message: notifyMessage,
+                  category: notifyCategory,
+                  sessionId: s.id,
+                  sendEmail: notifySendEmail,
+                },
+                {
+                  onSuccess: (res) => {
+                    qc.invalidateQueries({ queryKey: ['lecturer', 'class-announcements', s.classId] });
+                    setNotifyOpen(false);
+                    toast({
+                      title: 'Students notified',
+                      description: notifySendEmail
+                        ? `Linked to this session · in-app + ${res.sentEmailCount} email(s) sent.`
+                        : 'Linked to this session · delivered in-app.',
+                    });
+                  },
+                },
+              );
+            }}
+            className="space-y-4"
+          >
+            <label className="block text-xs font-semibold">
+              Headline
+              <input
+                className="field mt-1.5"
+                name="notifyTitle"
+                value={notifyTitle}
+                onChange={(e) => setNotifyTitle(e.target.value)}
+                placeholder={`e.g. Check-in open in ${s.venue} or Bring calculator`}
+                minLength={2}
+                maxLength={160}
+                required
+                data-testid="input-session-notify-title"
+              />
+            </label>
+            <label className="block text-xs font-semibold">
+              Alert category
+              <select
+                className="field mt-1.5"
+                value={notifyCategory}
+                onChange={(e) =>
+                  setNotifyCategory(e.target.value as 'general' | 'schedule_update' | 'attendance_alert')
+                }
+              >
+                <option value="attendance_alert">Attendance alert</option>
+                <option value="schedule_update">Schedule / venue update</option>
+                <option value="general">General note</option>
+              </select>
+            </label>
+            <label className="block text-xs font-semibold">
+              Message
+              <textarea
+                className="field mt-1.5 min-h-24"
+                value={notifyMessage}
+                onChange={(e) => setNotifyMessage(e.target.value)}
+                placeholder="Write a clear update linked to this lecture..."
+                minLength={3}
+                maxLength={2000}
+                required
+              />
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border bg-muted/35 p-3 text-xs">
+              <input
+                type="checkbox"
+                checked={notifySendEmail}
+                onChange={(e) => setNotifySendEmail(e.target.checked)}
+                className="mt-0.5 accent-primary"
+              />
+              <span>
+                <b>Also send email to enrolled students</b>
+                <span className="mt-1 block text-muted-foreground">
+                  Students can tap this announcement in the app to jump straight to check-in or course details.
+                </span>
+              </span>
+            </label>
+            {createAnnouncement.isError && <InlineError text="Could not send lecture notification." />}
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-outline" onClick={() => setNotifyOpen(false)}>Cancel</button>
+              <button type="submit" disabled={createAnnouncement.isPending} className="btn btn-primary">
+                {createAnnouncement.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <Send size={15} />}
+                Send alert
               </button>
             </div>
           </form>

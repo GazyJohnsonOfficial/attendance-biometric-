@@ -94,7 +94,7 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
   String get _timeString {
     final h = _now.hour.toString().padLeft(2, '0');
     final m = _now.minute.toString().padLeft(2, '0');
-    return '$h.$m';
+    return '$h:$m';
   }
 
   String _formatDate(DateTime d) {
@@ -113,27 +113,13 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
       'Nov',
       'Dec'
     ];
-    return '${days[d.weekday - 1]}, ${d.day} ${months[d.month - 1]}';
+    final local = d.toLocal();
+    return '${days[local.weekday - 1]}, ${local.day} ${months[local.month - 1]}';
   }
 
   String _formatTime(DateTime d) {
     final local = d.toLocal();
     return '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
-  }
-
-  String _statusLabel(String status) {
-    switch (status) {
-      case 'present':
-        return 'Present';
-      case 'late':
-        return 'Late';
-      case 'absent':
-        return 'Absent';
-      case 'excused':
-        return 'Excused';
-      default:
-        return 'In review';
-    }
   }
 
   void _showIdentityConfirmation() {
@@ -153,11 +139,11 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
       context: context,
       backgroundColor: kAppCardWhite,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
       ),
       builder: (ctx) => SafeArea(
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 16, 24, 24),
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -167,7 +153,7 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: const Color(0xFFE5E7EB),
+                    color: const Color(0xFFE2E8F0),
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
@@ -176,14 +162,14 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
               Row(
                 children: [
                   Container(
-                    width: 44,
-                    height: 44,
-                    decoration: const BoxDecoration(
-                      color: kAppBlackHalo,
-                      shape: BoxShape.circle,
+                    width: 46,
+                    height: 46,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEFF6FF),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                     child: const Icon(Icons.verified_user_outlined,
-                        color: kAppBlack, size: 22),
+                        color: kAppRoyalBlue, size: 22),
                   ),
                   const SizedBox(width: 14),
                   Expanded(
@@ -193,17 +179,19 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                         const Text(
                           'Confirm Identity',
                           style: TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                              color: kAppTextDark),
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: kAppDeepNavy,
+                          ),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           'Marking attendance as $displayName, ${widget.studentIndex}',
                           style: const TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w600,
-                              color: kAppTextDark),
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: kAppTextDark,
+                          ),
                         ),
                       ],
                     ),
@@ -214,8 +202,9 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
               Container(
                 padding: const EdgeInsets.all(14),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF9FAFB),
-                  borderRadius: BorderRadius.circular(14),
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
                 ),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -223,16 +212,19 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                     Text(
                       '${widget.enrolledClass.courseCode} · ${widget.enrolledClass.courseTitle}',
                       style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: kAppTextDark),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: kAppDeepNavy,
+                      ),
                     ),
                     if (session != null) ...[
                       const SizedBox(height: 4),
                       Text(
                         '${session.venue} · Session ${session.id}',
-                        style:
-                            const TextStyle(fontSize: 12, color: kAppTextMuted),
+                        style: const TextStyle(
+                          fontSize: 12,
+                          color: kAppTextMuted,
+                        ),
                       ),
                     ],
                   ],
@@ -245,23 +237,26 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                   _proceedToLiveness();
                 },
                 style: ElevatedButton.styleFrom(
-                  backgroundColor: kAppBlack,
+                  backgroundColor: kAppDeepNavy,
                   foregroundColor: Colors.white,
                   elevation: 0,
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(28)),
                 ),
-                child: const Text('Continue',
-                    style:
-                        TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+                child: const Text(
+                  'Continue',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                ),
               ),
               const SizedBox(height: 8),
               TextButton(
                 onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel',
-                    style: TextStyle(
-                        color: kAppTextMuted, fontWeight: FontWeight.w600)),
+                child: const Text(
+                  'Cancel',
+                  style: TextStyle(
+                      color: kAppTextMuted, fontWeight: FontWeight.w600),
+                ),
               ),
             ],
           ),
@@ -345,6 +340,14 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final session = widget.enrolledClass.activeSession;
+    final closesLabel = session != null
+        ? '${session.closesAt.hour.toString().padLeft(2, '0')}:${session.closesAt.minute.toString().padLeft(2, '0')}'
+        : '--';
+    final sessionShort = session != null && session.id.isNotEmpty
+        ? (session.id.length > 8 ? session.id.substring(0, 8) : session.id)
+        : '--';
+
     return Scaffold(
       backgroundColor: kAppBg,
       extendBody: true,
@@ -352,7 +355,7 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(20, 12, 20, 110),
           children: [
-            // ── Top Bar (Exact Match Image 2) ─────────────────────────────
+            // Top Bar
             Row(
               children: [
                 GestureDetector(
@@ -371,157 +374,208 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                 ),
                 const Expanded(
                   child: Text(
-                    'Attendance',
+                    'Class Check-In',
                     textAlign: TextAlign.center,
                     style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 17,
-                        color: kAppTextDark),
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                      color: kAppDeepNavy,
+                      letterSpacing: -0.3,
+                    ),
                   ),
                 ),
-                Container(
-                  width: 44,
-                  height: 44,
-                  decoration: const BoxDecoration(
-                    color: kAppCardWhite,
-                    shape: BoxShape.circle,
-                    boxShadow: kCardShadow,
+                GestureDetector(
+                  onTap: () => showAppPopup(
+                    context,
+                    type: AppPopupType.info,
+                    title: 'How Check-In Works',
+                    message:
+                        'Scan the rotating projector QR code or type the 6-character code, confirm your identity, and complete the liveness camera prompt.',
                   ),
-                  child: const Icon(Icons.more_horiz,
-                      size: 20, color: kAppTextDark),
+                  child: Container(
+                    width: 44,
+                    height: 44,
+                    decoration: const BoxDecoration(
+                      color: kAppCardWhite,
+                      shape: BoxShape.circle,
+                      boxShadow: kCardShadow,
+                    ),
+                    child: const Icon(Icons.help_outline_rounded,
+                        size: 20, color: kAppDeepNavy),
+                  ),
                 ),
               ],
             ),
 
-            const SizedBox(height: 26),
+            const SizedBox(height: 18),
 
-            // ── Big Circular Clock-In Button with Halo (Exact Match Image 2)
-            Center(
-              child: GestureDetector(
-                onTap: _isLoading
-                    ? null
-                    : () {
-                        if (_codeController.text.trim().isEmpty) {
-                          _openQrScanner();
-                        } else {
-                          _showIdentityConfirmation();
-                        }
-                      },
-                child: Container(
-                  width: 180,
-                  height: 180,
-                  padding: const EdgeInsets.all(12),
-                  decoration: const BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: kAppBlackHalo,
-                  ),
-                  child: Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: const RadialGradient(
-                        center: Alignment(-0.2, -0.3),
-                        radius: 1.0,
-                        colors: [
-                          Color(0xFF374151),
-                          Color(0xFF1F2937),
-                          kAppBlack
-                        ],
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: Colors.black.withValues(alpha: 0.35),
-                          blurRadius: 28,
-                          offset: const Offset(0, 10),
-                        ),
-                      ],
-                    ),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        if (_isLoading)
-                          const SizedBox(
-                            width: 32,
-                            height: 32,
-                            child: CircularProgressIndicator(
-                                color: Colors.white, strokeWidth: 2.5),
-                          )
-                        else
-                          const Icon(Icons.touch_app_outlined,
-                              color: Colors.white, size: 44),
-                        const SizedBox(height: 8),
-                        const Text(
-                          'Check In',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontWeight: FontWeight.w700,
-                              fontSize: 16),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-
-            const SizedBox(height: 20),
-
-            // ── Live Time Display + Office Subtitle (Exact Match Image 2) ──
-            Center(
-              child: Text(
-                _timeString,
-                style: const TextStyle(
-                  fontSize: 34,
-                  fontWeight: FontWeight.w800,
-                  color: kAppTextDark,
-                  letterSpacing: 0.5,
-                ),
-              ),
-            ),
-            const SizedBox(height: 4),
-            const Center(
-              child: Text(
-                'GPS confirms you are within the lecture hall geofence',
-                style: TextStyle(fontSize: 12.5, color: kAppTextMuted),
-              ),
-            ),
-
-            const SizedBox(height: 22),
-
-            // ── 4-Column Session Details Card ─────────────────────────────
+            // Deep-Navy Session Hero Card
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [kAppDeepNavy, Color(0xFF172554)],
+                ),
+                borderRadius: BorderRadius.circular(28),
+                boxShadow: [
+                  BoxShadow(
+                    color: kAppDeepNavy.withValues(alpha: 0.24),
+                    blurRadius: 26,
+                    offset: const Offset(0, 12),
+                  ),
+                ],
+              ),
+              child: Column(
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Text(
+                          widget.enrolledClass.courseCode,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        _timeString,
+                        style: const TextStyle(
+                          color: kAppRollcallOrange,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+
+                  // Circular Check-In Action Button
+                  GestureDetector(
+                    onTap: _isLoading
+                        ? null
+                        : () {
+                            if (_codeController.text.trim().isEmpty) {
+                              _openQrScanner();
+                            } else {
+                              _showIdentityConfirmation();
+                            }
+                          },
+                    child: Container(
+                      width: 154,
+                      height: 154,
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: kAppRoyalBlue.withValues(alpha: 0.25),
+                      ),
+                      child: Container(
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          gradient: const LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [kAppRoyalBlue, Color(0xFF1D4ED8)],
+                          ),
+                          boxShadow: [
+                            BoxShadow(
+                              color: kAppRoyalBlue.withValues(alpha: 0.45),
+                              blurRadius: 22,
+                              offset: const Offset(0, 8),
+                            ),
+                          ],
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            if (_isLoading)
+                              const SizedBox(
+                                width: 30,
+                                height: 30,
+                                child: CircularProgressIndicator(
+                                    color: Colors.white, strokeWidth: 2.5),
+                              )
+                            else
+                              Icon(
+                                _codeController.text.trim().isEmpty
+                                    ? Icons.qr_code_scanner_rounded
+                                    : Icons.touch_app_outlined,
+                                color: Colors.white,
+                                size: 40,
+                              ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _codeController.text.trim().isEmpty
+                                  ? 'Scan QR'
+                                  : 'Check In',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+
+                  const SizedBox(height: 14),
+                  Text(
+                    widget.enrolledClass.courseTitle,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'GPS confirms lecture hall geofence during check-in',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Colors.white.withValues(alpha: 0.72),
+                      fontSize: 11.5,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            const SizedBox(height: 14),
+
+            // Session Details Strip
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
               decoration: BoxDecoration(
                 color: kAppCardWhite,
                 borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
                 boxShadow: kCardShadow,
               ),
-              child: Builder(
-                builder: (_) {
-                  final session = widget.enrolledClass.activeSession;
-                  final closesLabel = session != null
-                      ? '${session.closesAt.hour.toString().padLeft(2, '0')}:${session.closesAt.minute.toString().padLeft(2, '0')}'
-                      : '--';
-                  final sessionShort = session != null && session.id.isNotEmpty
-                      ? (session.id.length > 8
-                          ? session.id.substring(0, 8)
-                          : session.id)
-                      : '--';
-                  return Row(
-                    children: [
-                      _AttendStatCol(
-                          label: 'Course',
-                          value: widget.enrolledClass.courseCode),
-                      _AttendStatCol(
-                          label: 'Room', value: session?.venue ?? '--'),
-                      _AttendStatCol(label: 'Closes', value: closesLabel),
-                      _AttendStatCol(label: 'Session', value: sessionShort),
-                    ],
-                  );
-                },
+              child: Row(
+                children: [
+                  _AttendStatCol(
+                      label: 'Room', value: session?.venue ?? '--'),
+                  _AttendStatCol(label: 'Closes', value: closesLabel),
+                  _AttendStatCol(label: 'Session', value: sessionShort),
+                ],
               ),
             ),
 
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
 
             if (_errorMessage != null) ...[
               AppErrorState(
@@ -530,15 +584,16 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                 actionLabel: 'Got it',
                 onAction: () => setState(() => _errorMessage = null),
               ),
-              const SizedBox(height: 14),
+              const SizedBox(height: 16),
             ],
 
-            // ── Session Code Input Card ───────────────────────────────────
+            // Session Code Input Card
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
                 color: kAppCardWhite,
-                borderRadius: BorderRadius.circular(20),
+                borderRadius: BorderRadius.circular(22),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
                 boxShadow: kCardShadow,
               ),
               child: Column(
@@ -548,11 +603,12 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                     children: [
                       const Expanded(
                         child: Text(
-                          'Session Code',
+                          'Or Enter Projector Code',
                           style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 14,
-                              color: kAppTextDark),
+                            fontWeight: FontWeight.w700,
+                            fontSize: 14,
+                            color: kAppDeepNavy,
+                          ),
                         ),
                       ),
                       GestureDetector(
@@ -561,27 +617,30 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 12, vertical: 6),
                           decoration: BoxDecoration(
-                            color: const Color(0xFFF1F3F6),
+                            color: const Color(0xFFEFF6FF),
                             borderRadius: BorderRadius.circular(20),
                           ),
                           child: const Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(Icons.qr_code_scanner,
-                                  size: 14, color: kAppBlack),
-                              SizedBox(width: 4),
-                              Text('Scan QR',
-                                  style: TextStyle(
-                                      fontSize: 11.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: kAppBlack)),
+                                  size: 14, color: kAppRoyalBlue),
+                              SizedBox(width: 5),
+                              Text(
+                                'Scan QR',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: kAppRoyalBlue,
+                                ),
+                              ),
                             ],
                           ),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 12),
                   TextField(
                     controller: _codeController,
                     textAlign: TextAlign.center,
@@ -591,47 +650,82 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                     onChanged: (value) {
                       if (value.isNotEmpty && _qrPayload != null) {
                         setState(() => _qrPayload = null);
+                      } else {
+                        setState(() {});
                       }
                     },
                     style: const TextStyle(
                       fontSize: 20,
                       letterSpacing: 6,
-                      fontWeight: FontWeight.bold,
-                      color: kAppTextDark,
+                      fontWeight: FontWeight.w800,
+                      color: kAppDeepNavy,
                     ),
                     decoration: InputDecoration(
-                      hintText: 'Enter 6-character code',
+                      hintText: '6-CHAR CODE',
                       hintStyle: const TextStyle(
-                          color: Color(0xFFD1D5DB), letterSpacing: 4),
+                        color: Color(0xFFCBD5E1),
+                        letterSpacing: 4,
+                        fontSize: 16,
+                      ),
                       filled: true,
-                      fillColor: const Color(0xFFF9FAFB),
-                      contentPadding: const EdgeInsets.symmetric(vertical: 12),
+                      fillColor: const Color(0xFFF8FAFC),
+                      contentPadding: const EdgeInsets.symmetric(vertical: 14),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
-                        borderSide: BorderSide.none,
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
                       ),
                       focusedBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(14),
                         borderSide:
-                            const BorderSide(color: kAppBlack, width: 1.5),
+                            const BorderSide(color: kAppRoyalBlue, width: 1.5),
                       ),
                     ),
                   ),
+                  if (_codeController.text.trim().isNotEmpty) ...[
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 48,
+                      child: ElevatedButton(
+                        onPressed: _isLoading ? null : _showIdentityConfirmation,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: kAppDeepNavy,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(24),
+                          ),
+                        ),
+                        child: const Text(
+                          'Continue with Code',
+                          style: TextStyle(
+                            fontSize: 14.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
 
-            const SizedBox(height: 24),
+            const SizedBox(height: 22),
 
-            // ── Attendance Log Section (Exact Match Image 2) ───────────────
+            // Recent Attendance Section
             Row(
               children: [
                 const Text(
-                  'Attendance Log',
+                  'Recent Check-Ins',
                   style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w700,
-                      color: kAppTextDark),
+                    fontSize: 16.5,
+                    fontWeight: FontWeight.w800,
+                    color: kAppDeepNavy,
+                  ),
                 ),
                 const Spacer(),
                 PopupMenuButton<String>(
@@ -650,16 +744,19 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                     decoration: BoxDecoration(
                       color: kAppCardWhite,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFFE5E7EB)),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Text(_recordPeriod,
-                            style: const TextStyle(
-                                fontSize: 12,
-                                color: Color(0xFF374151),
-                                fontWeight: FontWeight.w500)),
+                        Text(
+                          _recordPeriod,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            color: kAppDeepNavy,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
                         const SizedBox(width: 4),
                         const Icon(Icons.keyboard_arrow_down,
                             size: 16, color: kAppTextMuted),
@@ -671,48 +768,6 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
             ),
             const SizedBox(height: 12),
 
-            // Grey Table Header (Exact Match Image 2)
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 11),
-              decoration: BoxDecoration(
-                color: kAppTableHeader,
-                borderRadius: BorderRadius.circular(10),
-              ),
-              child: const Row(
-                children: [
-                  Expanded(
-                      flex: 3,
-                      child: Text('Date',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600))),
-                  Expanded(
-                      flex: 2,
-                      child: Text('Check-In',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600))),
-                  Expanded(
-                      flex: 2,
-                      child: Text('Status',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600))),
-                  Expanded(
-                      flex: 2,
-                      child: Text('Duration',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600),
-                          textAlign: TextAlign.right)),
-                ],
-              ),
-            ),
-
             if (_historyError != null)
               AppErrorState(
                 title: 'Recent attendance could not load',
@@ -721,90 +776,100 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                 onAction: _loadLogs,
               )
             else if (_filteredRecords.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 24),
-                child: Center(
-                  child: Text('No attendance records for this period',
-                      style: TextStyle(fontSize: 13, color: kAppTextMuted)),
+              Container(
+                padding: const EdgeInsets.all(22),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                ),
+                child: const Center(
+                  child: Text(
+                    'No attendance records for this period',
+                    style: TextStyle(fontSize: 13, color: kAppTextMuted),
+                  ),
                 ),
               )
             else
-              Container(
-                margin: const EdgeInsets.only(top: 4),
-                decoration: BoxDecoration(
-                  color: kAppCardWhite,
-                  borderRadius: BorderRadius.circular(12),
-                  boxShadow: kCardShadow,
-                ),
-                child: Column(
-                  children: _filteredRecords.take(6).map((r) {
-                    final isPresent = r.status == 'present';
-                    final markedAt = r.markedAt ?? r.date;
-                    return Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 16, vertical: 13),
-                      decoration: const BoxDecoration(
-                        border: Border(
-                            bottom: BorderSide(color: Color(0xFFF3F4F6))),
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: Text(
-                              _formatDate(r.date),
+              for (final r in _filteredRecords.take(5))
+                Container(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                    boxShadow: kCardShadow,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              r.courseCode,
                               style: const TextStyle(
-                                  fontSize: 12.5,
-                                  fontWeight: FontWeight.w600,
-                                  color: kAppTextDark),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              _formatTime(markedAt),
-                              style: const TextStyle(
-                                  fontSize: 12.5, color: Color(0xFF374151)),
-                            ),
-                          ),
-                          Expanded(
-                            flex: 2,
-                            child: Text(
-                              _statusLabel(r.status),
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: isPresent
-                                    ? kAppBlack
-                                    : r.status == 'late'
-                                        ? const Color(0xFFEF6C00)
-                                        : const Color(0xFF9CA3AF),
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                                color: kAppDeepNavy,
                               ),
                             ),
-                          ),
-                          const Expanded(
-                            flex: 2,
-                            child: Text(
-                              '--',
-                              textAlign: TextAlign.right,
-                              style: TextStyle(
-                                  fontSize: 12.5, color: Color(0xFF374151)),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${_formatDate(r.date)} · ${_formatTime(r.markedAt ?? r.date)}',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: kAppTextMuted,
+                              ),
                             ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
-                    );
-                  }).toList(),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: r.status == 'present'
+                              ? const Color(0xFFECFDF5)
+                              : r.status == 'late'
+                                  ? const Color(0xFFFEF3C7)
+                                  : const Color(0xFFF3F4F6),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          r.status == 'present'
+                              ? 'Present'
+                              : r.status == 'late'
+                                  ? 'Late'
+                                  : r.status == 'absent'
+                                      ? 'Absent'
+                                      : r.status == 'excused'
+                                          ? 'Excused'
+                                          : 'Review',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: r.status == 'present'
+                                ? const Color(0xFF047857)
+                                : r.status == 'late'
+                                    ? const Color(0xFFB45309)
+                                    : kAppTextMuted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
           ],
         ),
       ),
       bottomNavigationBar: FloatingPillNav(
-        currentIndex: 1,
+        currentIndex: 2,
         onTap: (i) {
           if (i == 0) {
             Navigator.pop(context);
-          } else if (widget.onTabChanged != null) {
+          } else if (i != 2 && widget.onTabChanged != null) {
             Navigator.pop(context);
             widget.onTabChanged!(i);
           }
@@ -824,15 +889,23 @@ class _AttendStatCol extends StatelessWidget {
     return Expanded(
       child: Column(
         children: [
-          Text(label,
-              style: const TextStyle(fontSize: 11, color: kAppTextMuted)),
-          const SizedBox(height: 6),
+          Text(
+            label,
+            style: const TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: kAppTextMuted,
+            ),
+          ),
+          const SizedBox(height: 5),
           Text(
             value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: const TextStyle(
-              fontSize: 14,
-              fontWeight: FontWeight.w700,
-              color: kAppTextDark,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              color: kAppDeepNavy,
             ),
           ),
         ],

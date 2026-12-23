@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'services/api_service.dart';
 import 'services/offline_queue_service.dart';
@@ -11,6 +12,14 @@ import 'services/app_preferences.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+      statusBarIconBrightness: Brightness.dark,
+    ),
+  );
   unawaited(AppPreferences.load());
   final apiService = ApiService();
   final queueService = OfflineQueueService(apiService);
@@ -67,7 +76,10 @@ class StudentAttendanceApp extends StatelessWidget {
           }
           return LayoutBuilder(
             builder: (context, constraints) {
-              if (constraints.maxWidth <= 520) {
+              final isMobilePlatform =
+                  defaultTargetPlatform == TargetPlatform.android ||
+                      defaultTargetPlatform == TargetPlatform.iOS;
+              if (isMobilePlatform || constraints.maxWidth <= 600) {
                 return MediaQuery(
                   data: MediaQuery.of(context)
                       .copyWith(textScaler: TextScaler.linear(scale)),
@@ -98,54 +110,61 @@ class StudentAttendanceApp extends StatelessWidget {
                     ],
                   ),
                   clipBehavior: Clip.antiAlias,
-                  child: Column(
+                  child: Stack(
+                    fit: StackFit.expand,
                     children: [
-                      // Clean iPhone status notch bar matching reference UI
-                      Container(
+                      MediaQuery(
+                        data: MediaQuery.of(context).copyWith(
+                          size: Size(phoneWidth - 12, phoneHeight - 12),
+                          padding: const EdgeInsets.only(top: 32),
+                          textScaler: TextScaler.linear(scale),
+                        ),
+                        child: child ?? const SizedBox.shrink(),
+                      ),
+                      // Transparent floating iPhone status notch bar
+                      Positioned(
+                        top: 0,
+                        left: 0,
+                        right: 0,
                         height: 32,
-                        color: Colors.white,
-                        padding: const EdgeInsets.symmetric(horizontal: 20),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                          children: [
-                            const Text(
-                              '9:41',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF111827),
-                              ),
-                            ),
-                            Container(
-                              width: 68,
-                              height: 16,
-                              decoration: BoxDecoration(
-                                color: Colors.black,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                            ),
-                            const Row(
+                        child: IgnorePointer(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 20),
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
                               children: [
-                                Icon(Icons.signal_cellular_alt_rounded,
-                                    size: 14, color: Color(0xFF111827)),
-                                SizedBox(width: 4),
-                                Icon(Icons.wifi_rounded,
-                                    size: 14, color: Color(0xFF111827)),
-                                SizedBox(width: 4),
-                                Icon(Icons.battery_full_rounded,
-                                    size: 14, color: Color(0xFF111827)),
+                                const Text(
+                                  '9:41',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF111827),
+                                    decoration: TextDecoration.none,
+                                  ),
+                                ),
+                                Container(
+                                  width: 68,
+                                  height: 16,
+                                  decoration: BoxDecoration(
+                                    color: Colors.black,
+                                    borderRadius: BorderRadius.circular(12),
+                                  ),
+                                ),
+                                const Row(
+                                  children: [
+                                    Icon(Icons.signal_cellular_alt_rounded,
+                                        size: 14, color: Color(0xFF111827)),
+                                    SizedBox(width: 4),
+                                    Icon(Icons.wifi_rounded,
+                                        size: 14, color: Color(0xFF111827)),
+                                    SizedBox(width: 4),
+                                    Icon(Icons.battery_full_rounded,
+                                        size: 14, color: Color(0xFF111827)),
+                                  ],
+                                ),
                               ],
                             ),
-                          ],
-                        ),
-                      ),
-                      Expanded(
-                        child: MediaQuery(
-                          data: MediaQuery.of(context).copyWith(
-                            size: Size(phoneWidth - 12, phoneHeight - 40),
-                            textScaler: TextScaler.linear(scale),
                           ),
-                          child: child ?? const SizedBox.shrink(),
                         ),
                       ),
                     ],

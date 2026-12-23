@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import '../services/api_service.dart';
+import '../theme/app_design.dart';
 import '../widgets/auth_ui.dart';
 import '../widgets/error_result.dart';
 import 'forgot_password_screen.dart';
@@ -38,14 +39,15 @@ class _S1LoginScreenState extends State<S1LoginScreen>
     _checkBiometrics();
     _animController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 650),
+      duration: const Duration(milliseconds: 500),
     );
     _fadeIn = CurvedAnimation(parent: _animController, curve: Curves.easeOut);
     _slideUp = Tween<Offset>(
-      begin: const Offset(0, 0.05),
+      begin: const Offset(0, 0.03),
       end: Offset.zero,
     ).animate(
-        CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic));
+      CurvedAnimation(parent: _animController, curve: Curves.easeOutCubic),
+    );
 
     _animController.forward();
   }
@@ -92,18 +94,27 @@ class _S1LoginScreenState extends State<S1LoginScreen>
     final index = _indexController.text.trim();
     final password = _passwordController.text.trim();
     if (index.isEmpty || password.isEmpty) {
-      showAppErrorDialog(
+      showAppToast(
         context,
-        title: 'Sign-in unsuccessful',
+        type: AppPopupType.warning,
+        title: 'Credentials Required',
         message:
-            'Please enter your index number or university email and password.',
+            'Enter your student index number and password to log in.',
+      );
+      return;
+    }
+    if (index.contains('@')) {
+      showAppToast(
+        context,
+        type: AppPopupType.warning,
+        title: 'Index Number Only',
+        message:
+            'Use your student index number to log in. Email login is disabled.',
       );
       return;
     }
 
-    setState(() {
-      _isLoading = true;
-    });
+    setState(() => _isLoading = true);
 
     try {
       final user = await widget.api.login(
@@ -155,7 +166,7 @@ class _S1LoginScreenState extends State<S1LoginScreen>
         message: message.contains('Failed to fetch') ||
                 message.contains('SocketException') ||
                 message.contains('Connection refused')
-            ? "We couldn't connect. Check your internet connection and try again."
+            ? "We couldn't connect to the campus server. Check your connection and try again."
             : message,
       );
     } finally {
@@ -165,238 +176,216 @@ class _S1LoginScreenState extends State<S1LoginScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: kAuthBg,
-      body: SafeArea(
-        child: FadeTransition(
-          opacity: _fadeIn,
-          child: SlideTransition(
-            position: _slideUp,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final content = SizedBox(
-                  width: constraints.maxWidth,
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+    return AuthWaveScaffold(
+      distributeVertically: true,
+      topBar: AuthTopBar(
+        title: 'Log in',
+        onHelp: () => showAuthFaqModal(context, isRegister: false),
+        onBack: () {
+          if (Navigator.of(context).canPop()) {
+            Navigator.of(context).pop();
+          } else {
+            Navigator.of(context).pushReplacementNamed('/');
+          }
+        },
+      ),
+      bodyContent: FadeTransition(
+        opacity: _fadeIn,
+        child: SlideTransition(
+          position: _slideUp,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Center(
+                child: Image.asset(
+                  'assets/images/rollcallgo_logo_tight.png',
+                  key: const ValueKey('login-logo'),
+                  height: 104,
+                  fit: BoxFit.contain,
+                ),
+              ),
+              const SizedBox(height: 14),
+              const AuthHeader(
+                title: 'Welcome back!',
+                subtitle: 'Sign in with your student index number.',
+              ),
+              const SizedBox(height: 26),
+              AuthLabeledField(
+                label: 'Student Index Number',
+                controller: _indexController,
+                hintText: 'e.g. 5231001 or BC/ICT/22/075',
+                prefixIcon: Icons.badge_outlined,
+                keyboardType: TextInputType.text,
+                textInputAction: TextInputAction.next,
+                onChanged: (_) => setState(() {}),
+                suffixIcon: _indexController.text.trim().isNotEmpty &&
+                        !_indexController.text.contains('@')
+                    ? const Icon(
+                        Icons.check_circle_rounded,
+                        color: kAppRoyalBlue,
+                        size: 20,
+                      )
+                    : null,
+              ),
+              const SizedBox(height: 15),
+              AuthLabeledField(
+                label: 'Password',
+                controller: _passwordController,
+                hintText: 'Enter your password',
+                prefixIcon: Icons.lock_outline_rounded,
+                obscureText: _obscurePassword,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => _login(),
+                suffixIcon: IconButton(
+                  icon: Icon(
+                    _obscurePassword
+                        ? Icons.visibility_off_outlined
+                        : Icons.visibility_outlined,
+                    color: kAuthTextMuted,
+                    size: 19,
+                  ),
+                  onPressed: () =>
+                      setState(() => _obscurePassword = !_obscurePassword),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  GestureDetector(
+                    onTap: () => setState(() => _rememberMe = !_rememberMe),
+                    behavior: HitTestBehavior.opaque,
+                    child: Row(
                       children: [
-                        AuthTopBar(
-                          onBack: () {
-                            if (Navigator.of(context).canPop()) {
-                              Navigator.of(context).pop();
-                            } else {
-                              Navigator.of(context).pushReplacementNamed('/');
-                            }
-                          },
-                        ),
-                        const SizedBox(height: 18),
-                        Center(
-                          child: Image.asset(
-                            'assets/images/rollcallgo_logo.png',
-                            key: const ValueKey('login-logo'),
-                            width: 42,
-                            height: 50,
-                            fit: BoxFit.contain,
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        const AuthHeader(
-                          title: 'Welcome Back',
-                          subtitle:
-                              'Sign in with your student account to continue.',
-                        ),
-                        const SizedBox(height: 22),
-                        AuthCard(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              AuthLabeledField(
-                                label: 'Index Number or Email Address',
-                                controller: _indexController,
-                                hintText: 'Enter your index number or email',
-                                prefixIcon: Icons.mail_outline_rounded,
-                                keyboardType: TextInputType.emailAddress,
-                                textInputAction: TextInputAction.next,
-                              ),
-                              const SizedBox(height: 16),
-                              AuthLabeledField(
-                                label: 'Password',
-                                controller: _passwordController,
-                                hintText: 'Enter your password',
-                                prefixIcon: Icons.lock_outline_rounded,
-                                obscureText: _obscurePassword,
-                                textInputAction: TextInputAction.done,
-                                onSubmitted: (_) => _login(),
-                                suffixIcon: IconButton(
-                                  icon: Icon(
-                                    _obscurePassword
-                                        ? Icons.visibility_off_outlined
-                                        : Icons.visibility_outlined,
-                                    color: kAuthTextMuted,
-                                    size: 19,
-                                  ),
-                                  onPressed: () => setState(() =>
-                                      _obscurePassword = !_obscurePassword),
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  GestureDetector(
-                                    onTap: () => setState(
-                                        () => _rememberMe = !_rememberMe),
-                                    behavior: HitTestBehavior.opaque,
-                                    child: Row(
-                                      children: [
-                                        Semantics(
-                                          label: 'Remember me',
-                                          toggled: _rememberMe,
-                                          child: GestureDetector(
-                                            onTap: () => setState(() =>
-                                                _rememberMe = !_rememberMe),
-                                            child: AnimatedContainer(
-                                              duration: const Duration(
-                                                  milliseconds: 180),
-                                              width: 38,
-                                              height: 22,
-                                              padding: const EdgeInsets.all(2),
-                                              alignment: _rememberMe
-                                                  ? Alignment.centerRight
-                                                  : Alignment.centerLeft,
-                                              decoration: BoxDecoration(
-                                                color: _rememberMe
-                                                    ? kAuthBlack
-                                                    : const Color(0xFFE5E7EB),
-                                                borderRadius:
-                                                    BorderRadius.circular(20),
-                                              ),
-                                              child: Container(
-                                                width: 18,
-                                                height: 18,
-                                                decoration: const BoxDecoration(
-                                                  color: Colors.white,
-                                                  shape: BoxShape.circle,
-                                                ),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                        const SizedBox(width: 8),
-                                        const Text(
-                                          'Remember me',
-                                          style: TextStyle(
-                                            fontSize: 12.5,
-                                            color: kAuthTextMuted,
-                                            fontWeight: FontWeight.w500,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  GestureDetector(
-                                    onTap: () {
-                                      Navigator.push(
-                                        context,
-                                        MaterialPageRoute(
-                                            builder: (_) =>
-                                                ForgotPasswordScreen(
-                                                    api: widget.api)),
-                                      );
-                                    },
-                                    child: const Text(
-                                      'Forgot password?',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: kAuthTextDark,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              const SizedBox(height: 22),
-                              AuthPrimaryButton(
-                                label: 'Sign In',
-                                isLoading: _isLoading,
-                                onPressed: _login,
-                              ),
-                              if (_canCheckBiometrics) ...[
-                                const SizedBox(height: 12),
-                                OutlinedButton.icon(
-                                  onPressed: _isLoading
-                                      ? null
-                                      : _authenticateBiometrics,
-                                  icon: const Icon(Icons.fingerprint_rounded,
-                                      size: 20, color: kAuthBlack),
-                                  label: const Text(
-                                    'Unlock with Device Biometrics',
-                                    style: TextStyle(
-                                      color: kAuthBlack,
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                  style: OutlinedButton.styleFrom(
-                                    minimumSize: const Size.fromHeight(48),
-                                    side: const BorderSide(color: kAuthBorder),
-                                    shape: RoundedRectangleBorder(
-                                      borderRadius: BorderRadius.circular(28),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 28),
-                        Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            const Text(
-                              'Don’t have an account? ',
-                              style: TextStyle(
-                                  fontSize: 13, color: kAuthTextMuted),
-                            ),
-                            GestureDetector(
-                              onTap: () {
-                                Navigator.push(
-                                  context,
-                                  MaterialPageRoute(
-                                      builder: (_) =>
-                                          S2RegisterScreen(api: widget.api)),
-                                );
-                              },
-                              child: const Text(
-                                'Sign Up',
-                                style: TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w700,
-                                  color: kAuthBlack,
-                                ),
+                        Semantics(
+                          label: 'Remember me',
+                          toggled: _rememberMe,
+                          child: AnimatedContainer(
+                            duration: const Duration(milliseconds: 180),
+                            width: 20,
+                            height: 20,
+                            decoration: BoxDecoration(
+                              color:
+                                  _rememberMe ? kAppDeepNavy : Colors.white,
+                              borderRadius: BorderRadius.circular(6),
+                              border: Border.all(
+                                color: _rememberMe
+                                    ? kAppDeepNavy
+                                    : const Color(0xFFCBD5E1),
                               ),
                             ),
-                          ],
+                            child: _rememberMe
+                                ? const Icon(Icons.check_rounded,
+                                    color: Colors.white, size: 14)
+                                : null,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'Remember me',
+                          style: TextStyle(
+                            fontSize: 13,
+                            color: kAuthTextMuted,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ],
                     ),
                   ),
-                );
-
-                if (MediaQuery.viewInsetsOf(context).bottom > 0) {
-                  return SingleChildScrollView(child: content);
-                }
-
-                return FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.topCenter,
-                  child: content,
-                );
-              },
-            ),
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              ForgotPasswordScreen(api: widget.api),
+                        ),
+                      );
+                    },
+                    child: const Text(
+                      'Forgot password?',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: kAppRoyalBlue,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              AuthPrimaryButton(
+                label: 'Log in',
+                icon: Icons.arrow_forward_rounded,
+                isLoading: _isLoading,
+                onPressed: _login,
+              ),
+              if (_canCheckBiometrics) ...[
+                const SizedBox(height: 12),
+                OutlinedButton.icon(
+                  onPressed: _isLoading ? null : _authenticateBiometrics,
+                  icon: const Icon(Icons.fingerprint_rounded,
+                      size: 20, color: kAppDeepNavy),
+                  label: const Text(
+                    'Unlock with Device Biometrics',
+                    style: TextStyle(
+                      color: kAppDeepNavy,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size.fromHeight(52),
+                    backgroundColor: const Color(0xFFF8FAFC),
+                    side: const BorderSide(color: kAuthBorder),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(28),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 20),
+              Wrap(
+                alignment: WrapAlignment.center,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                runSpacing: 4,
+                children: [
+                  const Text(
+                    "Don't have an account?",
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      color: kAuthTextMuted,
+                    ),
+                  ),
+                  GestureDetector(
+                    onTap: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => S2RegisterScreen(api: widget.api),
+                        ),
+                      );
+                    },
+                    behavior: HitTestBehavior.opaque,
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      child: Text(
+                        'Sign up',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w800,
+                          color: kAppDeepNavy,
+                          decoration: TextDecoration.underline,
+                          decorationColor: kAppDeepNavy,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ),
         ),
       ),

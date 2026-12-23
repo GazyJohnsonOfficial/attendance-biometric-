@@ -90,21 +90,38 @@ class ScheduledSessionInfo {
   final String id;
   final String topic;
   final String venue;
+  final String status;
   final DateTime startsAt;
+  final DateTime? endsAt;
+  final DateTime? cancelledAt;
+  final String? cancelReason;
 
   ScheduledSessionInfo({
     required this.id,
     required this.topic,
     required this.venue,
+    this.status = 'scheduled',
     required this.startsAt,
+    this.endsAt,
+    this.cancelledAt,
+    this.cancelReason,
   });
+
+  bool get isCancelled => status == 'cancelled';
+  bool get isOpen => status == 'open';
 
   factory ScheduledSessionInfo.fromJson(Map<String, dynamic> json) {
     return ScheduledSessionInfo(
       id: json['id'] ?? '',
       topic: json['topic'] ?? '',
       venue: json['venue'] ?? '',
+      status: json['status'] ?? 'scheduled',
       startsAt: DateTime.tryParse(json['startsAt'] ?? '') ?? DateTime.now(),
+      endsAt: json['endsAt'] != null ? DateTime.tryParse(json['endsAt'].toString()) : null,
+      cancelledAt: json['cancelledAt'] != null
+          ? DateTime.tryParse(json['cancelledAt'].toString())
+          : null,
+      cancelReason: json['cancelReason']?.toString(),
     );
   }
 }
@@ -153,6 +170,7 @@ class EnrolledClass {
   final String lecturerName;
   final ActiveSessionInfo? activeSession;
   final ScheduledSessionInfo? scheduledSession;
+  final List<ScheduledSessionInfo> upcomingSessions;
 
   EnrolledClass({
     required this.id,
@@ -166,9 +184,22 @@ class EnrolledClass {
     this.lecturerName = '',
     this.activeSession,
     this.scheduledSession,
+    this.upcomingSessions = const [],
   });
 
   factory EnrolledClass.fromJson(Map<String, dynamic> json) {
+    final parsedScheduled = json['scheduledSession'] != null
+        ? ScheduledSessionInfo.fromJson(json['scheduledSession'])
+        : null;
+    final rawUpcoming = json['upcomingSessions'];
+    final parsedUpcoming = rawUpcoming is List
+        ? rawUpcoming
+            .whereType<Map<String, dynamic>>()
+            .map(ScheduledSessionInfo.fromJson)
+            .toList()
+        : parsedScheduled != null
+            ? <ScheduledSessionInfo>[parsedScheduled]
+            : const <ScheduledSessionInfo>[];
     return EnrolledClass(
       id: json['id'] ?? '',
       courseCode: json['courseCode'] ?? '',
@@ -182,9 +213,8 @@ class EnrolledClass {
       activeSession: json['activeSession'] != null
           ? ActiveSessionInfo.fromJson(json['activeSession'])
           : null,
-      scheduledSession: json['scheduledSession'] != null
-          ? ScheduledSessionInfo.fromJson(json['scheduledSession'])
-          : null,
+      scheduledSession: parsedScheduled,
+      upcomingSessions: parsedUpcoming,
     );
   }
 }
@@ -257,17 +287,29 @@ class CheckinResult {
 
 class AttendanceHistoryRecord {
   final String id;
+  final String classId;
   final String courseCode;
   final String courseTitle;
+  final String programme;
+  final String semester;
+  final String academicYear;
+  final String venue;
+  final String lecturerName;
   final String topic;
   final DateTime date;
-  final String status; // 'present', 'needs_review', 'absent', 'excused'
+  final String status; // 'present', 'late', 'needs_review', 'absent', 'excused'
   final DateTime? markedAt;
 
   AttendanceHistoryRecord({
     required this.id,
+    this.classId = '',
     required this.courseCode,
     required this.courseTitle,
+    this.programme = '',
+    this.semester = '',
+    this.academicYear = '',
+    this.venue = '',
+    this.lecturerName = '',
     required this.topic,
     required this.date,
     required this.status,
@@ -277,8 +319,14 @@ class AttendanceHistoryRecord {
   factory AttendanceHistoryRecord.fromJson(Map<String, dynamic> json) {
     return AttendanceHistoryRecord(
       id: json['id'] ?? '',
+      classId: json['classId'] ?? '',
       courseCode: json['courseCode'] ?? '',
       courseTitle: json['courseTitle'] ?? '',
+      programme: json['programme'] ?? '',
+      semester: json['semester'] ?? '',
+      academicYear: json['academicYear'] ?? '',
+      venue: json['venue'] ?? '',
+      lecturerName: json['lecturerName'] ?? '',
       topic: json['topic'] ?? '',
       date: DateTime.tryParse(json['date'] ?? '') ?? DateTime.now(),
       status: json['status'] ?? 'present',

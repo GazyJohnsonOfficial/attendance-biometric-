@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../models/student_models.dart';
 import '../services/api_service.dart';
 import '../theme/app_design.dart';
+import '../widgets/error_result.dart';
 import 's6_join_session_screen.dart';
 
 class ClassDetailsScreen extends StatefulWidget {
@@ -99,7 +100,7 @@ class _ClassDetailsScreenState extends State<ClassDetailsScreen>
       backgroundColor: kAppBg,
       appBar: AppBar(
         backgroundColor: kAppBg,
-        title: const Text('Class details'),
+        title: const Text('Course details'),
       ),
       body: RefreshIndicator(
         onRefresh: _refreshClass,
@@ -109,13 +110,12 @@ class _ClassDetailsScreenState extends State<ClassDetailsScreen>
             if (_refreshError != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  'Could not refresh class status: $_refreshError',
-                  style: const TextStyle(
-                    color: Color(0xFFB91C1C),
-                    fontSize: 12,
+                child: AppErrorState(
+                  title: 'Course status could not refresh',
+                  message: _refreshError!,
+                  actionLabel: 'Try Again',
+                  onAction: _refreshClass,
                   ),
-                ),
               ),
             Container(
               padding: const EdgeInsets.all(20),

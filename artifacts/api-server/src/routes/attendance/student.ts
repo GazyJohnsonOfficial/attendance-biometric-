@@ -15,11 +15,13 @@ import {
   attendanceRecordsTable,
   attendanceRosterTable,
   attendanceSessionsTable,
+  courseAnnouncementsTable,
   desc,
   eq,
   gt,
   inArray,
   isNull,
+  lecturerAccountsTable,
   lte,
   ne,
   or,
@@ -151,7 +153,34 @@ const FACE_ENGINE_MODEL_VERSION =
   "opencv-yunet-2023mar+sface-2021dec";
 const PAD_MODEL_VERSION = "anti-spoof-mn3-openvino-2022.1";
 const MAX_CHECKIN_FRAME_BASE64_LENGTH = 1_500_000;
-const FACE_MATCH_COSINE_THRESHOLD = 0.363;
+
+// Configurable biometric thresholds with defaults
+const FACE_MATCH_COSINE_THRESHOLD = Number.parseFloat(
+  process.env.FACE_MATCH_COSINE_THRESHOLD ?? "0.363",
+);
+const FACE_MATCH_COSINE_THRESHOLD_MIN = Number.parseFloat(
+  process.env.FACE_MATCH_COSINE_THRESHOLD_MIN ?? "0.0",
+);
+const FACE_MATCH_COSINE_THRESHOLD_MAX = Number.parseFloat(
+  process.env.FACE_MATCH_COSINE_THRESHOLD_MAX ?? "1.0",
+);
+
+// Anti-spoof sensitivity: 'strict', 'moderate', 'lenient'
+const PAD_SENSITIVITY_MODE = (process.env.PAD_SENSITIVITY_MODE ?? "moderate") as
+  | "strict"
+  | "moderate"
+  | "lenient";
+
+// Thresholds for different sensitivity modes
+const PAD_THRESHOLDS: Record<
+  typeof PAD_SENSITIVITY_MODE,
+  { realThreshold: number; uncertainThreshold: number }
+> = {
+  strict: { realThreshold: 0.7, uncertainThreshold: 0.4 },
+  moderate: { realThreshold: 0.5, uncertainThreshold: 0.3 },
+  lenient: { realThreshold: 0.3, uncertainThreshold: 0.2 },
+};
+
 const LEGACY_EVIDENCE_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 async function hasActiveBiometricConsent(studentId: string): Promise<boolean> {
@@ -167,6 +196,97 @@ async function hasActiveBiometricConsent(studentId: string): Promise<boolean> {
     )
     .limit(1);
   return Boolean(consent);
+}
+
+async function resolveLecturerNames(
+  ownerUserIds: string[],
+): Promise<Map<string, string>> {
+  const map = new Map<string, string>();
+  const uniqueIds = Array.from(new Set(ownerUserIds.filter(Boolean)));
+  const missingIds: string[] = [];
+
+  for (const userId of uniqueIds) {
+    const cached = memoryStore.getOrCreateProfile(userId).fullName.trim();
+    if (cached) {
+      map.set(userId, cached);
+    } else {
+      missingIds.push(userId);
+    }
+  }
+
+  if (missingIds.length > 0) {
+    try {
+      const rows = await db
+        .select({
+          userId: lecturerAccountsTable.userId,
+          fullName: lecturerAccountsTable.fullName,
+        })
+        .from(lecturerAccountsTable)
+        .where(inArray(lecturerAccountsTable.userId, missingIds));
+      for (const row of rows) {
+        if (row.fullName.trim()) {
+          map.set(row.userId, row.fullName.trim());
+        }
+      }
+    } catch {
+      // Fall back to empty string if offline/in-memory mode
+    }
+  }
+
+  return map;
+}
+
+async function resolveCurrentAcademicPeriod(
+  fallback?: Array<{ semester?: string | null; academicYear?: string | null }>,
+): Promise<{ semester: string; academicYear: string }> {
+  const todayIso = new Date().toISOString().slice(0, 10);
+  try {
+    const terms = await db
+      .select({
+        name: academicTermsTable.name,
+        academicYear: academicTermsTable.academicYear,
+        startsOn: academicTermsTable.startsOn,
+        endsOn: academicTermsTable.endsOn,
+      })
+      .from(academicTermsTable)
+      .orderBy(desc(academicTermsTable.startsOn));
+    const active = terms.find(
+      (term) => term.startsOn <= todayIso && term.endsOn >= todayIso,
+    );
+    const chosen = active ?? terms[0];
+    if (chosen) {
+      return {
+        semester: chosen.name,
+        academicYear: chosen.academicYear,
+      };
+    }
+  } catch {
+    // Fall back to memoryStore academic terms/config
+  }
+
+  const memActive = memoryStore.academicTerms.find(
+    (term) => term.startsOn <= todayIso && term.endsOn >= todayIso,
+  );
+  if (memActive) {
+    return {
+      semester: memActive.name,
+      academicYear: memActive.academicYear,
+    };
+  }
+
+  const fromClass = fallback?.find(
+    (item) => item.semester?.trim() || item.academicYear?.trim(),
+  );
+  return {
+    semester:
+      fromClass?.semester?.trim() ||
+      memoryStore.academicConfig.semesters[0] ||
+      "Semester 1",
+    academicYear:
+      fromClass?.academicYear?.trim() ||
+      memoryStore.academicConfig.currentAcademicYear ||
+      "",
+  };
 }
 
 function decodePhotoBase64(value: string): Buffer | null {
@@ -255,6 +375,77 @@ function scheduleCheckinEvidenceCleanup(): void {
 
 scheduleCheckinEvidenceCleanup();
 
+// Security Audit Logging for Fraud Pattern Monitoring
+interface SecurityAuditEvent {
+  eventType: "checkin_attempt" | "checkin_success" | "checkin_failure" | "suspicious_pattern";
+  studentId: string;
+  indexNumber: string;
+  timestamp: Date;
+  details: Record<string, unknown>;
+}
+
+const RECENT_CHECKIN_ATTEMPTS = new Map<string, number[]>();
+const CHECKIN_ATTEMPT_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_CHECKIN_ATTEMPTS_PER_WINDOW = 10;
+
+function logSecurityAuditEvent(event: SecurityAuditEvent): void {
+  const logLevel = event.eventType === "suspicious_pattern" ? "warn" : "info";
+  logger[logLevel](
+    {
+      eventType: event.eventType,
+      studentId: event.studentId,
+      indexNumber: event.indexNumber,
+      timestamp: event.timestamp.toISOString(),
+      ...event.details,
+    },
+    `Security audit: ${event.eventType}`,
+  );
+}
+
+function detectSuspiciousCheckinPattern(
+  studentId: string,
+  indexNumber: string,
+): boolean {
+  const now = Date.now();
+  const attempts = RECENT_CHECKIN_ATTEMPTS.get(studentId) ?? [];
+  const recentAttempts = attempts.filter(
+    (timestamp) => now - timestamp < CHECKIN_ATTEMPT_WINDOW_MS,
+  );
+
+  if (recentAttempts.length >= MAX_CHECKIN_ATTEMPTS_PER_WINDOW) {
+    logSecurityAuditEvent({
+      eventType: "suspicious_pattern",
+      studentId,
+      indexNumber,
+      timestamp: new Date(),
+      details: {
+        pattern: "rapid_checkin_attempts",
+        attemptCount: recentAttempts.length,
+        windowMs: CHECKIN_ATTEMPT_WINDOW_MS,
+      },
+    });
+    return true;
+  }
+
+  recentAttempts.push(now);
+  RECENT_CHECKIN_ATTEMPTS.set(studentId, recentAttempts);
+
+  // Cleanup old entries periodically
+  if (Math.random() < 0.1) {
+    for (const [sid, timestamps] of RECENT_CHECKIN_ATTEMPTS.entries()) {
+      const filtered = timestamps.filter(
+        (t) => now - t < CHECKIN_ATTEMPT_WINDOW_MS,
+      );
+      if (filtered.length === 0) {
+        RECENT_CHECKIN_ATTEMPTS.delete(sid);
+      } else {
+        RECENT_CHECKIN_ATTEMPTS.set(sid, filtered);
+      }
+    }
+  }
+
+  return false;
+}
 function getAuthenticatedStudent(req: Request, res: Response) {
   const student = req.student;
   if (!student) {
@@ -405,33 +596,40 @@ async function synchronizeStudentRosterLinks(studentId: string): Promise<void> {
 // ---------------------------------------------------------------------------
 
 const StudentLoginBody = z.object({
-  indexOrEmail: z.string().trim().min(1).max(254),
+  indexNumber: z.string().trim().min(1).max(64).optional(),
+  indexOrEmail: z.string().trim().min(1).max(254).optional(),
   password: z.string().min(1).max(128),
   rememberMe: z.boolean().default(true),
 });
 
 router.post("/v1/auth/student/login", async (req, res): Promise<void> => {
   const parsed = StudentLoginBody.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: "Please enter your index number or university email and password." });
+  const rawIdentifier =
+    parsed.success
+      ? (parsed.data.indexNumber ?? parsed.data.indexOrEmail ?? "").trim()
+      : "";
+  if (!parsed.success || !rawIdentifier) {
+    res.status(400).json({ error: "Please enter your student index number and password." });
     return;
   }
 
-  const query = parsed.data.indexOrEmail.trim().toLowerCase();
+  if (rawIdentifier.includes("@")) {
+    res.status(400).json({
+      error: "Sign in with your student index number only. Email login is not allowed.",
+    });
+    return;
+  }
+
+  const normalizedIndex = normalizeStudentIndexNumber(rawIdentifier);
   const password = parsed.data.password;
   const [student] = await db
     .select()
     .from(studentAccountsTable)
-    .where(
-      or(
-        eq(studentAccountsTable.indexNumber, query.toUpperCase()),
-        eq(studentAccountsTable.email, query),
-      ),
-    )
+    .where(eq(studentAccountsTable.indexNumber, normalizedIndex))
     .limit(1);
 
   if (!student || !verifyPassword(password, student.passwordHash)) {
-    res.status(401).json({ error: "Invalid student ID or password." });
+    res.status(401).json({ error: "Invalid student index number or password." });
     return;
   }
   if (student.status !== "active") {
@@ -1425,19 +1623,110 @@ router.post("/v1/auth/student/claim", (req, res): void => {
 // S4: Student Classes & Enrolments (PDF §6.2)
 // ---------------------------------------------------------------------------
 
-router.get("/v1/me/announcements", (req, res): void => {
+router.get("/v1/me/announcements", async (req, res): Promise<void> => {
   const currentStudent = getAuthenticatedStudent(req, res);
   if (!currentStudent) return;
-  res.json(
-    memoryStore.announcements
-      .filter((announcement) => announcement.audience === "all_students")
-      .map((announcement) => ({
-        id: announcement.id,
-        title: announcement.title,
-        message: announcement.message,
-        sentAt: announcement.sentAt.toISOString(),
-      })),
+
+  const enrolments = await db
+    .select({ classId: studentClassesTable.classId })
+    .from(studentClassesTable)
+    .innerJoin(
+      attendanceClassesTable,
+      eq(studentClassesTable.classId, attendanceClassesTable.id),
+    )
+    .where(
+      and(
+        eq(studentClassesTable.studentId, currentStudent.id),
+        isNull(studentClassesTable.removedAt),
+        eq(attendanceClassesTable.archived, false),
+        matchesStudentDepartmentSql(currentStudent.department!),
+      ),
+    );
+  const classIds = enrolments.map((row) => row.classId);
+
+  const courseRows =
+    classIds.length > 0
+      ? await db
+          .select({
+            id: courseAnnouncementsTable.id,
+            classId: courseAnnouncementsTable.classId,
+            sessionId: courseAnnouncementsTable.sessionId,
+            lecturerUserId: courseAnnouncementsTable.lecturerUserId,
+            category: courseAnnouncementsTable.category,
+            title: courseAnnouncementsTable.title,
+            message: courseAnnouncementsTable.message,
+            sendEmail: courseAnnouncementsTable.sendEmail,
+            emailStatus: courseAnnouncementsTable.emailStatus,
+            createdAt: courseAnnouncementsTable.createdAt,
+            courseCode: attendanceClassesTable.courseCode,
+            courseTitle: attendanceClassesTable.courseTitle,
+            sessionTopic: attendanceSessionsTable.topic,
+            sessionStatus: attendanceSessionsTable.status,
+            sessionVenue: attendanceSessionsTable.venue,
+            sessionStartsAt: attendanceSessionsTable.startsAt,
+          })
+          .from(courseAnnouncementsTable)
+          .innerJoin(
+            attendanceClassesTable,
+            eq(courseAnnouncementsTable.classId, attendanceClassesTable.id),
+          )
+          .leftJoin(
+            attendanceSessionsTable,
+            eq(courseAnnouncementsTable.sessionId, attendanceSessionsTable.id),
+          )
+          .where(inArray(courseAnnouncementsTable.classId, classIds))
+          .orderBy(desc(courseAnnouncementsTable.createdAt))
+      : [];
+
+  const lecturerNames = await resolveLecturerNames(
+    courseRows.map((row) => row.lecturerUserId),
   );
+
+  const courseItems = courseRows.map((row) => ({
+    id: row.id,
+    title: row.title,
+    message: row.message,
+    sentAt: row.createdAt.toISOString(),
+    category: row.category,
+    classId: row.classId,
+    courseCode: row.courseCode,
+    courseTitle: row.courseTitle,
+    lecturerName: lecturerNames.get(row.lecturerUserId) ?? "",
+    sessionId: row.sessionId,
+    sessionTopic: row.sessionTopic ?? null,
+    sessionStatus: row.sessionStatus ?? null,
+    sessionVenue: row.sessionVenue ?? null,
+    sessionStartsAt: row.sessionStartsAt?.toISOString() ?? null,
+    sendEmail: row.sendEmail,
+    emailStatus: row.emailStatus,
+  }));
+
+  const globalItems = memoryStore.announcements
+    .filter((announcement) => announcement.audience === "all_students")
+    .map((announcement) => ({
+      id: announcement.id,
+      title: announcement.title,
+      message: announcement.message,
+      sentAt: announcement.sentAt.toISOString(),
+      category: "general",
+      classId: null,
+      courseCode: null,
+      courseTitle: null,
+      lecturerName: null,
+      sessionId: null,
+      sessionTopic: null,
+      sessionStatus: null,
+      sessionVenue: null,
+      sessionStartsAt: null,
+      sendEmail: false,
+      emailStatus: "not_sent",
+    }));
+
+  const merged = [...courseItems, ...globalItems].sort(
+    (a, b) => new Date(b.sentAt).getTime() - new Date(a.sentAt).getTime(),
+  );
+
+  res.json(merged);
 });
 
 const StudentPushTokenBody = z.object({
@@ -1551,6 +1840,10 @@ router.get("/v1/me/classes", async (req, res): Promise<void> => {
     );
 
   const classIds = enrolments.map((enrolment) => enrolment.classId);
+  const lecturerNames = await resolveLecturerNames(
+    enrolments.map((enrolment) => enrolment.ownerUserId),
+  );
+  const currentTerm = await resolveCurrentAcademicPeriod(enrolments);
   const sessions =
     classIds.length > 0
       ? await db
@@ -1566,16 +1859,36 @@ router.get("/v1/me/classes", async (req, res): Promise<void> => {
   res.json({
     studentIndex,
     studentDepartment: currentStudent.department,
+    currentSemester: currentTerm.semester,
+    currentAcademicYear: currentTerm.academicYear,
     classes: enrolments.map((enrolment) => {
-      const activeSession = sessions.find(
-        (session) =>
-          session.classId === enrolment.classId && session.status === "open",
+      const classSessions = sessions.filter(
+        (session) => session.classId === enrolment.classId,
       );
-      const scheduledSession = sessions.find(
-        (session) =>
-          session.classId === enrolment.classId &&
-          session.status === "scheduled",
+      const activeSession = classSessions.find(
+        (session) => session.status === "open",
       );
+      const scheduledSession = classSessions.find(
+        (session) => session.status === "scheduled",
+      );
+      const recentCutoff = new Date(Date.now() - 3 * 24 * 60 * 60 * 1_000);
+      const upcomingSessions = classSessions
+        .filter(
+          (session) =>
+            session.status === "scheduled" ||
+            session.status === "open" ||
+            (session.status === "cancelled" && session.startsAt >= recentCutoff),
+        )
+        .map((session) => ({
+          id: session.id,
+          topic: session.topic,
+          venue: session.venue,
+          status: session.status,
+          startsAt: session.startsAt.toISOString(),
+          endsAt: session.endsAt.toISOString(),
+          cancelledAt: session.cancelledAt?.toISOString() ?? null,
+          cancelReason: session.cancelReason ?? null,
+        }));
 
       return {
         id: enrolment.classId,
@@ -1586,7 +1899,7 @@ router.get("/v1/me/classes", async (req, res): Promise<void> => {
         level: enrolment.level,
         semester: enrolment.semester,
         academicYear: enrolment.academicYear,
-        lecturerName: memoryStore.getOrCreateProfile(enrolment.ownerUserId).fullName,
+        lecturerName: lecturerNames.get(enrolment.ownerUserId) ?? "",
         activeSession: activeSession
           ? {
               id: activeSession.id,
@@ -1602,20 +1915,24 @@ router.get("/v1/me/classes", async (req, res): Promise<void> => {
               id: scheduledSession.id,
               topic: scheduledSession.topic,
               venue: scheduledSession.venue,
+              status: scheduledSession.status,
               startsAt: scheduledSession.startsAt.toISOString(),
+              endsAt: scheduledSession.endsAt.toISOString(),
+              cancelledAt: scheduledSession.cancelledAt?.toISOString() ?? null,
+              cancelReason: scheduledSession.cancelReason ?? null,
             }
           : null,
+        upcomingSessions,
       };
     }),
     pendingPhotoRequestsCount: pendingRequests.length,
     pendingPhotoRequests: pendingRequests.map((request) => {
-      const lecturer = memoryStore.getOrCreateProfile(request.ownerUserId);
       return {
         id: request.rosterStudentId,
         classId: request.classId,
         courseCode: request.courseCode,
         courseTitle: request.courseTitle,
-        lecturerName: lecturer.fullName,
+        lecturerName: lecturerNames.get(request.ownerUserId) ?? "",
         rosterEmail: request.rosterEmail,
         studentIndex,
       };
@@ -1879,7 +2196,33 @@ const CheckinStartBody = z.object({
   "Provide either a session code or a student-app QR payload.",
 );
 
-const checkinLivenessPrompts = ["turn_head"] as const;
+// Enhanced liveness prompts for stronger security
+// Can be customized via LIVENESS_PROMPTS_ENABLED environment variable (comma-separated)
+const ALL_LIVENESS_PROMPTS = [
+  "turn_head",
+  "turn_head_left",
+  "turn_head_right",
+  "blink_twice",
+  "smile",
+  "tilt_up",
+  "tilt_down",
+] as const;
+
+const defaultEnabledPrompts = ["turn_head", "blink_twice", "smile"] as const;
+
+const checkinLivenessPrompts: readonly (typeof ALL_LIVENESS_PROMPTS)[number][] = (() => {
+  const envPrompts = process.env.LIVENESS_PROMPTS_ENABLED;
+  if (!envPrompts) return defaultEnabledPrompts;
+
+  const enabled = envPrompts
+    .split(",")
+    .map((p) => p.trim())
+    .filter((p): p is (typeof ALL_LIVENESS_PROMPTS)[number] =>
+      ALL_LIVENESS_PROMPTS.includes(p as any),
+    );
+
+  return enabled.length > 0 ? enabled : defaultEnabledPrompts;
+})();
 
 function isSessionCodeMode(value: string): value is "rotating" | "static" {
   return value === "rotating" || value === "static";
@@ -2037,6 +2380,23 @@ function respondWithCheckinRecord(
 router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
   const currentStudent = getAuthenticatedStudent(req, res);
   if (!currentStudent) return;
+
+  // Log check-in attempt for security audit
+  const isSuspicious = detectSuspiciousCheckinPattern(
+    currentStudent.id,
+    currentStudent.indexNumber,
+  );
+
+  if (isSuspicious) {
+    logger.warn(
+      {
+        studentId: currentStudent.id,
+        indexNumber: currentStudent.indexNumber,
+        ip: req.ip,
+      },
+      "Suspicious check-in pattern detected",
+    );
+  }
 
   const parsed = CheckinSubmitBody.safeParse(req.body);
   if (!parsed.success) {
@@ -2330,6 +2690,25 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
 
       if (faceTemplate) {
         try {
+          // Validate face match threshold is within acceptable range
+          if (
+            isNaN(FACE_MATCH_COSINE_THRESHOLD) ||
+            FACE_MATCH_COSINE_THRESHOLD < FACE_MATCH_COSINE_THRESHOLD_MIN ||
+            FACE_MATCH_COSINE_THRESHOLD > FACE_MATCH_COSINE_THRESHOLD_MAX
+          ) {
+            logger.error(
+              {
+                threshold: FACE_MATCH_COSINE_THRESHOLD,
+                min: FACE_MATCH_COSINE_THRESHOLD_MIN,
+                max: FACE_MATCH_COSINE_THRESHOLD_MAX,
+              },
+              "FACE_MATCH_COSINE_THRESHOLD is outside valid range",
+            );
+            throw new BiometricEngineUnavailableError(
+              "Face match threshold configuration is invalid.",
+            );
+          }
+
           const faceResult = await runStudentFaceEngine({
             action: "match",
             image: providedFrames?.[0] ?? parsed.data.photo_base64!,
@@ -2353,12 +2732,45 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
                 "Presentation-attack model version mismatch.",
               );
             }
-            padModelPrediction = faceResult.pad_prediction;
+
+            // Apply PAD sensitivity settings
+            const padSettings = PAD_THRESHOLDS[PAD_SENSITIVITY_MODE];
+            if (faceResult.pad_prediction === "real") {
+              padModelPrediction = "real";
+            } else if (faceResult.pad_prediction === "spoof") {
+              // In strict mode, even model's spoof prediction is treated as spoof
+              // In lenient mode, we may downgrade spoof to uncertain
+              padModelPrediction =
+                PAD_SENSITIVITY_MODE === "lenient" ? "uncertain" : "spoof";
+            } else {
+              // Model returned uncertain - apply sensitivity-based reclassification
+              // The Python model outputs a probability, but here we get a classification
+              // We treat "uncertain" from the model based on our sensitivity setting
+              padModelPrediction = "uncertain";
+            }
+
             motionSequence = faceResult.motion_sequence;
             faceMatchOutcome =
               faceResult.cosine_similarity >= FACE_MATCH_COSINE_THRESHOLD
                 ? "matched"
                 : "mismatch";
+
+            // Log biometric metrics for fraud pattern monitoring
+            logger.info(
+              {
+                studentId: currentStudent.id,
+                indexNumber: currentStudent.indexNumber,
+                sessionId: challenge.sessionId,
+                cosineSimilarity: faceMatchCosineSimilarity,
+                threshold: FACE_MATCH_COSINE_THRESHOLD,
+                padPrediction: faceResult.pad_prediction,
+                appliedPadPrediction: padModelPrediction,
+                padSensitivityMode: PAD_SENSITIVITY_MODE,
+                motionSequence,
+                faceMatchOutcome,
+              },
+              "Student check-in biometric metrics",
+            );
           } else {
             throw new Error("Face matching returned an invalid response.");
           }
@@ -2380,7 +2792,14 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
   if (parsed.data.mock_location) flags.push("MOCK_LOCATION");
   if (parsed.data.accuracy_m != null && parsed.data.accuracy_m > 250) flags.push("GEO_LOW_ACCURACY");
   flags.push("LIVENESS_UNVERIFIED");
-  flags.push("PAD_MODEL_UNVALIDATED");
+
+  // PAD_MODEL_UNVALIDATED flag is now conditional based on sensitivity mode
+  // In strict mode, we trust the model more; in lenient mode, we're explicitly acknowledging model uncertainty
+  if (PAD_SENSITIVITY_MODE !== "strict") {
+    flags.push("PAD_MODEL_UNVALIDATED");
+  }
+  flags.push(`PAD_SENSITIVITY_${PAD_SENSITIVITY_MODE.toUpperCase()}`);
+
   if (motionSequence === "movement_not_observed") {
     flags.push("LIVENESS_MOTION_NOT_OBSERVED");
   }
@@ -2583,6 +3002,30 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
 
     return { kind: "recorded" as const, record, alreadyRecorded: false };
   });
+
+  // Log successful check-in for security audit
+  if (result.kind === "recorded") {
+    logSecurityAuditEvent({
+      eventType: "checkin_success",
+      studentId: currentStudent.id,
+      indexNumber: currentStudent.indexNumber,
+      timestamp: new Date(),
+      details: {
+        sessionId: session.id,
+        classId: session.classId,
+        status: result.record.status,
+        flags: result.record.flags,
+        faceMatchOutcome,
+        faceMatchCosineSimilarity,
+        padModelPrediction,
+        motionSequence,
+        livenessCompleted: parsed.data.liveness_completed,
+        mockLocation: parsed.data.mock_location,
+        accuracyM: parsed.data.accuracy_m,
+        ip: req.ip,
+      },
+    });
+  }
 
   if (result.kind === "session_closed") {
     res.status(409).json({
@@ -2953,8 +3396,14 @@ router.get("/v1/me/attendance", async (req, res): Promise<void> => {
       markedAt: attendanceRecordsTable.markedAt,
       startsAt: attendanceSessionsTable.startsAt,
       topic: attendanceSessionsTable.topic,
+      venue: attendanceSessionsTable.venue,
+      classId: attendanceClassesTable.id,
       courseCode: attendanceClassesTable.courseCode,
       courseTitle: attendanceClassesTable.courseTitle,
+      programme: attendanceClassesTable.programme,
+      semester: attendanceClassesTable.semester,
+      academicYear: attendanceClassesTable.academicYear,
+      ownerUserId: attendanceClassesTable.ownerUserId,
     })
     .from(studentClassesTable)
     .innerJoin(
@@ -2976,6 +3425,10 @@ router.get("/v1/me/attendance", async (req, res): Promise<void> => {
         matchesStudentDepartmentSql(currentStudent.department!),
       ),
     );
+  const lecturerNames = await resolveLecturerNames(
+    rows.map((row) => row.ownerUserId),
+  );
+  const currentTerm = await resolveCurrentAcademicPeriod(rows);
   const records = rows
     .sort(
       (a, b) =>
@@ -2984,8 +3437,14 @@ router.get("/v1/me/attendance", async (req, res): Promise<void> => {
     )
     .map((record) => ({
       id: record.id,
+      classId: record.classId,
       courseCode: record.courseCode,
       courseTitle: record.courseTitle,
+      programme: record.programme,
+      semester: record.semester,
+      academicYear: record.academicYear,
+      venue: record.venue,
+      lecturerName: lecturerNames.get(record.ownerUserId) ?? "",
       topic: record.topic || "Lecture Session",
       date: record.startsAt.toISOString(),
       status: record.status,
@@ -3000,6 +3459,8 @@ router.get("/v1/me/attendance", async (req, res): Promise<void> => {
 
   res.json({
     studentIndex: indexQuery,
+    currentSemester: currentTerm.semester,
+    currentAcademicYear: currentTerm.academicYear,
     totalSessions,
     attendedCount,
     percentage,

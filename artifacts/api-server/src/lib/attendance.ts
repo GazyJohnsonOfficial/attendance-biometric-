@@ -26,6 +26,14 @@ export type AttendanceClassRecord = Omit<AttendanceClass, "academicTermId"> & {
   academicTermId?: string | null;
 };
 
+export type AttendanceSessionRecord = Omit<
+  AttendanceSession,
+  "cancelledAt" | "cancelReason"
+> & {
+  cancelledAt?: Date | null;
+  cancelReason?: string | null;
+};
+
 export function averageAttendancePercentage(
   attendedRecords: number,
   denominator: number,
@@ -178,7 +186,7 @@ export async function isClassAutomaticallyArchived(
 export async function findOwnedSession(
   sessionId: string,
   ownerUserId: string,
-): Promise<AttendanceSession | null> {
+): Promise<AttendanceSessionRecord | null> {
   if (!hasDatabaseConnection()) {
     const session = memoryStore.sessions.find((s) => s.id === sessionId);
     if (!session) return null;
@@ -216,7 +224,7 @@ export async function getClassItem(classroom: AttendanceClassRecord) {
     faceEnrolled: boolean;
     verificationStatus: string;
   }>;
-  let sessions: AttendanceSession[];
+  let sessions: AttendanceSessionRecord[];
 
   if (!hasDatabaseConnection()) {
     rosterRows = memoryStore.roster
@@ -355,7 +363,7 @@ export async function getRosterResponse(classId: string) {
   };
 }
 
-export async function getSessionItem(session: AttendanceSession) {
+export async function getSessionItem(session: AttendanceSessionRecord) {
   let rosterRows: Array<{ id: string; linkStatus: string; faceEnrolled: boolean }>;
   let recordRows: Array<{ status: string }>;
 
@@ -404,6 +412,8 @@ export async function getSessionItem(session: AttendanceSession) {
     pinMoved: Boolean(session.pinMoved),
     locationSkipped: Boolean(session.locationSkipped),
     status: session.status,
+    cancelledAt: session.cancelledAt ?? null,
+    cancelReason: session.cancelReason ?? null,
     rosterCount: rosterRows.length,
     registeredCount: rosterRows.filter(
       (row) => row.linkStatus === "matched" || row.linkStatus === "needs_approval",
@@ -505,7 +515,7 @@ export async function getSessionRecords(sessionId: string) {
   );
 }
 
-export async function getSessionDetail(session: AttendanceSession) {
+export async function getSessionDetail(session: AttendanceSessionRecord) {
   const [sessionItem, records] = await Promise.all([
     getSessionItem(session),
     getSessionRecords(session.id),

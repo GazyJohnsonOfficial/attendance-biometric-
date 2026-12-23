@@ -33,6 +33,7 @@ import {
   attendanceRecordsTable,
   attendanceRosterTable,
   attendanceSessionsTable,
+  courseAnnouncementsTable,
   desc,
   db,
   eq,
@@ -123,6 +124,71 @@ const ExtendSessionBody = z.object({
 const ReopenSessionBody = z.object({
   reason: z.string().trim().min(3).max(500),
 });
+
+const CancelSessionBody = z.object({
+  reason: z.string().trim().min(3).max(500),
+  notifyStudents: z.boolean().default(true),
+  sendEmail: z.boolean().default(true),
+});
+
+const CreateAnnouncementBody = z.object({
+  title: z.string().trim().min(2).max(160),
+  message: z.string().trim().min(3).max(2000),
+  category: z
+    .enum(["general", "schedule_update", "attendance_alert"])
+    .default("general"),
+  sessionId: z.string().uuid().nullable().optional(),
+  sendEmail: z.boolean().default(true),
+});
+
+async function persistCourseAnnouncementRecord(input: {
+  classId: string;
+  sessionId?: string | null;
+  lecturerUserId: string;
+  category: string;
+  title: string;
+  message: string;
+  sendEmail: boolean;
+  sentEmailCount: number;
+  failedEmailCount: number;
+  emailStatus: string;
+}) {
+  if (!hasDatabaseConnection()) {
+    const item = {
+      id: randomUUID(),
+      classId: input.classId,
+      sessionId: input.sessionId ?? null,
+      lecturerUserId: input.lecturerUserId,
+      category: input.category,
+      title: input.title,
+      message: input.message,
+      sendEmail: input.sendEmail,
+      sentEmailCount: input.sentEmailCount,
+      failedEmailCount: input.failedEmailCount,
+      emailStatus: input.emailStatus,
+      createdAt: new Date(),
+    };
+    memoryStore.courseAnnouncements.unshift(item);
+    return item;
+  }
+
+  const [created] = await db
+    .insert(courseAnnouncementsTable)
+    .values({
+      classId: input.classId,
+      sessionId: input.sessionId ?? null,
+      lecturerUserId: input.lecturerUserId,
+      category: input.category,
+      title: input.title,
+      message: input.message,
+      sendEmail: input.sendEmail,
+      sentEmailCount: input.sentEmailCount,
+      failedEmailCount: input.failedEmailCount,
+      emailStatus: input.emailStatus,
+    })
+    .returning();
+  return created;
+}
 
 type OwnedSession = NonNullable<Awaited<ReturnType<typeof findOwnedSession>>>;
 type OwnedClass = NonNullable<Awaited<ReturnType<typeof findOwnedClass>>>;
@@ -447,6 +513,22 @@ router.post(
     );
     const emailWarning = notificationWarning("Email", emailDelivery);
     if (emailWarning) warnings.push(emailWarning);
+
+    await persistCourseAnnouncementRecord({
+      classId: classroom.id,
+      sessionId: session.id,
+      lecturerUserId: req.userId!,
+      category: session.status === "open" ? "attendance_open" : "schedule_update",
+      title:
+        session.status === "open"
+          ? `${classroom.courseCode} check-in is open`
+          : `New lecture scheduled: ${classroom.courseCode}`,
+      message: `${session.topic} at ${session.venue} (${session.startsAt.toLocaleString()}).`,
+      sendEmail: true,
+      sentEmailCount: emailDelivery.sent,
+      failedEmailCount: emailDelivery.failed,
+      emailStatus: emailDelivery.status,
+    });
 
     if (session.status === "open") {
       const pushDelivery = await deliverSessionOpenPush(
@@ -2184,6 +2266,293 @@ router.get(
     );
     res.setHeader("Content-Disposition", `attachment; filename="${safeName}.xlsx"`);
     res.send(Buffer.from(buffer));
+  },
+);
+
+router.post(
+  "/sessions/:sessionId/cancel",
+  async (req, res): Promise<void> => {
+    const params = CloseSessionParams.safeParse(req.params);
+    if (!params.success) {
+      res.status(400).json({ error: params.error.message });
+      return;
+    }
+    const parsed = CancelSessionBody.safeParse(req.body ?? {});
+    if (!parsed.success) {
+      res.status(400).json({
+        error: "Provide a cancellation reason (at least 3 characters).",
+      });
+      return;
+    }
+
+    const session = await findOwnedSession(params.data.sessionId, req.userId!);
+    if (!session) {
+      res.status(404).json({ error: "Session not found." });
+      return;
+    }
+    if (session.status === "cancelled") {
+      res.status(409).json({ error: "This lecture is already cancelled." });
+      return;
+    }
+    if (session.status === "closed" || session.status === "finalized") {
+      res.status(409).json({
+        error: "Closed or finalized sessions cannot be cancelled.",
+      });
+      return;
+    }
+
+    const classroom = await findOwnedClass(session.classId, req.userId!, true);
+    if (!classroom) {
+      res.status(404).json({ error: "Class not found." });
+      return;
+    }
+
+    const now = new Date();
+    let cancelled;
+    if (!hasDatabaseConnection()) {
+      const target = memoryStore.sessions.find((s) => s.id === session.id)!;
+      target.status = "cancelled";
+      target.cancelledAt = now;
+      target.cancelReason = parsed.data.reason;
+      cancelled = target;
+    } else {
+      [cancelled] = await db
+        .update(attendanceSessionsTable)
+        .set({
+          status: "cancelled",
+          cancelledAt: now,
+          cancelReason: parsed.data.reason,
+        })
+        .where(eq(attendanceSessionsTable.id, session.id))
+        .returning();
+    }
+
+    await writeAttendanceAudit(
+      req.userId!,
+      "session",
+      session.id,
+      "session_cancelled",
+      {
+        courseCode: classroom.courseCode,
+        reason: parsed.data.reason,
+      },
+    );
+    publishSessionLiveUpdate(session.id);
+
+    const warnings: string[] = [];
+    if (parsed.data.notifyStudents) {
+      const title = `Lecture cancelled: ${classroom.courseCode}`;
+      const message = `${session.topic} (${session.venue}, ${session.startsAt.toLocaleString()}) has been cancelled. Reason: ${parsed.data.reason}`;
+
+      let emailDelivery = {
+        status: "not_sent" as string,
+        sent: 0,
+        failed: 0,
+      };
+      if (parsed.data.sendEmail) {
+        const recipients = await getClassNotificationRecipients(classroom.id);
+        emailDelivery = await sendNotificationEmails(
+          recipients,
+          title,
+          (recipient) =>
+            [
+              `Hello ${recipient.fullName},`,
+              "",
+              `The following ${classroom.courseCode} (${classroom.courseTitle}) lecture has been cancelled:`,
+              `Topic: ${session.topic}`,
+              `Scheduled: ${session.startsAt.toISOString()}`,
+              `Venue: ${session.venue}`,
+              `Reason: ${parsed.data.reason}`,
+              "",
+              "This cancelled lecture will not count toward your attendance percentage.",
+            ].join("\n"),
+        );
+        const warning = notificationWarning("Email", emailDelivery);
+        if (warning) warnings.push(warning);
+      }
+
+      await persistCourseAnnouncementRecord({
+        classId: classroom.id,
+        sessionId: session.id,
+        lecturerUserId: req.userId!,
+        category: "cancelled",
+        title,
+        message,
+        sendEmail: parsed.data.sendEmail,
+        sentEmailCount: emailDelivery.sent,
+        failedEmailCount: emailDelivery.failed,
+        emailStatus: emailDelivery.status,
+      });
+
+      const pushDelivery = await sendClassPushNotification(classroom.id, {
+        title,
+        body: message,
+        data: {
+          type: "session_cancelled",
+          classId: classroom.id,
+          sessionId: session.id,
+          courseCode: classroom.courseCode,
+        },
+      });
+      const pushWarn = notificationWarning("Push", pushDelivery);
+      if (pushWarn) warnings.push(pushWarn);
+    }
+
+    res.json({
+      ...(await getSessionItem(cancelled)),
+      warnings,
+    });
+  },
+);
+
+router.get(
+  "/classes/:classId/announcements",
+  async (req, res): Promise<void> => {
+    const classroom = await findOwnedClass(req.params.classId, req.userId!, true);
+    if (!classroom) {
+      res.status(404).json({ error: "Class not found." });
+      return;
+    }
+
+    if (!hasDatabaseConnection()) {
+      const items = memoryStore.courseAnnouncements
+        .filter((item) => item.classId === classroom.id)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      res.json(items);
+      return;
+    }
+
+    const rows = await db
+      .select({
+        id: courseAnnouncementsTable.id,
+        classId: courseAnnouncementsTable.classId,
+        sessionId: courseAnnouncementsTable.sessionId,
+        lecturerUserId: courseAnnouncementsTable.lecturerUserId,
+        category: courseAnnouncementsTable.category,
+        title: courseAnnouncementsTable.title,
+        message: courseAnnouncementsTable.message,
+        sendEmail: courseAnnouncementsTable.sendEmail,
+        sentEmailCount: courseAnnouncementsTable.sentEmailCount,
+        failedEmailCount: courseAnnouncementsTable.failedEmailCount,
+        emailStatus: courseAnnouncementsTable.emailStatus,
+        createdAt: courseAnnouncementsTable.createdAt,
+        sessionTopic: attendanceSessionsTable.topic,
+        sessionStartsAt: attendanceSessionsTable.startsAt,
+        sessionStatus: attendanceSessionsTable.status,
+      })
+      .from(courseAnnouncementsTable)
+      .leftJoin(
+        attendanceSessionsTable,
+        eq(courseAnnouncementsTable.sessionId, attendanceSessionsTable.id),
+      )
+      .where(eq(courseAnnouncementsTable.classId, classroom.id))
+      .orderBy(desc(courseAnnouncementsTable.createdAt));
+
+    res.json(rows);
+  },
+);
+
+router.post(
+  "/classes/:classId/announcements",
+  async (req, res): Promise<void> => {
+    const classroom = await findOwnedClass(req.params.classId, req.userId!, true);
+    if (!classroom) {
+      res.status(404).json({ error: "Class not found." });
+      return;
+    }
+
+    const parsed = CreateAnnouncementBody.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({
+        error: parsed.error.issues[0]?.message ?? "Invalid announcement details.",
+      });
+      return;
+    }
+
+    let linkedSession: OwnedSession | null = null;
+    if (parsed.data.sessionId) {
+      const candidate = await findOwnedSession(parsed.data.sessionId, req.userId!);
+      if (!candidate || candidate.classId !== classroom.id) {
+        res.status(400).json({
+          error: "Selected lecture session does not belong to this course.",
+        });
+        return;
+      }
+      linkedSession = candidate;
+    }
+
+    let emailDelivery = {
+      status: "not_sent" as string,
+      sent: 0,
+      failed: 0,
+    };
+
+    if (parsed.data.sendEmail) {
+      const recipients = await getClassNotificationRecipients(classroom.id);
+      emailDelivery = await sendNotificationEmails(
+        recipients,
+        `[${classroom.courseCode}] ${parsed.data.title}`,
+        (recipient) =>
+          [
+            `Hello ${recipient.fullName},`,
+            "",
+            `Course: ${classroom.courseCode} — ${classroom.courseTitle}`,
+            ...(linkedSession
+              ? [
+                  `Related Lecture: ${linkedSession.topic} (${linkedSession.venue}, ${linkedSession.startsAt.toISOString()})`,
+                ]
+              : []),
+            "",
+            parsed.data.message,
+            "",
+            "Open the Rollcallgo student app for updates and attendance check-in.",
+          ].join("\n"),
+      );
+    }
+
+    const created = await persistCourseAnnouncementRecord({
+      classId: classroom.id,
+      sessionId: linkedSession?.id ?? null,
+      lecturerUserId: req.userId!,
+      category: parsed.data.category,
+      title: parsed.data.title,
+      message: parsed.data.message,
+      sendEmail: parsed.data.sendEmail,
+      sentEmailCount: emailDelivery.sent,
+      failedEmailCount: emailDelivery.failed,
+      emailStatus: emailDelivery.status,
+    });
+
+    await sendClassPushNotification(classroom.id, {
+      title: `${classroom.courseCode}: ${parsed.data.title}`,
+      body: parsed.data.message,
+      data: {
+        type: "course_announcement",
+        classId: classroom.id,
+        ...(linkedSession ? { sessionId: linkedSession.id } : {}),
+        courseCode: classroom.courseCode,
+      },
+    });
+
+    await writeAttendanceAudit(
+      req.userId!,
+      "class",
+      classroom.id,
+      "course_announcement_sent",
+      {
+        announcementId: created.id,
+        category: parsed.data.category,
+        sessionId: linkedSession?.id ?? null,
+        sendEmail: parsed.data.sendEmail,
+        emailStatus: emailDelivery.status,
+        sentEmailCount: emailDelivery.sent,
+      },
+    );
+
+    res.status(201).json({
+      ...created,
+      emailDelivery,
+    });
   },
 );
 

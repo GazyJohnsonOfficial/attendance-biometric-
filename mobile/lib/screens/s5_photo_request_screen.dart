@@ -437,7 +437,7 @@ class _S5PhotoRequestScreenState extends State<S5PhotoRequestScreen> {
                               borderRadius: BorderRadius.circular(28)),
                         ),
                         child: const Text(
-                          'Return to My Classes',
+                          'Return to Courses',
                           style: TextStyle(
                               fontSize: 15, fontWeight: FontWeight.w700),
                         ),
