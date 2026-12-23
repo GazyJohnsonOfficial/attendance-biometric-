@@ -210,18 +210,27 @@ async function deliverSessionScheduleEmail(
   session: OwnedSession,
   classroom: OwnedClass,
   actorUserId: string,
+  lectureNote?: string,
 ) {
   const recipients = await getClassNotificationRecipients(classroom.id);
+  const isOpenNow = session.status === "open";
   const delivery = await sendNotificationEmails(
     recipients,
-    `Session scheduled: ${classroom.courseCode}`,
+    isOpenNow
+      ? `Attendance check-in open: ${classroom.courseCode}`
+      : `Lecture scheduled: ${classroom.courseCode}`,
     () =>
       [
-        `A Rollcallgo attendance session has been scheduled for ${classroom.courseCode} - ${session.topic}.`,
+        isOpenNow
+          ? `Live attendance check-in is now open for ${classroom.courseCode} — ${session.topic}.`
+          : `An upcoming lecture has been scheduled for ${classroom.courseCode} — ${session.topic}.`,
         `Venue: ${session.venue}.`,
         `Starts: ${session.startsAt.toISOString()}.`,
         `Ends: ${session.endsAt.toISOString()}.`,
-        "Open the Rollcallgo student app when the session begins and enter the current projector code to check in.",
+        ...(lectureNote ? [`Note: ${lectureNote}`] : []),
+        isOpenNow
+          ? "Open the Rollcallgo student app now and enter or scan the projector code to check in."
+          : "View your updated class schedule in the Rollcallgo student app.",
       ].join("\n"),
   );
   if (delivery.status !== "no_recipients") {
@@ -506,38 +515,46 @@ router.post(
       },
     );
 
-    const emailDelivery = await deliverSessionScheduleEmail(
-      session,
-      classroom,
-      req.userId!,
-    );
-    const emailWarning = notificationWarning("Email", emailDelivery);
-    if (emailWarning) warnings.push(emailWarning);
+    const notifyStudents = req.body?.notifyStudents !== false;
+    const lectureNote =
+      typeof req.body?.lectureNote === "string" ? req.body.lectureNote.trim() : "";
 
-    await persistCourseAnnouncementRecord({
-      classId: classroom.id,
-      sessionId: session.id,
-      lecturerUserId: req.userId!,
-      category: session.status === "open" ? "attendance_open" : "schedule_update",
-      title:
-        session.status === "open"
-          ? `${classroom.courseCode} check-in is open`
-          : `New lecture scheduled: ${classroom.courseCode}`,
-      message: `${session.topic} at ${session.venue} (${session.startsAt.toLocaleString()}).`,
-      sendEmail: true,
-      sentEmailCount: emailDelivery.sent,
-      failedEmailCount: emailDelivery.failed,
-      emailStatus: emailDelivery.status,
-    });
-
-    if (session.status === "open") {
-      const pushDelivery = await deliverSessionOpenPush(
+    if (notifyStudents) {
+      const emailDelivery = await deliverSessionScheduleEmail(
         session,
-        classroom.courseCode,
+        classroom,
         req.userId!,
+        lectureNote || undefined,
       );
-      const pushWarning = notificationWarning("Push", pushDelivery);
-      if (pushWarning) warnings.push(pushWarning);
+      const emailWarning = notificationWarning("Email", emailDelivery);
+      if (emailWarning) warnings.push(emailWarning);
+
+      const baseScheduleMsg = `${session.topic} at ${session.venue} (${session.startsAt.toLocaleString()}).`;
+      await persistCourseAnnouncementRecord({
+        classId: classroom.id,
+        sessionId: session.id,
+        lecturerUserId: req.userId!,
+        category: session.status === "open" ? "attendance_open" : "schedule_update",
+        title:
+          session.status === "open"
+            ? `${classroom.courseCode} check-in is open`
+            : `New lecture scheduled: ${classroom.courseCode}`,
+        message: lectureNote ? `${baseScheduleMsg} ${lectureNote}` : baseScheduleMsg,
+        sendEmail: true,
+        sentEmailCount: emailDelivery.sent,
+        failedEmailCount: emailDelivery.failed,
+        emailStatus: emailDelivery.status,
+      });
+
+      if (session.status === "open") {
+        const pushDelivery = await deliverSessionOpenPush(
+          session,
+          classroom.courseCode,
+          req.userId!,
+        );
+        const pushWarning = notificationWarning("Push", pushDelivery);
+        if (pushWarning) warnings.push(pushWarning);
+      }
     }
 
     res.status(201).json(

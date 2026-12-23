@@ -2713,6 +2713,7 @@ function ClassPage({ classId }: { classId: string }) {
   const learnedCourses = useLearnedCourses();
   const submitRefRequest = useSubmitReferenceRequest();
   const createSession = useCreateSession();
+  const openSession = useOpenSession();
   const cancelSession = useCancelSession();
   const classAnnouncements = useClassAnnouncements(classId);
   const createAnnouncement = useCreateClassAnnouncement();
@@ -2723,6 +2724,12 @@ function ClassPage({ classId }: { classId: string }) {
   const [activeTab, setActiveTab] = useState<'roster' | 'identity' | 'sessions' | 'announcements' | 'reports'>('roster');
   const [reportThreshold, setReportThreshold] = useState(75);
   const [createOpen, setCreateOpen] = useState(false);
+  const [scheduleLectureOpen, setScheduleLectureOpen] = useState(false);
+  const [scheduleTopic, setScheduleTopic] = useState('');
+  const [scheduleStartsAt, setScheduleStartsAt] = useState('');
+  const [scheduleEndsAt, setScheduleEndsAt] = useState('');
+  const [scheduleNote, setScheduleNote] = useState('');
+  const [scheduleNotifyStudents, setScheduleNotifyStudents] = useState(true);
   const [announceOpen, setAnnounceOpen] = useState(false);
   const [announceTitle, setAnnounceTitle] = useState('');
   const [announceMessage, setAnnounceMessage] = useState('');
@@ -2949,6 +2956,59 @@ function ClassPage({ classId }: { classId: string }) {
   const defaultLocalStart = toLocalInput(new Date());
   const defaultLocalEnd = toLocalInput(new Date(Date.now() + 90 * 60000));
 
+  const openScheduleLectureModal = () => {
+    const start = new Date();
+    start.setDate(start.getDate() + 1);
+    start.setHours(10, 0, 0, 0);
+    const end = new Date(start.getTime() + 90 * 60000);
+    setScheduleTopic('');
+    setScheduleStartsAt(toLocalInput(start));
+    setScheduleEndsAt(toLocalInput(end));
+    setScheduleNote('');
+    setScheduleNotifyStudents(true);
+    setScheduleLectureOpen(true);
+  };
+
+  const submitScheduleLecture = (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const starts = new Date(scheduleStartsAt);
+    const ends = scheduleEndsAt ? new Date(scheduleEndsAt) : new Date(starts.getTime() + 90 * 60000);
+    const data = {
+      topic: scheduleTopic.trim(),
+      startsAt: starts.toISOString(),
+      endsAt: ends.toISOString(),
+      lateAfterMinutes: null,
+      venue: venueInput.trim(),
+      expectedStudents: Math.max(1, roster.data?.rosterCount ?? c.rosterCount ?? 1),
+      codeMode: 'rotating' as const,
+      radiusM,
+      location: pinState,
+      openImmediately: false,
+      notifyStudents: scheduleNotifyStudents,
+      lectureNote: scheduleNote.trim() || undefined,
+    } as SessionInput;
+
+    createSession.mutate(
+      { classId, data },
+      {
+        onSuccess: (session) => {
+          qc.invalidateQueries({ queryKey: getListClassSessionsQueryKey(classId) });
+          qc.invalidateQueries({ queryKey: getGetAttendanceOverviewQueryKey() });
+          qc.invalidateQueries({ queryKey: lecturerKeys.allSessions });
+          qc.invalidateQueries({ queryKey: ['lecturer', 'class-announcements', classId] });
+          setScheduleLectureOpen(false);
+          setActiveTab('sessions');
+          toast({
+            title: 'Upcoming lecture scheduled',
+            description: scheduleNotifyStudents
+              ? `${session.topic} added for ${formatDate(session.startsAt)} and students notified.`
+              : `${session.topic} added to the course schedule.`,
+          });
+        },
+      },
+    );
+  };
+
   const openCopyModal = () => {
     const targetTerm = academicTerms.data?.find((term) => term.id !== c.academicTermId);
     if (!targetTerm) {
@@ -3044,8 +3104,16 @@ function ClassPage({ classId }: { classId: string }) {
                 >
                   <Megaphone size={15} /> Send announcement
                 </button>
+                <button
+                  type="button"
+                  className="btn btn-outline whitespace-nowrap shrink-0"
+                  onClick={openScheduleLectureModal}
+                  data-testid="button-schedule-lecture"
+                >
+                  <CalendarDays size={15} /> Schedule lecture
+                </button>
                 <button className="btn btn-primary whitespace-nowrap shrink-0" onClick={() => setCreateOpen(true)} data-testid="button-start-session">
-                  <Plus size={16} /> Schedule / start lecture
+                  <Radio size={15} /> Start attendance
                 </button>
               </>
             )}
@@ -3286,6 +3354,25 @@ function ClassPage({ classId }: { classId: string }) {
                       )}
                     </Link>
                     <div className="flex flex-wrap items-center gap-2">
+                      {s.status === 'scheduled' && !c.archived && !termHasEnded && (
+                        <button
+                          type="button"
+                          disabled={openSession.isPending}
+                          className="rounded-lg bg-primary px-2.5 py-1 text-xs font-semibold text-primary-foreground hover:opacity-90 cursor-pointer"
+                          onClick={() =>
+                            openSession.mutate(s.id, {
+                              onSuccess: () => {
+                                qc.invalidateQueries({ queryKey: getListClassSessionsQueryKey(classId) });
+                                qc.invalidateQueries({ queryKey: lecturerKeys.allSessions });
+                                setLocation(`/sessions/${s.id}`);
+                              },
+                            })
+                          }
+                          data-testid={`button-open-attendance-${s.id}`}
+                        >
+                          Open attendance
+                        </button>
+                      )}
                       {(s.status === 'scheduled' || s.status === 'open') && !c.archived && !termHasEnded && (
                         <button
                           type="button"
@@ -3307,7 +3394,9 @@ function ClassPage({ classId }: { classId: string }) {
                     <span className="text-muted-foreground">
                       {s.status === 'cancelled'
                         ? 'Does not count toward required sessions'
-                        : `${s.checkedInCount} of ${s.rosterCount} checked in`}
+                        : s.status === 'scheduled'
+                          ? 'Upcoming lecture · Attendance check-in not opened yet'
+                          : `${s.checkedInCount} of ${s.rosterCount} checked in`}
                     </span>
                     {s.reviewCount > 0 && <Badge tone="warn">{s.reviewCount} review</Badge>}
                   </div>
@@ -3316,7 +3405,7 @@ function ClassPage({ classId }: { classId: string }) {
             </div>
           ) : (
             <div className="p-5">
-              <EmptyState title="No sessions yet" body="Schedule or start an attendance lecture when your class is ready." />
+              <EmptyState title="No lectures or sessions yet" body="Schedule an upcoming lecture to notify students ahead of time, or start attendance right now." />
             </div>
           )}
         </section>
@@ -3412,8 +3501,11 @@ function ClassPage({ classId }: { classId: string }) {
       )}
 
       {createOpen && (
-        <Modal title="Schedule or start a lecture session" close={() => setCreateOpen(false)}>
+        <Modal title="Start attendance session" close={() => setCreateOpen(false)}>
           <form onSubmit={newSession} className="space-y-4">
+            <p className="text-xs leading-5 text-muted-foreground">
+              Launch a real-time QR &amp; biometric attendance session now, or uncheck &ldquo;Open attendance immediately&rdquo; to queue the attendance window for later.
+            </p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-lg border bg-muted/30 px-3.5 py-2.5 text-xs tabular-nums">
               <span>
                 Roster: <b className="font-mono">{roster.data?.rosterCount ?? c.rosterCount}</b>
@@ -3554,8 +3646,8 @@ function ClassPage({ classId }: { classId: string }) {
             <label className="flex items-start gap-3 rounded-lg border bg-muted/35 p-3 text-xs">
               <input name="openImmediately" type="checkbox" defaultChecked className="mt-0.5 accent-primary" />
               <span>
-                <b>Open session immediately</b>
-                <span className="mt-1 block text-muted-foreground">Display the live rotating QR and typed code as soon as it is created.</span>
+                <b>Open attendance immediately</b>
+                <span className="mt-1 block text-muted-foreground">Display the live rotating QR and typed check-in code right away (uncheck to schedule this attendance window for later).</span>
               </span>
             </label>
             <label className="block text-xs font-semibold">
@@ -3569,7 +3661,7 @@ function ClassPage({ classId }: { classId: string }) {
             <div className="flex justify-end gap-2">
               <button type="button" className="btn btn-outline" onClick={() => setCreateOpen(false)}>Cancel</button>
               <button className="btn btn-primary" disabled={createSession.isPending || !venueInput} data-testid="button-confirm-start-session">
-                {createSession.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <Radio size={15} />} Create session
+                {createSession.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <Radio size={15} />} Create attendance session
               </button>
             </div>
           </form>
@@ -3954,6 +4046,112 @@ function ClassPage({ classId }: { classId: string }) {
               >
                 {cancelSession.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <Ban size={15} />}
                 Cancel lecture
+              </button>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {scheduleLectureOpen && (
+        <Modal title="Schedule upcoming lecture" close={() => setScheduleLectureOpen(false)}>
+          <form onSubmit={submitScheduleLecture} className="space-y-4">
+            <p className="text-xs leading-5 text-muted-foreground">
+              Let enrolled students know ahead of time when and where your next class meets. Attendance check-in stays closed until you open it on class day.
+            </p>
+            <label className="block text-xs font-semibold">
+              Lecture topic
+              <input
+                className="field mt-1.5"
+                value={scheduleTopic}
+                onChange={(e) => setScheduleTopic(e.target.value)}
+                placeholder="e.g. Week 7 · Network Routing & Protocols"
+                minLength={2}
+                maxLength={160}
+                required
+                data-testid="input-schedule-lecture-topic"
+              />
+            </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block text-xs font-semibold">
+                Lecture start
+                <input
+                  type="datetime-local"
+                  className="field mt-1.5"
+                  value={scheduleStartsAt}
+                  onChange={(e) => setScheduleStartsAt(e.target.value)}
+                  required
+                  data-testid="input-schedule-lecture-start"
+                />
+              </label>
+              <label className="block text-xs font-semibold">
+                Lecture end
+                <input
+                  type="datetime-local"
+                  className="field mt-1.5"
+                  value={scheduleEndsAt}
+                  onChange={(e) => setScheduleEndsAt(e.target.value)}
+                  required
+                  data-testid="input-schedule-lecture-end"
+                />
+              </label>
+            </div>
+            <label className="block text-xs font-semibold text-foreground">
+              Venue / lecture hall
+              <select
+                className="field mt-1.5"
+                value={venueInput}
+                onChange={(e) => handleVenueChange(e.target.value)}
+                required
+                data-testid="select-schedule-lecture-venue"
+              >
+                {(learnedLocations.data ?? []).length === 0 ? (
+                  <option value="">No approved venues available</option>
+                ) : (
+                  (learnedLocations.data ?? []).map((loc) => (
+                    <option key={loc.name} value={loc.name}>
+                      {loc.name}{loc.building ? ` · ${loc.building}` : ''}
+                    </option>
+                  ))
+                )}
+              </select>
+            </label>
+            <label className="block text-xs font-semibold">
+              Note for students (optional)
+              <textarea
+                className="field mt-1.5 min-h-20"
+                value={scheduleNote}
+                onChange={(e) => setScheduleNote(e.target.value)}
+                placeholder="e.g. Read Chapter 4 before class or bring your laptop."
+                maxLength={500}
+                data-testid="input-schedule-lecture-note"
+              />
+            </label>
+            <label className="flex items-start gap-3 rounded-lg border bg-muted/35 p-3 text-xs">
+              <input
+                type="checkbox"
+                checked={scheduleNotifyStudents}
+                onChange={(e) => setScheduleNotifyStudents(e.target.checked)}
+                className="mt-0.5 accent-primary"
+                data-testid="checkbox-schedule-notify-students"
+              />
+              <span>
+                <b>Notify enrolled students (in-app &amp; email)</b>
+                <span className="mt-1 block text-muted-foreground">
+                  Posts the lecture onto students’ weekly schedule and sends an email reminder.
+                </span>
+              </span>
+            </label>
+            {createSession.isError && <InlineError text="Could not schedule this lecture. Check start/end times and venue." />}
+            <div className="flex justify-end gap-2">
+              <button type="button" className="btn btn-outline" onClick={() => setScheduleLectureOpen(false)}>Cancel</button>
+              <button
+                type="submit"
+                disabled={createSession.isPending || !venueInput}
+                className="btn btn-primary"
+                data-testid="button-confirm-schedule-lecture"
+              >
+                {createSession.isPending ? <LoaderCircle size={15} className="animate-spin" /> : <CalendarDays size={15} />}
+                Schedule lecture
               </button>
             </div>
           </form>
