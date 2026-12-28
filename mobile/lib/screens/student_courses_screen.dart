@@ -117,234 +117,215 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
       extendBody: true,
       body: SafeArea(
         bottom: false,
-        child: widget.isLoading
-            ? const Center(
-                child: CircularProgressIndicator(color: kAppRoyalBlue),
-              )
-            : RefreshIndicator(
-                color: kAppRoyalBlue,
-                onRefresh: widget.onRefresh,
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 120),
-                  children: [
-                    // Header Bar
-                    Row(
-                      children: [
-                        _CircleNavButton(
-                          icon: Icons.chevron_left_rounded,
-                          iconSize: 24,
-                          onTap: () => widget.onTabChanged(0),
-                        ),
-                        const Expanded(
-                          child: Text(
-                            'My Courses & Programme',
-                            textAlign: TextAlign.center,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w800,
-                              fontSize: 17,
-                              color: kAppDeepNavy,
-                              letterSpacing: -0.3,
-                            ),
-                          ),
-                        ),
-                        _CircleNavButton(
-                          icon: Icons.refresh_rounded,
-                          iconSize: 20,
-                          onTap: widget.onRefresh,
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 18),
-
-                    // Borderless Programme & Academic Term Hero Card
-                    Container(
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color(0xFF0A1445),
-                            kAppDeepNavy,
-                            Color(0xFF1D3B8B),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(28),
-                        boxShadow: [
-                          BoxShadow(
-                            color: kAppDeepNavy.withValues(alpha: 0.22),
-                            blurRadius: 28,
-                            offset: const Offset(0, 14),
-                          ),
-                        ],
+        child: Column(
+          children: [
+            // Pinned Header Bar matching Profile & History
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+              child: Row(
+                children: [
+                  _CircleNavButton(
+                    icon: Icons.chevron_left_rounded,
+                    iconSize: 24,
+                    onTap: () => widget.onTabChanged(0),
+                  ),
+                  const Expanded(
+                    child: Text(
+                      'My Courses & Programme',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17.5,
+                        color: kAppDeepNavy,
+                        letterSpacing: -0.3,
                       ),
-                      child: Stack(
+                    ),
+                  ),
+                  _CircleNavButton(
+                    icon: Icons.refresh_rounded,
+                    iconSize: 20,
+                    onTap: widget.onRefresh,
+                  ),
+                ],
+              ),
+            ),
+
+            Expanded(
+              child: widget.isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: kAppRoyalBlue),
+                    )
+                  : RefreshIndicator(
+                      color: kAppRoyalBlue,
+                      onRefresh: widget.onRefresh,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.fromLTRB(20, 8, 20, 120),
                         children: [
-                          Positioned(
-                            top: -42,
-                            right: -30,
-                            child: Container(
-                              width: 145,
-                              height: 145,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white.withValues(alpha: 0.06),
-                              ),
+                          // Clean Native White Programme Card (matching Profile)
+                          Container(
+                            padding: const EdgeInsets.all(20),
+                            decoration: BoxDecoration(
+                              color: Colors.white,
+                              borderRadius: BorderRadius.circular(26),
+                              boxShadow: const [
+                                BoxShadow(
+                                  color: Color(0x0B0F172A),
+                                  blurRadius: 22,
+                                  offset: Offset(0, 8),
+                                ),
+                              ],
                             ),
-                          ),
-                          Positioned(
-                            bottom: -55,
-                            left: -25,
-                            child: Container(
-                              width: 120,
-                              height: 120,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: kAppRollcallOrange.withValues(alpha: 0.08),
-                              ),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.all(22),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Row(
                                   children: [
-                                    Flexible(
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 12,
-                                          vertical: 6,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.13),
-                                          borderRadius:
-                                              BorderRadius.circular(20),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Container(
-                                              width: 6,
-                                              height: 6,
-                                              decoration: const BoxDecoration(
-                                                color: kAppRollcallOrange,
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 7),
-                                            Flexible(
-                                              child: Text(
-                                                _termDisplay,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
+                                    Container(
+                                      width: 50,
+                                      height: 50,
+                                      decoration: BoxDecoration(
+                                        gradient: const LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: [
+                                            kAppRoyalBlue,
+                                            kAppDeepNavy,
                                           ],
+                                        ),
+                                        borderRadius:
+                                            BorderRadius.circular(16),
+                                      ),
+                                      child: const Icon(
+                                        Icons.school_rounded,
+                                        color: Colors.white,
+                                        size: 24,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 14),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            programmes.isNotEmpty
+                                                ? programmes.join(' · ')
+                                                : (widget.department.isNotEmpty
+                                                    ? widget.department
+                                                    : 'Student Programme'),
+                                            style: const TextStyle(
+                                              color: kAppDeepNavy,
+                                              fontSize: 18.5,
+                                              fontWeight: FontWeight.w800,
+                                              letterSpacing: -0.4,
+                                              height: 1.2,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            [
+                                              if (widget.department.isNotEmpty)
+                                                widget.department,
+                                              if (levels.isNotEmpty)
+                                                'Level ${levels.join(', ')}',
+                                            ].join(' · '),
+                                            style: const TextStyle(
+                                              color: kAppTextMuted,
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 14),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 11,
+                                        vertical: 5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFEEF2FF),
+                                        borderRadius:
+                                            BorderRadius.circular(14),
+                                      ),
+                                      child: Text(
+                                        _termDisplay,
+                                        style: const TextStyle(
+                                          color: kAppRoyalBlue,
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
                                         ),
                                       ),
                                     ),
-                                    const SizedBox(width: 10),
                                     Container(
                                       padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 6,
+                                        horizontal: 11,
+                                        vertical: 5,
                                       ),
                                       decoration: BoxDecoration(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.13),
-                                        borderRadius: BorderRadius.circular(20),
+                                        color: const Color(0xFFF4F6FB),
+                                        borderRadius:
+                                            BorderRadius.circular(14),
                                       ),
                                       child: Text(
-                                        widget.studentIndex,
+                                        'Index ${widget.studentIndex}',
                                         style: const TextStyle(
-                                          color: Colors.white,
+                                          color: kAppDeepNavy,
                                           fontSize: 11.5,
                                           fontWeight: FontWeight.w700,
-                                          letterSpacing: 0.3,
                                         ),
                                       ),
                                     ),
                                   ],
                                 ),
-                                const SizedBox(height: 18),
-                                Text(
-                                  programmes.isNotEmpty
-                                      ? programmes.join(' · ')
-                                      : (widget.department.isNotEmpty
-                                          ? widget.department
-                                          : 'Student Programme'),
-                                  style: const TextStyle(
-                                    color: Colors.white,
-                                    fontSize: 22,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -0.5,
-                                    height: 1.2,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                Text(
-                                  [
-                                    if (widget.department.isNotEmpty)
-                                      widget.department,
-                                    if (levels.isNotEmpty)
-                                      'Level ${levels.join(', ')}',
-                                  ].join(' · '),
-                                  style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.78),
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w500,
-                                  ),
-                                ),
-                                const SizedBox(height: 20),
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 12,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.10),
-                                    borderRadius: BorderRadius.circular(18),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      _HeroMetric(
-                                        label: 'Courses',
-                                        value: '${widget.classes.length}',
-                                      ),
-                                      _HeroDivider(),
-                                      _HeroMetric(
-                                        label: 'Live now',
-                                        value: '$openCount',
-                                        accent: openCount > 0
-                                            ? const Color(0xFF4ADE80)
-                                            : null,
-                                      ),
-                                      _HeroDivider(),
-                                      _HeroMetric(
-                                        label: 'Scheduled',
-                                        value: '$scheduledCount',
-                                      ),
-                                    ],
-                                  ),
-                                ),
                               ],
                             ),
                           ),
-                        ],
-                      ),
-                    ),
+
+                          const SizedBox(height: 12),
+
+                          // Native 3-Tile Quick Summary Row
+                          Row(
+                            children: [
+                              _CourseStatTile(
+                                label: 'Courses',
+                                value: '${widget.classes.length}',
+                                color: kAppRoyalBlue,
+                                bgTint: const Color(0xFFEEF2FF),
+                                icon: Icons.menu_book_rounded,
+                              ),
+                              const SizedBox(width: 10),
+                              _CourseStatTile(
+                                label: 'Live now',
+                                value: '$openCount',
+                                color: openCount > 0
+                                    ? const Color(0xFF059669)
+                                    : kAppTextMuted,
+                                bgTint: openCount > 0
+                                    ? const Color(0xFFECFDF5)
+                                    : const Color(0xFFF1F5F9),
+                                icon: Icons.radio_button_checked_rounded,
+                              ),
+                              const SizedBox(width: 10),
+                              _CourseStatTile(
+                                label: 'Scheduled',
+                                value: '$scheduledCount',
+                                color: const Color(0xFFD97706),
+                                bgTint: const Color(0xFFFFF7ED),
+                                icon: Icons.event_available_rounded,
+                              ),
+                            ],
+                          ),
 
                     const SizedBox(height: 18),
 
@@ -547,6 +528,9 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                   ],
                 ),
               ),
+            ),
+          ],
+        ),
       ),
       bottomNavigationBar: FloatingPillNav(
         currentIndex: 1,
@@ -591,52 +575,73 @@ class _CircleNavButton extends StatelessWidget {
   }
 }
 
-class _HeroMetric extends StatelessWidget {
+class _CourseStatTile extends StatelessWidget {
   final String label;
   final String value;
-  final Color? accent;
+  final Color color;
+  final Color bgTint;
+  final IconData icon;
 
-  const _HeroMetric({
+  const _CourseStatTile({
     required this.label,
     required this.value,
-    this.accent,
+    required this.color,
+    required this.bgTint,
+    required this.icon,
   });
 
   @override
   Widget build(BuildContext context) {
     return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              color: accent ?? Colors.white,
-              fontSize: 19,
-              fontWeight: FontWeight.w800,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 13),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(20),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x0A0F172A),
+              blurRadius: 16,
+              offset: Offset(0, 5),
             ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.72),
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
+          ],
+        ),
+        child: Column(
+          children: [
+            Container(
+              width: 34,
+              height: 34,
+              decoration: BoxDecoration(
+                color: bgTint,
+                borderRadius: BorderRadius.circular(11),
+              ),
+              child: Icon(icon, color: color, size: 17),
             ),
-          ),
-        ],
+            const SizedBox(height: 8),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: kAppDeepNavy,
+                fontSize: 18,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: kAppTextMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
       ),
-    );
-  }
-}
-
-class _HeroDivider extends StatelessWidget {
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 26,
-      color: Colors.white.withValues(alpha: 0.14),
     );
   }
 }

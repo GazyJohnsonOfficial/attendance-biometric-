@@ -501,265 +501,194 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.fromLTRB(20, 6, 20, 120),
                             children: [
-                              // Borderless Deep Navy Analytics Hero Card (Zero Threshold Badge)
+                              // Clean Native White Overall Analytics Summary Card (matching Profile)
                               Container(
-                                clipBehavior: Clip.antiAlias,
+                                padding: const EdgeInsets.all(20),
                                 decoration: BoxDecoration(
-                                  gradient: const LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: [
-                                      Color(0xFF0A1445),
-                                      kAppDeepNavy,
-                                      Color(0xFF1D3B8B),
-                                    ],
-                                  ),
-                                  borderRadius: BorderRadius.circular(28),
-                                  boxShadow: [
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(26),
+                                  boxShadow: const [
                                     BoxShadow(
-                                      color:
-                                          kAppDeepNavy.withValues(alpha: 0.22),
-                                      blurRadius: 28,
-                                      offset: const Offset(0, 14),
+                                      color: Color(0x0B0F172A),
+                                      blurRadius: 22,
+                                      offset: Offset(0, 8),
                                     ),
                                   ],
                                 ),
-                                child: Stack(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
-                                    Positioned(
-                                      top: -40,
-                                      right: -28,
-                                      child: Container(
-                                        width: 140,
-                                        height: 140,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: Colors.white
-                                              .withValues(alpha: 0.06),
-                                        ),
-                                      ),
-                                    ),
-                                    Positioned(
-                                      bottom: -50,
-                                      left: -25,
-                                      child: Container(
-                                        width: 120,
-                                        height: 120,
-                                        decoration: BoxDecoration(
-                                          shape: BoxShape.circle,
-                                          color: kAppRollcallOrange
-                                              .withValues(alpha: 0.08),
-                                        ),
-                                      ),
-                                    ),
-                                    Padding(
-                                      padding: const EdgeInsets.all(22),
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Row(
-                                            children: [
-                                              Expanded(
-                                                child: Container(
-                                                  padding: const EdgeInsets
-                                                      .symmetric(
-                                                    horizontal: 12,
-                                                    vertical: 6,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: Colors.white
-                                                        .withValues(
-                                                            alpha: 0.13),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                            20),
-                                                  ),
-                                                  child: Row(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: [
-                                                      Container(
-                                                        width: 6,
-                                                        height: 6,
-                                                        decoration:
-                                                            const BoxDecoration(
-                                                          color:
-                                                              kAppRollcallOrange,
-                                                          shape:
-                                                              BoxShape.circle,
-                                                        ),
-                                                      ),
-                                                      const SizedBox(width: 7),
-                                                      Flexible(
-                                                        child: Text(
-                                                          heroContextLabel,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style:
-                                                              const TextStyle(
-                                                            color: Colors.white,
-                                                            fontSize: 11.5,
-                                                            fontWeight:
-                                                                FontWeight.w700,
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 11,
+                                              vertical: 5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFEEF2FF),
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Container(
+                                                  width: 6,
+                                                  height: 6,
+                                                  decoration:
+                                                      const BoxDecoration(
+                                                    color: kAppRollcallOrange,
+                                                    shape: BoxShape.circle,
                                                   ),
                                                 ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 11,
-                                                  vertical: 6,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.white
-                                                      .withValues(alpha: 0.13),
-                                                  borderRadius:
-                                                      BorderRadius.circular(20),
-                                                ),
-                                                child: Text(
-                                                  '${_enrolledCourses.length} ${_enrolledCourses.length == 1 ? 'Course' : 'Courses'}',
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w700,
+                                                const SizedBox(width: 6),
+                                                Flexible(
+                                                  child: Text(
+                                                    heroContextLabel,
+                                                    maxLines: 1,
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                      color: kAppRoyalBlue,
+                                                      fontSize: 11.5,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                    ),
                                                   ),
                                                 ),
-                                              ),
-                                            ],
+                                              ],
+                                            ),
                                           ),
-                                          const SizedBox(height: 20),
-                                          Row(
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 11,
+                                            vertical: 5,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFF4F6FB),
+                                            borderRadius:
+                                                BorderRadius.circular(14),
+                                          ),
+                                          child: Text(
+                                            '${_enrolledCourses.length} ${_enrolledCourses.length == 1 ? 'Course' : 'Courses'}',
+                                            style: const TextStyle(
+                                              color: kAppDeepNavy,
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 18),
+                                    Row(
+                                      children: [
+                                        SizedBox(
+                                          width: 86,
+                                          height: 86,
+                                          child: Stack(
+                                            alignment: Alignment.center,
                                             children: [
                                               SizedBox(
-                                                width: 92,
-                                                height: 92,
-                                                child: Stack(
-                                                  alignment: Alignment.center,
-                                                  children: [
-                                                    SizedBox(
-                                                      width: 88,
-                                                      height: 88,
-                                                      child:
-                                                          CircularProgressIndicator(
-                                                        value: (statRate / 100)
-                                                            .clamp(0.0, 1.0),
-                                                        strokeWidth: 8,
-                                                        backgroundColor: Colors
-                                                            .white
-                                                            .withValues(
-                                                                alpha: 0.14),
-                                                        valueColor:
-                                                            const AlwaysStoppedAnimation<
-                                                                Color>(
-                                                          kAppRollcallOrange,
-                                                        ),
-                                                        strokeCap:
-                                                            StrokeCap.round,
-                                                      ),
-                                                    ),
-                                                    Column(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        Text(
-                                                          statTotal == 0
-                                                              ? '—'
-                                                              : '$statRate%',
-                                                          style:
-                                                              const TextStyle(
-                                                            color: Colors.white,
-                                                            fontSize: 21,
-                                                            fontWeight:
-                                                                FontWeight.w800,
-                                                            height: 1.0,
-                                                          ),
-                                                        ),
-                                                        const SizedBox(
-                                                            height: 3),
-                                                        Text(
-                                                          statTotal == 0
-                                                              ? 'Archive'
-                                                              : 'Overall',
-                                                          style: TextStyle(
-                                                            color: Colors.white
-                                                                .withValues(
-                                                                    alpha:
-                                                                        0.68),
-                                                            fontSize: 10,
-                                                            fontWeight:
-                                                                FontWeight.w600,
-                                                          ),
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ],
+                                                width: 82,
+                                                height: 82,
+                                                child:
+                                                    CircularProgressIndicator(
+                                                  value: (statRate / 100)
+                                                      .clamp(0.0, 1.0),
+                                                  strokeWidth: 8,
+                                                  backgroundColor:
+                                                      const Color(0xFFEEF2FF),
+                                                  valueColor:
+                                                      const AlwaysStoppedAnimation<
+                                                          Color>(
+                                                    kAppRoyalBlue,
+                                                  ),
+                                                  strokeCap: StrokeCap.round,
                                                 ),
                                               ),
-                                              const SizedBox(width: 18),
-                                              Expanded(
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment.start,
-                                                  children: [
-                                                    Text(
-                                                      statTotal == 0
-                                                          ? 'No classes recorded yet'
-                                                          : '$statAttended of $statTotal attended',
-                                                      style: const TextStyle(
-                                                        color: Colors.white,
-                                                        fontSize: 18.5,
-                                                        fontWeight:
-                                                            FontWeight.w800,
-                                                        letterSpacing: -0.3,
-                                                      ),
+                                              Column(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Text(
+                                                    statTotal == 0
+                                                        ? '—'
+                                                        : '$statRate%',
+                                                    style: const TextStyle(
+                                                      color: kAppDeepNavy,
+                                                      fontSize: 20,
+                                                      fontWeight:
+                                                          FontWeight.w800,
+                                                      height: 1.0,
                                                     ),
-                                                    const SizedBox(height: 4),
-                                                    Text(
-                                                      'Student Index ${widget.studentIndex}',
-                                                      style: TextStyle(
-                                                        color: Colors.white
-                                                            .withValues(
-                                                                alpha: 0.76),
-                                                        fontSize: 12.5,
-                                                        fontWeight:
-                                                            FontWeight.w600,
-                                                      ),
+                                                  ),
+                                                  const SizedBox(height: 3),
+                                                  Text(
+                                                    statTotal == 0
+                                                        ? 'Archive'
+                                                        : 'Overall',
+                                                    style: const TextStyle(
+                                                      color: kAppTextMuted,
+                                                      fontSize: 10,
+                                                      fontWeight:
+                                                          FontWeight.w600,
                                                     ),
-                                                    const SizedBox(height: 14),
-                                                    _SimpleProgressBar(
-                                                      percentage: statRate,
-                                                      barColor:
-                                                          kAppRollcallOrange,
-                                                      trackColor: Colors.white
-                                                          .withValues(
-                                                              alpha: 0.16),
-                                                    ),
-                                                    const SizedBox(height: 6),
-                                                    Text(
-                                                      'Overall attendance statistics across recorded lectures',
-                                                      style: TextStyle(
-                                                        color: Colors.white
-                                                            .withValues(
-                                                                alpha: 0.68),
-                                                        fontSize: 10.5,
-                                                        fontWeight:
-                                                            FontWeight.w500,
-                                                      ),
-                                                    ),
-                                                  ],
+                                                  ),
+                                                ],
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 18),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                statTotal == 0
+                                                    ? 'No classes recorded yet'
+                                                    : '$statAttended of $statTotal attended',
+                                                style: const TextStyle(
+                                                  color: kAppDeepNavy,
+                                                  fontSize: 18,
+                                                  fontWeight: FontWeight.w800,
+                                                  letterSpacing: -0.3,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              Text(
+                                                'Student Index ${widget.studentIndex}',
+                                                style: const TextStyle(
+                                                  color: kAppTextMuted,
+                                                  fontSize: 12.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 12),
+                                              _SimpleProgressBar(
+                                                percentage: statRate,
+                                                barColor: kAppRoyalBlue,
+                                                trackColor:
+                                                    const Color(0xFFE9EDF5),
+                                              ),
+                                              const SizedBox(height: 6),
+                                              const Text(
+                                                'Overall attendance analytics across enrolled terms',
+                                                style: TextStyle(
+                                                  color: kAppTextMuted,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w500,
                                                 ),
                                               ),
                                             ],
                                           ),
-                                        ],
-                                      ),
+                                        ),
+                                      ],
                                     ),
                                   ],
                                 ),
