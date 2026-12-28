@@ -76,7 +76,7 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
           c.programme.trim() != _selectedProgramme) {
         return false;
       }
-      if (_statusFilter == 'Live now') {
+      if (_statusFilter == 'Open now') {
         return c.activeSession?.status == 'open';
       }
       if (_statusFilter == 'Scheduled') {
@@ -297,7 +297,7 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                               ),
                               const SizedBox(width: 10),
                               _CourseStatTile(
-                                label: 'Live now',
+                                label: 'Open now',
                                 value: '$openCount',
                                 color: openCount > 0
                                     ? const Color(0xFF059669)
@@ -305,7 +305,7 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                                 bgTint: openCount > 0
                                     ? const Color(0xFFECFDF5)
                                     : const Color(0xFFF1F5F9),
-                                icon: Icons.radio_button_checked_rounded,
+                                icon: Icons.qr_code_2_rounded,
                               ),
                               const SizedBox(width: 10),
                               _CourseStatTile(
@@ -385,7 +385,7 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                         children: [
                           for (final filter in const [
                             'All',
-                            'Live now',
+                            'Open now',
                             'Scheduled',
                           ])
                             _FilterChipPill(
@@ -811,7 +811,7 @@ class _RedesignedCourseCard extends StatelessWidget {
                       ),
                       child: Icon(
                         isOpen
-                            ? Icons.radio_button_checked_rounded
+                            ? Icons.qr_code_2_rounded
                             : Icons.menu_book_rounded,
                         color: avatarIconColor,
                         size: 22,
@@ -882,13 +882,10 @@ class _RedesignedCourseCard extends StatelessWidget {
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           if (isOpen) ...[
-                            Container(
-                              width: 7,
-                              height: 7,
-                              decoration: const BoxDecoration(
-                                color: Color(0xFF059669),
-                                shape: BoxShape.circle,
-                              ),
+                            Icon(
+                              Icons.qr_code_2_rounded,
+                              size: 13,
+                              color: statusText,
                             ),
                             const SizedBox(width: 5),
                           ],

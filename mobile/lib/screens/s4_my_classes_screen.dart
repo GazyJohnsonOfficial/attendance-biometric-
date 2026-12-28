@@ -50,6 +50,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
   String? _loadError;
   Timer? _clockTimer;
   StreamSubscription<dynamic>? _pushSubscription;
+  StreamSubscription<Map<String, dynamic>>? _wsSubscription;
   DateTime _now = DateTime.now();
 
   @override
@@ -57,6 +58,13 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadData();
+    widget.api.ensureRealtimeConnected();
+    _wsSubscription = widget.api.realtimeEvents.listen((event) {
+      if (!mounted) return;
+      if (event['event'] != 'connected') {
+        _loadData(showLoading: false);
+      }
+    });
     unawaited(widget.api.restoreSession());
     _pushSubscription = widget.api.foregroundPushMessages.listen((message) {
       _loadData(showLoading: false);
@@ -83,6 +91,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
     WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
     _pushSubscription?.cancel();
+    _wsSubscription?.cancel();
     super.dispose();
   }
 
@@ -584,26 +593,16 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
                                       color:
                                           Colors.white.withValues(alpha: 0.26)),
                                 ),
-                                child: Stack(
-                                  alignment: Alignment.center,
-                                  children: [
-                                    const Icon(Icons.notifications_none_rounded,
-                                        color: Colors.white, size: 22),
-                                    if (_pendingPhotoRequests.isNotEmpty ||
-                                        _announcements.isNotEmpty)
-                                      Positioned(
-                                        right: 11,
-                                        top: 11,
-                                        child: Container(
-                                          width: 8,
-                                          height: 8,
-                                          decoration: const BoxDecoration(
-                                            color: kAppRollcallOrange,
-                                            shape: BoxShape.circle,
-                                          ),
-                                        ),
-                                      ),
-                                  ],
+                                child: Icon(
+                                  (_pendingPhotoRequests.isNotEmpty ||
+                                          _announcements.isNotEmpty)
+                                      ? Icons.notifications_active_rounded
+                                      : Icons.notifications_none_rounded,
+                                  color: (_pendingPhotoRequests.isNotEmpty ||
+                                          _announcements.isNotEmpty)
+                                      ? kAppRollcallOrange
+                                      : Colors.white,
+                                  size: 22,
                                 ),
                               ),
                             ),

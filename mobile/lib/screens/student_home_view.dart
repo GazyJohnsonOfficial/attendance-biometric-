@@ -208,7 +208,7 @@ class _StudentHomeViewState extends State<StudentHomeView> {
               ),
               _FilterOption(
                 title: 'Open attendance sessions',
-                icon: Icons.radio_button_checked_rounded,
+                icon: Icons.qr_code_2_rounded,
                 selected: _classFilter == _ClassFilter.active,
                 onTap: () => Navigator.pop(context, _ClassFilter.active),
               ),
@@ -741,15 +741,15 @@ class _StudentHomeViewState extends State<StudentHomeView> {
                       ),
                       const SizedBox(height: 3),
                       Container(
-                        width: 4,
-                        height: 4,
+                        width: 14,
+                        height: 3,
                         decoration: BoxDecoration(
                           color: hasSession
                               ? (isSelected
                                   ? _homeIndigo
                                   : const Color(0xFFE59B3D))
                               : Colors.transparent,
-                          shape: BoxShape.circle,
+                          borderRadius: BorderRadius.circular(2),
                         ),
                       ),
                     ],
@@ -802,19 +802,32 @@ class _StudentHomeViewState extends State<StudentHomeView> {
                   ),
                 ),
                 SizedBox(
-                  width: 16,
+                  width: 22,
                   child: Padding(
-                    padding: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.only(top: 5),
                     child: Container(
-                      width: 8,
-                      height: 8,
+                      width: 20,
+                      height: 20,
                       decoration: BoxDecoration(
+                        color: isCancelled
+                            ? const Color(0xFFFEE2E2)
+                            : isLive
+                                ? const Color(0xFFECFDF5)
+                                : const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                      child: Icon(
+                        isCancelled
+                            ? Icons.event_busy_rounded
+                            : isLive
+                                ? Icons.qr_code_scanner_rounded
+                                : Icons.event_available_rounded,
+                        size: 12,
                         color: isCancelled
                             ? const Color(0xFFDC2626)
                             : isLive
                                 ? const Color(0xFF059669)
                                 : _homeIndigo,
-                        shape: BoxShape.circle,
                       ),
                     ),
                   ),
@@ -843,21 +856,21 @@ class _StudentHomeViewState extends State<StudentHomeView> {
               ],
             ),
             if (index < sessions.length - 1)
-              Row(
+              const Row(
                 children: [
-                  const SizedBox(width: 52),
+                  SizedBox(width: 52),
                   SizedBox(
-                    width: 16,
+                    width: 22,
                     child: Center(
-                      child: Container(
-                        width: 1,
+                      child: SizedBox(
+                        width: 1.5,
                         height: 14,
-                        color: _homeBorder,
+                        child: ColoredBox(color: _homeBorder),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  const Expanded(child: SizedBox(height: 14)),
+                  SizedBox(width: 8),
+                  Expanded(child: SizedBox(height: 14)),
                 ],
               ),
           ],
@@ -994,33 +1007,17 @@ class _StudentHomeViewState extends State<StudentHomeView> {
         ),
         const SizedBox(width: 9),
         Material(
-          color: _homeIndigo,
+          color: _classFilter != _ClassFilter.all
+              ? kAppRollcallOrange
+              : _homeIndigo,
           borderRadius: BorderRadius.circular(16),
           child: InkWell(
             onTap: _showClassFilters,
             borderRadius: BorderRadius.circular(16),
-            child: SizedBox(
+            child: const SizedBox(
               width: 50,
               height: 50,
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  const Icon(Icons.tune_rounded, color: Colors.white, size: 20),
-                  if (_classFilter != _ClassFilter.all)
-                    Positioned(
-                      right: 9,
-                      top: 9,
-                      child: Container(
-                        width: 7,
-                        height: 7,
-                        decoration: const BoxDecoration(
-                          color: Color(0xFFFFC56D),
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                    ),
-                ],
-              ),
+              child: Icon(Icons.tune_rounded, color: Colors.white, size: 20),
             ),
           ),
         ),
@@ -1099,22 +1096,32 @@ class _StudentHomeViewState extends State<StudentHomeView> {
                       if (isOpen)
                         Container(
                           padding: const EdgeInsets.symmetric(
-                            horizontal: 9,
+                            horizontal: 10,
                             vertical: 5,
                           ),
                           decoration: BoxDecoration(
-                            color:
-                                const Color(0xFFECFDF3).withValues(alpha: 0.16),
+                            color: Colors.white.withValues(alpha: 0.16),
                             borderRadius: BorderRadius.circular(20),
                           ),
-                          child: const Text(
-                            'LIVE',
-                            style: TextStyle(
-                              color: Color(0xFFC8F7D8),
-                              fontSize: 9,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.7,
-                            ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.qr_code_2_rounded,
+                                color: Colors.white,
+                                size: 12,
+                              ),
+                              SizedBox(width: 4),
+                              Text(
+                                'OPEN',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w800,
+                                  letterSpacing: 0.7,
+                                ),
+                              ),
+                            ],
                           ),
                         ),
                     ],
@@ -1283,7 +1290,7 @@ class _RoundIconButton extends StatelessWidget {
       label: semanticLabel,
       button: true,
       child: Material(
-        color: Colors.white,
+        color: showDot ? const Color(0xFFEEF2FF) : Colors.white,
         shape: const CircleBorder(),
         child: InkWell(
           onTap: onTap,
@@ -1291,24 +1298,10 @@ class _RoundIconButton extends StatelessWidget {
           child: SizedBox(
             width: 42,
             height: 42,
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                Icon(icon, color: _homeInk, size: 20),
-                if (showDot)
-                  Positioned(
-                    right: 10,
-                    top: 9,
-                    child: Container(
-                      width: 7,
-                      height: 7,
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFEF6461),
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-              ],
+            child: Icon(
+              showDot ? Icons.notifications_active_rounded : icon,
+              color: showDot ? _homeIndigo : _homeInk,
+              size: 20,
             ),
           ),
         ),
@@ -1578,7 +1571,7 @@ class _UpcomingSessionCard extends StatelessWidget {
     final statusLabel = isCancelled
         ? 'Cancelled'
         : isLive
-            ? 'Live now'
+            ? 'Open now'
             : 'Scheduled';
     return Material(
       color: isCancelled ? const Color(0xFFFFFBFB) : Colors.white,
@@ -1614,7 +1607,7 @@ class _UpcomingSessionCard extends StatelessWidget {
                       isCancelled
                           ? Icons.event_busy_rounded
                           : isLive
-                              ? Icons.radio_button_checked_rounded
+                              ? Icons.qr_code_2_rounded
                               : Icons.event_available_rounded,
                       color: badgeColor,
                       size: 19,

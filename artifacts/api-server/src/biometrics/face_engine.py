@@ -202,16 +202,18 @@ def main() -> int:
     )
     recognizer = cv2.FaceRecognizerSF.create(str(recognizer_path), "")
     frame_faces: list[np.ndarray | None] = []
+    frame_features: list[np.ndarray] = []
     if frames:
         extracted = [extract_feature(frame, detector, recognizer) for frame in frames]
         frame_errors = [result[0] for result in extracted if result[0]]
         if frame_errors:
             print(json.dumps({"error": frame_errors[0]}))
             return 0
-        frame_features = [result[1] for result in extracted]
+        extracted_features = [result[1] for result in extracted]
         frame_faces = [result[2] for result in extracted]
-        if any(value is None for value in frame_features + frame_faces):
+        if any(value is None for value in extracted_features + frame_faces):
             raise RuntimeError("Face sequence analysis returned incomplete detections.")
+        frame_features = [value for value in extracted_features if value is not None]
         feature = frame_features[0]
         face = frame_faces[0]
     else:
@@ -219,6 +221,8 @@ def main() -> int:
         if error:
             print(json.dumps({"error": error}))
             return 0
+        if feature is not None:
+            frame_features = [feature]
     if feature is None:
         raise RuntimeError("Face feature extraction returned no result.")
 
@@ -240,7 +244,15 @@ def main() -> int:
     if not np.isfinite(reference_norm) or reference_norm == 0:
         print(json.dumps({"error": "INVALID_TEMPLATE"}))
         return 0
-    cosine = float(np.dot(feature, reference / reference_norm))
+    normalized_reference = reference / reference_norm
+    frame_similarities = [float(np.dot(f, normalized_reference)) for f in frame_features]
+    if len(frame_similarities) == 3:
+        # Strict Face-ID continuity: frontal frames [0] & [2] must both match strongly,
+        # and pose frame [1] cannot swap in another person.
+        frontal_min = min(frame_similarities[0], frame_similarities[2])
+        cosine = min(frontal_min, frame_similarities[1] + 0.06)
+    else:
+        cosine = frame_similarities[0]
     if not np.isfinite(cosine):
         raise RuntimeError("Face similarity calculation failed.")
     if face is None or pad_network is None:
@@ -260,8 +272,9 @@ def main() -> int:
         pad_prediction = "uncertain"
     else:
         pad_prediction = "real"
+    prompt_val = str(request.get("livenessPrompt") or request.get("liveness_prompt") or "")
     motion_sequence = (
-        analyze_turn_sequence(frame_faces, str(request.get("liveness_prompt", "")))
+        analyze_turn_sequence(frame_faces, prompt_val)
         if frames
         else "not_run"
     )

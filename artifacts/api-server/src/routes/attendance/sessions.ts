@@ -45,6 +45,7 @@ import {
   sendClassPushNotification,
 } from "../../lib/attendanceNotifications";
 import { publishSessionLiveUpdate, subscribeToSessionLiveEvents } from "../../lib/sessionLiveEvents";
+import { publishStudentRealtimeUpdate } from "../../lib/studentRealtimeSocket";
 import requireLecturer from "../../middlewares/requireLecturer";
 import {
   findOwnedClass,
@@ -557,6 +558,12 @@ router.post(
       }
     }
 
+    void publishStudentRealtimeUpdate({
+      classId: classroom.id,
+      sessionId: session.id,
+      event: session.status === "open" ? "session_opened" : "session_scheduled",
+    });
+
     res.status(201).json(
       CreateSessionResponse.parse({
         ...(await getSessionItem(session)),
@@ -1039,6 +1046,11 @@ router.post(
 
     await deliverSessionOpenPush(session, classroom.courseCode, req.userId!);
     publishSessionLiveUpdate(session.id);
+    void publishStudentRealtimeUpdate({
+      classId: classroom.id,
+      sessionId: session.id,
+      event: "session_opened",
+    });
 
     res.json(CloseSessionResponse.parse(await getSessionItem(opened)));
   },
@@ -1097,6 +1109,11 @@ router.post(
       { minutesAdded: parsed.data.minutes },
     );
     publishSessionLiveUpdate(session.id);
+    void publishStudentRealtimeUpdate({
+      classId: session.classId,
+      sessionId: session.id,
+      event: "session_updated",
+    });
     res.json(CloseSessionResponse.parse(await getSessionItem(extended)));
   },
 );
@@ -1139,6 +1156,11 @@ router.post(
       "session_closed",
     );
     publishSessionLiveUpdate(session.id);
+    void publishStudentRealtimeUpdate({
+      classId: session.classId,
+      sessionId: session.id,
+      event: "session_closed",
+    });
     res.json(CloseSessionResponse.parse(await getSessionItem(closed)));
   },
 );
@@ -1194,6 +1216,11 @@ router.post(
       { reason: parsed.data.reason, previousStatus: session.status },
     );
     publishSessionLiveUpdate(session.id);
+    void publishStudentRealtimeUpdate({
+      classId: session.classId,
+      sessionId: session.id,
+      event: "session_opened",
+    });
     res.json(CloseSessionResponse.parse(await getSessionItem(reopened)));
   },
 );
@@ -1307,6 +1334,11 @@ router.post(
       return;
     }
     publishSessionLiveUpdate(session.id);
+    void publishStudentRealtimeUpdate({
+      classId: finalized.classId,
+      sessionId: session.id,
+      event: "session_finalized",
+    });
     res.json(
       FinalizeSessionResponse.parse(await getSessionDetail(finalized)),
     );
@@ -2355,6 +2387,11 @@ router.post(
       },
     );
     publishSessionLiveUpdate(session.id);
+    void publishStudentRealtimeUpdate({
+      classId: classroom.id,
+      sessionId: session.id,
+      event: "session_cancelled",
+    });
 
     const warnings: string[] = [];
     if (parsed.data.notifyStudents) {
@@ -2565,6 +2602,12 @@ router.post(
         sentEmailCount: emailDelivery.sent,
       },
     );
+
+    void publishStudentRealtimeUpdate({
+      classId: classroom.id,
+      sessionId: linkedSession?.id ?? null,
+      event: "announcement_created",
+    });
 
     res.status(201).json({
       ...created,

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import '../models/student_models.dart';
@@ -23,6 +24,7 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
     with SingleTickerProviderStateMixin {
   int _currentStep = 1;
   bool _isProcessing = false;
+  Uint8List? _frontalPortraitBytes;
   CameraController? _cameraController;
   String? _cameraError;
   String? _captureMessage;
@@ -135,6 +137,14 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
         return;
       }
 
+      if (_currentStep == 1) {
+        final frontal = await photo.readAsBytes();
+        if (frontal.isEmpty) {
+          throw Exception('The captured portrait was empty. Please try again.');
+        }
+        _frontalPortraitBytes = frontal;
+      }
+
       if (_currentStep < 4) {
         setState(() {
           _currentStep++;
@@ -144,7 +154,7 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
         return;
       }
 
-      final photoBytes = await photo.readAsBytes();
+      final photoBytes = _frontalPortraitBytes ?? await photo.readAsBytes();
       if (photoBytes.isEmpty) {
         throw Exception('The captured portrait was empty. Please try again.');
       }
@@ -387,13 +397,10 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Container(
-                        width: 8,
-                        height: 8,
-                        decoration: const BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.white,
-                        ),
+                      const Icon(
+                        Icons.face_retouching_natural,
+                        color: Colors.white,
+                        size: 16,
                       ),
                       const SizedBox(width: 8),
                       Flexible(

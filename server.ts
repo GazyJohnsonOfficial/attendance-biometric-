@@ -6,6 +6,7 @@ import path from "path";
 import { fileURLToPath } from "url";
 import apiRouter from "./artifacts/api-server/src/routes/index.js";
 import { resolveRequestSession } from "./artifacts/api-server/src/lib/authUtils.js";
+import { attachStudentRealtimeSocketServer } from "./artifacts/api-server/src/lib/studentRealtimeSocket.js";
 import { initializeAdminSettings } from "./artifacts/api-server/src/lib/adminSettings.js";
 import { initializeApprovalQueues } from "./artifacts/api-server/src/lib/approvalQueues.js";
 import { initializeAuthSessions } from "./artifacts/api-server/src/lib/authSessions.js";
@@ -77,9 +78,10 @@ async function startServer() {
   await initializeApprovalQueues();
   await initializeAuthSessions();
 
-  app.listen(port, "0.0.0.0", () => {
+  const httpServer = app.listen(port, "0.0.0.0", () => {
     console.log(`Server running on http://0.0.0.0:${port}`);
   });
+  attachStudentRealtimeSocketServer(httpServer);
 }
 
 startServer().catch((err) => {

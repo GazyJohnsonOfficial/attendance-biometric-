@@ -1208,15 +1208,18 @@ class _StatusStatPill extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: color,
-                      shape: BoxShape.circle,
-                    ),
+                  Icon(
+                    label == 'Present'
+                        ? Icons.check_circle_outline_rounded
+                        : label == 'Late'
+                            ? Icons.access_time_rounded
+                            : label == 'Review'
+                                ? Icons.hourglass_bottom_rounded
+                                : Icons.cancel_outlined,
+                    size: 12.5,
+                    color: color,
                   ),
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 4),
                   Flexible(
                     child: Text(
                       label,
@@ -1907,22 +1910,27 @@ class _TimelineHistoryRow extends StatelessWidget {
             width: 24,
             child: Column(
               children: [
-                const SizedBox(height: 18),
+                const SizedBox(height: 15),
                 Container(
-                  width: 14,
-                  height: 14,
+                  width: 22,
+                  height: 22,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: bgColor,
-                    shape: BoxShape.circle,
+                    borderRadius: BorderRadius.circular(7),
                   ),
-                  child: Container(
-                    width: 7,
-                    height: 7,
-                    decoration: BoxDecoration(
-                      color: fgColor,
-                      shape: BoxShape.circle,
-                    ),
+                  child: Icon(
+                    record.status == 'present'
+                        ? Icons.check_rounded
+                        : record.status == 'late'
+                            ? Icons.schedule_rounded
+                            : record.status == 'absent'
+                                ? Icons.close_rounded
+                                : record.status == 'excused'
+                                    ? Icons.verified_outlined
+                                    : Icons.hourglass_bottom_rounded,
+                    size: 13,
+                    color: fgColor,
                   ),
                 ),
                 if (!isLast)

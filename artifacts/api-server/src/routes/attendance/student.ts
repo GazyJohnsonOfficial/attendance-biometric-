@@ -65,6 +65,7 @@ import {
   photoEvidenceExpiresAt,
 } from "../../lib/academicTerms";
 import { publishSessionLiveUpdate } from "../../lib/sessionLiveEvents";
+import { publishStudentRealtimeUpdate } from "../../lib/studentRealtimeSocket";
 import {
   hasStudentEmailDeliverySettings,
   isStudentEmailDeliveryConfigured,
@@ -154,9 +155,9 @@ const FACE_ENGINE_MODEL_VERSION =
 const PAD_MODEL_VERSION = "anti-spoof-mn3-openvino-2022.1";
 const MAX_CHECKIN_FRAME_BASE64_LENGTH = 1_500_000;
 
-// Configurable biometric thresholds with defaults
+// Configurable biometric thresholds with Face-ID strict defaults (OpenCV SFace)
 const FACE_MATCH_COSINE_THRESHOLD = Number.parseFloat(
-  process.env.FACE_MATCH_COSINE_THRESHOLD ?? "0.363",
+  process.env.FACE_MATCH_COSINE_THRESHOLD ?? "0.45",
 );
 const FACE_MATCH_COSINE_THRESHOLD_MIN = Number.parseFloat(
   process.env.FACE_MATCH_COSINE_THRESHOLD_MIN ?? "0.0",
@@ -2856,13 +2857,137 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
     if (deviceUse) flags.push("DUPLICATE_DEVICE");
   }
 
-  let distanceM: number | null = null;
+  // Strict Face-ID verification enforcement before recording attendance
   if (
-    !session.locationSkipped &&
-    session.locationLat &&
-    parsed.data.latitude != null &&
-    parsed.data.longitude != null
+    faceMatchOutcome === "no_template" ||
+    faceMatchOutcome === "unsupported_template" ||
+    faceMatchOutcome === "template_unavailable"
   ) {
+    res.status(403).json({
+      error: {
+        code: "FACE_NOT_ENROLLED",
+        message:
+          "Your face template is not active. Complete face enrollment in your Profile first.",
+        retryable: false,
+      },
+    });
+    return;
+  }
+  if (faceMatchOutcome === "unavailable") {
+    res.status(503).json({
+      error: {
+        code: "BIOMETRIC_ENGINE_UNAVAILABLE",
+        message:
+          "Self-hosted facial recognition is temporarily unavailable. Try again in a moment.",
+        retryable: true,
+      },
+    });
+    return;
+  }
+  if (
+    faceMatchOutcome === "no_face" ||
+    faceMatchOutcome === "multiple_faces" ||
+    faceMatchOutcome === "invalid_image" ||
+    faceMatchOutcome === "feature_extraction_failed" ||
+    faceMatchOutcome === "missing_evidence"
+  ) {
+    const invalidMsg =
+      faceMatchOutcome === "no_face"
+        ? "No clear face was detected in one or more frames. Look directly into the camera and retry."
+        : faceMatchOutcome === "multiple_faces"
+          ? "More than one face was visible. Ensure only you are in frame and retry."
+          : "Your facial scan frames could not be verified clearly. Retry in good lighting.";
+    res.status(422).json({
+      error: {
+        code: "FACE_CAPTURE_INVALID",
+        message: invalidMsg,
+        retryable: true,
+      },
+    });
+    return;
+  }
+  if (faceMatchOutcome === "mismatch") {
+    logSecurityAuditEvent({
+      eventType: "checkin_rejected_face_mismatch",
+      studentId: currentStudent.id,
+      indexNumber: currentStudent.indexNumber,
+      timestamp: new Date(),
+      details: {
+        sessionId: session.id,
+        classId: session.classId,
+        cosineSimilarity: faceMatchCosineSimilarity,
+        threshold: FACE_MATCH_COSINE_THRESHOLD,
+        ip: req.ip,
+      },
+    });
+    res.status(403).json({
+      error: {
+        code: "FACE_MISMATCH",
+        message:
+          "Face verification did not match your registered portrait. Ensure your full face is well-lit and belongs to the registered student.",
+        retryable: true,
+      },
+    });
+    return;
+  }
+  if (padModelPrediction === "spoof") {
+    logSecurityAuditEvent({
+      eventType: "checkin_rejected_spoof",
+      studentId: currentStudent.id,
+      indexNumber: currentStudent.indexNumber,
+      timestamp: new Date(),
+      details: {
+        sessionId: session.id,
+        classId: session.classId,
+        ip: req.ip,
+      },
+    });
+    res.status(403).json({
+      error: {
+        code: "SPOOF_DETECTED",
+        message:
+          "Presentation-attack check failed. Hold your live face in front of the camera—photos or screens cannot be accepted.",
+        retryable: true,
+      },
+    });
+    return;
+  }
+  if (motionSequence === "movement_not_observed") {
+    res.status(422).json({
+      error: {
+        code: "LIVENESS_MOVEMENT_REQUIRED",
+        message:
+          "Natural head movement was not detected. Look forward, complete the turn prompt, then look straight ahead again.",
+        retryable: true,
+      },
+    });
+    return;
+  }
+
+  let distanceM: number | null = null;
+  if (!session.locationSkipped && session.locationLat) {
+    if (parsed.data.mock_location) {
+      res.status(403).json({
+        error: {
+          code: "MOCK_LOCATION_REJECTED",
+          message:
+            "Mock or spoofed GPS coordinates detected. Turn off location mocking and try again.",
+          retryable: false,
+        },
+      });
+      return;
+    }
+    if (parsed.data.latitude == null || parsed.data.longitude == null) {
+      res.status(400).json({
+        error: {
+          code: "LOCATION_REQUIRED",
+          message:
+            "Your GPS location is required to verify you are inside the classroom geofence.",
+          retryable: true,
+        },
+      });
+      return;
+    }
     const lat1 = Number(session.locationLat);
     const lng1 = Number(session.locationLng ?? "0");
     const lat2 = parsed.data.latitude;
@@ -2875,7 +3000,16 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
         Math.cos(lat2 * (Math.PI / 180)) *
         Math.sin(dLng / 2) ** 2;
     distanceM = Math.round(6371e3 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
-    if (distanceM > session.radiusM) flags.push("GEO_OUTSIDE");
+    if (distanceM > session.radiusM) {
+      res.status(403).json({
+        error: {
+          code: "GEOFENCE_OUTSIDE",
+          message: `You are ${distanceM}m from ${session.venue} (allowed radius: ${session.radiusM}m). Move inside the classroom geofence to check in.`,
+          retryable: true,
+        },
+      });
+      return;
+    }
   }
 
   const incomingDeviceId = challenge.deviceId;
@@ -3064,6 +3198,12 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
 
   if (!result.alreadyRecorded) {
     publishSessionLiveUpdate(session.id);
+    void publishStudentRealtimeUpdate({
+      studentIds: [currentStudent.id],
+      classId: session.classId,
+      sessionId: session.id,
+      event: "attendance_updated",
+    });
   }
   respondWithCheckinRecord(res, result.record, result.alreadyRecorded);
 });
@@ -3220,12 +3360,17 @@ router.post("/v1/checkin/manual", async (req, res): Promise<void> => {
 
   const flags: string[] = [];
   let distanceM: number | null = null;
-  if (
-    !matchedSession.locationSkipped &&
-    matchedSession.locationLat &&
-    parsed.data.latitude != null &&
-    parsed.data.longitude != null
-  ) {
+  if (!matchedSession.locationSkipped && matchedSession.locationLat) {
+    if (parsed.data.latitude == null || parsed.data.longitude == null) {
+      res.status(400).json({
+        error: {
+          code: "LOCATION_REQUIRED",
+          message:
+            "Location permission is required to verify you are inside the classroom geofence.",
+        },
+      });
+      return;
+    }
     const lat1 = Number(matchedSession.locationLat);
     const lng1 = Number(matchedSession.locationLng ?? "0");
     const lat2 = parsed.data.latitude;
@@ -3239,7 +3384,15 @@ router.post("/v1/checkin/manual", async (req, res): Promise<void> => {
         Math.sin(dLng / 2) ** 2;
     const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
     distanceM = Math.round(6371e3 * c);
-    if (distanceM > matchedSession.radiusM) flags.push("GEO_OUTSIDE");
+    if (distanceM > matchedSession.radiusM) {
+      res.status(403).json({
+        error: {
+          code: "GEOFENCE_OUTSIDE",
+          message: `You are ${distanceM}m from ${matchedSession.venue} (allowed radius: ${matchedSession.radiusM}m). Move inside the classroom geofence to check in.`,
+        },
+      });
+      return;
+    }
   }
 
   if (
@@ -3360,6 +3513,12 @@ router.post("/v1/checkin/manual", async (req, res): Promise<void> => {
   });
 
   publishSessionLiveUpdate(matchedSession.sessionId);
+  void publishStudentRealtimeUpdate({
+    studentIds: [currentStudent.id],
+    classId: matchedSession.classId,
+    sessionId: matchedSession.sessionId,
+    event: "attendance_updated",
+  });
   res.json({
     success: true,
     alreadyCheckedIn: false,

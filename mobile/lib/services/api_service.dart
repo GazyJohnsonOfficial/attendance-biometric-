@@ -6,6 +6,7 @@ import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 import '../models/student_models.dart';
 
 class ApiService {
@@ -36,14 +37,118 @@ class ApiService {
   String? _registeredPushToken;
   final StreamController<RemoteMessage> _foregroundPushController =
       StreamController<RemoteMessage>.broadcast();
+  final StreamController<Map<String, dynamic>> _realtimeEventsController =
+      StreamController<Map<String, dynamic>>.broadcast();
+  WebSocketChannel? _wsChannel;
+  StreamSubscription<dynamic>? _wsSubscription;
+  Timer? _wsReconnectTimer;
+  bool _wsShouldConnect = false;
+  int _wsRetryAttempt = 0;
 
   Stream<RemoteMessage> get foregroundPushMessages =>
       _foregroundPushController.stream;
+
+  Stream<Map<String, dynamic>> get realtimeEvents =>
+      _realtimeEventsController.stream;
+
+  Uri? _buildRealtimeWebSocketUri(String token) {
+    final encodedToken = Uri.encodeQueryComponent(token);
+    if (kIsWeb && !baseUrl.startsWith('http')) {
+      final origin = Uri.base;
+      final scheme = origin.scheme == 'https' ? 'wss' : 'ws';
+      final normalizedPrefix = baseUrl.endsWith('/')
+          ? baseUrl.substring(0, baseUrl.length - 1)
+          : baseUrl;
+      return Uri.parse(
+        '$scheme://${origin.authority}$normalizedPrefix/v1/ws?token=$encodedToken',
+      );
+    }
+    final parsed = Uri.tryParse(baseUrl);
+    if (parsed == null || parsed.host.isEmpty) return null;
+    final wsScheme = parsed.scheme == 'https' ? 'wss' : 'ws';
+    final normalizedPath = parsed.path.endsWith('/')
+        ? parsed.path.substring(0, parsed.path.length - 1)
+        : parsed.path;
+    return parsed.replace(
+      scheme: wsScheme,
+      path: '$normalizedPath/v1/ws',
+      query: 'token=$encodedToken',
+    );
+  }
+
+  void ensureRealtimeConnected() {
+    final token = authToken;
+    if (token == null || token.isEmpty) return;
+    _wsShouldConnect = true;
+    if (_wsChannel != null) return;
+    _openRealtimeSocket();
+  }
+
+  void _openRealtimeSocket() {
+    if (!_wsShouldConnect) return;
+    final token = authToken;
+    if (token == null || token.isEmpty) return;
+    final uri = _buildRealtimeWebSocketUri(token);
+    if (uri == null) return;
+
+    _wsReconnectTimer?.cancel();
+    try {
+      final channel = WebSocketChannel.connect(uri);
+      _wsChannel = channel;
+      _wsSubscription = channel.stream.listen(
+        (raw) {
+          _wsRetryAttempt = 0;
+          try {
+            final decoded = jsonDecode(raw.toString());
+            if (decoded is Map<String, dynamic> &&
+                !_realtimeEventsController.isClosed) {
+              _realtimeEventsController.add(decoded);
+            }
+          } catch (_) {}
+        },
+        onError: (_) => _scheduleRealtimeReconnect(),
+        onDone: () => _scheduleRealtimeReconnect(),
+        cancelOnError: true,
+      );
+    } catch (_) {
+      _scheduleRealtimeReconnect();
+    }
+  }
+
+  void _scheduleRealtimeReconnect() {
+    _wsSubscription?.cancel();
+    _wsSubscription = null;
+    _wsChannel = null;
+    if (!_wsShouldConnect || authToken == null) return;
+    _wsRetryAttempt = (_wsRetryAttempt + 1).clamp(1, 4);
+    final delaySeconds = _wsRetryAttempt * 2;
+    _wsReconnectTimer?.cancel();
+    _wsReconnectTimer = Timer(Duration(seconds: delaySeconds), () {
+      _openRealtimeSocket();
+    });
+  }
+
+  void disconnectRealtime() {
+    _wsShouldConnect = false;
+    _wsRetryAttempt = 0;
+    _wsReconnectTimer?.cancel();
+    _wsReconnectTimer = null;
+    _wsSubscription?.cancel();
+    _wsSubscription = null;
+    final ch = _wsChannel;
+    _wsChannel = null;
+    if (ch != null) {
+      try {
+        unawaited(ch.sink.close());
+      } catch (_) {}
+    }
+  }
 
   void setToken(String? token) {
     authToken = token;
     if (token == null) {
       currentUser = null;
+      disconnectRealtime();
     }
   }
 

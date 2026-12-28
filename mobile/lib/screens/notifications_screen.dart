@@ -40,6 +40,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
   bool _isRefreshing = false;
   DateTime _lastSynced = DateTime.now();
   Timer? _liveTimer;
+  StreamSubscription<Map<String, dynamic>>? _wsSubscription;
 
   @override
   void initState() {
@@ -51,9 +52,15 @@ class _NotificationsScreenState extends State<NotificationsScreen>
         List<PendingPhotoRequest>.from(widget.pendingPhotoRequests);
     _classes = List<EnrolledClass>.from(widget.classes);
 
-    if (widget.api != null) {
+    final api = widget.api;
+    if (api != null) {
+      api.ensureRealtimeConnected();
+      _wsSubscription = api.realtimeEvents.listen((event) {
+        if (!mounted || event['event'] == 'connected') return;
+        _refreshLive(silent: true);
+      });
       _liveTimer = Timer.periodic(
-        const Duration(seconds: 15),
+        const Duration(seconds: 60),
         (_) => _refreshLive(silent: true),
       );
     }
@@ -63,6 +70,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _liveTimer?.cancel();
+    _wsSubscription?.cancel();
     super.dispose();
   }
 
@@ -218,27 +226,24 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFECFDF5),
+                      color: const Color(0xFFEEF2FF),
                       borderRadius: BorderRadius.circular(14),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Container(
-                          width: 7,
-                          height: 7,
-                          decoration: const BoxDecoration(
-                            color: Color(0xFF10B981),
-                            shape: BoxShape.circle,
-                          ),
+                        const Icon(
+                          Icons.notifications_active_outlined,
+                          size: 13.5,
+                          color: kAppRoyalBlue,
                         ),
                         const SizedBox(width: 5),
                         Text(
-                          widget.api != null ? 'Live · $syncLabel' : 'Inbox',
+                          widget.api != null ? 'Synced $syncLabel' : 'Inbox',
                           style: const TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
-                            color: Color(0xFF047857),
+                            color: kAppRoyalBlue,
                           ),
                         ),
                       ],

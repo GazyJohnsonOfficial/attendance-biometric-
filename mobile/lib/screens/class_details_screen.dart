@@ -26,6 +26,7 @@ class _ClassDetailsScreenState extends State<ClassDetailsScreen>
     with WidgetsBindingObserver {
   late EnrolledClass _enrolledClass;
   Timer? _refreshTimer;
+  StreamSubscription<Map<String, dynamic>>? _wsSubscription;
   String? _refreshError;
 
   @override
@@ -33,8 +34,13 @@ class _ClassDetailsScreenState extends State<ClassDetailsScreen>
     super.initState();
     _enrolledClass = widget.enrolledClass;
     WidgetsBinding.instance.addObserver(this);
+    widget.api.ensureRealtimeConnected();
+    _wsSubscription = widget.api.realtimeEvents.listen((event) {
+      if (!mounted || event['event'] == 'connected') return;
+      _refreshClass();
+    });
     _refreshTimer = Timer.periodic(
-      const Duration(seconds: 20),
+      const Duration(seconds: 45),
       (_) => _refreshClass(),
     );
   }
@@ -43,6 +49,7 @@ class _ClassDetailsScreenState extends State<ClassDetailsScreen>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _refreshTimer?.cancel();
+    _wsSubscription?.cancel();
     super.dispose();
   }
 
