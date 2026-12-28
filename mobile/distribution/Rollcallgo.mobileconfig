@@ -176,7 +176,7 @@
       <key>Precomposed</key>
       <true/>
       <key>URL</key>
-      <string>https://attendance-biometric-jv0q.onrender.com/student</string>
+      <string>https://rollcallgo-landing.vercel.app/app</string>
     </dict>
   </array>
   <key>PayloadDescription</key>
