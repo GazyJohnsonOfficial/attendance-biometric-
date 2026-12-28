@@ -143,11 +143,7 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                       ),
                     ),
                   ),
-                  _CircleNavButton(
-                    icon: Icons.refresh_rounded,
-                    iconSize: 20,
-                    onTap: widget.onRefresh,
-                  ),
+                  const SizedBox(width: 44),
                 ],
               ),
             ),

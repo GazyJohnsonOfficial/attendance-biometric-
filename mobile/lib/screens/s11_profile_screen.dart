@@ -581,11 +581,7 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                       ),
                     ),
                   ),
-                  _CircleNavBtn(
-                    icon: Icons.refresh_rounded,
-                    iconSize: 20,
-                    onTap: _refreshAll,
-                  ),
+                  const SizedBox(width: 44),
                 ],
               ),
             ),

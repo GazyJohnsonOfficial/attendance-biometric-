@@ -468,11 +468,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                       ),
                     ),
                   ),
-                  _HistoryCircleBtn(
-                    icon: Icons.refresh_rounded,
-                    iconSize: 20,
-                    onTap: _loadHistory,
-                  ),
+                  const SizedBox(width: 44),
                 ],
               ),
             ),
