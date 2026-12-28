@@ -290,9 +290,12 @@ class AttendanceHistoryRecord {
   final String classId;
   final String courseCode;
   final String courseTitle;
+  final String department;
   final String programme;
+  final int level;
   final String semester;
   final String academicYear;
+  final bool archived;
   final String venue;
   final String lecturerName;
   final String topic;
@@ -305,9 +308,12 @@ class AttendanceHistoryRecord {
     this.classId = '',
     required this.courseCode,
     required this.courseTitle,
+    this.department = '',
     this.programme = '',
+    this.level = 300,
     this.semester = '',
     this.academicYear = '',
+    this.archived = false,
     this.venue = '',
     this.lecturerName = '',
     required this.topic,
@@ -322,15 +328,83 @@ class AttendanceHistoryRecord {
       classId: json['classId'] ?? '',
       courseCode: json['courseCode'] ?? '',
       courseTitle: json['courseTitle'] ?? '',
+      department: json['department'] ?? '',
       programme: json['programme'] ?? '',
+      level: json['level'] is int ? json['level'] as int : int.tryParse('${json['level'] ?? 300}') ?? 300,
       semester: json['semester'] ?? '',
       academicYear: json['academicYear'] ?? '',
+      archived: json['archived'] == true,
       venue: json['venue'] ?? '',
       lecturerName: json['lecturerName'] ?? '',
       topic: json['topic'] ?? '',
       date: DateTime.tryParse(json['date'] ?? '') ?? DateTime.now(),
       status: json['status'] ?? 'present',
       markedAt: DateTime.tryParse(json['markedAt'] ?? ''),
+    );
+  }
+}
+
+class HistoryCourseRecord {
+  final String classId;
+  final String courseCode;
+  final String courseTitle;
+  final String department;
+  final String programme;
+  final int level;
+  final String semester;
+  final String academicYear;
+  final bool archived;
+  final String lecturerName;
+  final int totalSessions;
+  final int attendedCount;
+  final int presentCount;
+  final int lateCount;
+  final int absentCount;
+  final int excusedCount;
+  final int reviewCount;
+  final int percentage;
+
+  const HistoryCourseRecord({
+    required this.classId,
+    required this.courseCode,
+    required this.courseTitle,
+    this.department = '',
+    this.programme = '',
+    this.level = 300,
+    this.semester = '',
+    this.academicYear = '',
+    this.archived = false,
+    this.lecturerName = '',
+    this.totalSessions = 0,
+    this.attendedCount = 0,
+    this.presentCount = 0,
+    this.lateCount = 0,
+    this.absentCount = 0,
+    this.excusedCount = 0,
+    this.reviewCount = 0,
+    this.percentage = 0,
+  });
+
+  factory HistoryCourseRecord.fromJson(Map<String, dynamic> json) {
+    return HistoryCourseRecord(
+      classId: json['classId'] ?? '',
+      courseCode: json['courseCode'] ?? '',
+      courseTitle: json['courseTitle'] ?? '',
+      department: json['department'] ?? '',
+      programme: json['programme'] ?? '',
+      level: json['level'] is int ? json['level'] as int : int.tryParse('${json['level'] ?? 300}') ?? 300,
+      semester: json['semester'] ?? '',
+      academicYear: json['academicYear'] ?? '',
+      archived: json['archived'] == true,
+      lecturerName: json['lecturerName'] ?? '',
+      totalSessions: (json['totalSessions'] ?? 0) as int,
+      attendedCount: (json['attendedCount'] ?? 0) as int,
+      presentCount: (json['presentCount'] ?? 0) as int,
+      lateCount: (json['lateCount'] ?? 0) as int,
+      absentCount: (json['absentCount'] ?? 0) as int,
+      excusedCount: (json['excusedCount'] ?? 0) as int,
+      reviewCount: (json['reviewCount'] ?? 0) as int,
+      percentage: (json['percentage'] ?? 0) as int,
     );
   }
 }

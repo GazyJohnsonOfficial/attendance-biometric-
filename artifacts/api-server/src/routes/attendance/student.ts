@@ -3388,47 +3388,83 @@ router.post("/v1/checkin/manual", async (req, res): Promise<void> => {
 router.get("/v1/me/attendance", async (req, res): Promise<void> => {
   const currentStudent = getAuthenticatedStudent(req, res);
   if (!currentStudent) return;
+  await synchronizeStudentRosterLinks(currentStudent.id);
   const indexQuery = currentStudent.indexNumber.toUpperCase();
-  const rows = await db
-    .select({
-      id: attendanceRecordsTable.id,
-      status: attendanceRecordsTable.status,
-      markedAt: attendanceRecordsTable.markedAt,
-      startsAt: attendanceSessionsTable.startsAt,
-      topic: attendanceSessionsTable.topic,
-      venue: attendanceSessionsTable.venue,
-      classId: attendanceClassesTable.id,
-      courseCode: attendanceClassesTable.courseCode,
-      courseTitle: attendanceClassesTable.courseTitle,
-      programme: attendanceClassesTable.programme,
-      semester: attendanceClassesTable.semester,
-      academicYear: attendanceClassesTable.academicYear,
-      ownerUserId: attendanceClassesTable.ownerUserId,
-    })
-    .from(studentClassesTable)
-    .innerJoin(
-      attendanceRecordsTable,
-      eq(studentClassesTable.rosterStudentId, attendanceRecordsTable.rosterStudentId),
-    )
-    .innerJoin(
-      attendanceSessionsTable,
-      eq(attendanceRecordsTable.sessionId, attendanceSessionsTable.id),
-    )
-    .innerJoin(
-      attendanceClassesTable,
-      eq(attendanceSessionsTable.classId, attendanceClassesTable.id),
-    )
-    .where(
-      and(
-        eq(studentClassesTable.studentId, currentStudent.id),
-        isNull(studentClassesTable.removedAt),
-        matchesStudentDepartmentSql(currentStudent.department!),
+
+  const [rows, enrolments] = await Promise.all([
+    db
+      .select({
+        id: attendanceRecordsTable.id,
+        status: attendanceRecordsTable.status,
+        markedAt: attendanceRecordsTable.markedAt,
+        startsAt: attendanceSessionsTable.startsAt,
+        topic: attendanceSessionsTable.topic,
+        venue: attendanceSessionsTable.venue,
+        classId: attendanceClassesTable.id,
+        courseCode: attendanceClassesTable.courseCode,
+        courseTitle: attendanceClassesTable.courseTitle,
+        department: attendanceClassesTable.department,
+        programme: attendanceClassesTable.programme,
+        level: attendanceClassesTable.level,
+        semester: attendanceClassesTable.semester,
+        academicYear: attendanceClassesTable.academicYear,
+        archived: attendanceClassesTable.archived,
+        ownerUserId: attendanceClassesTable.ownerUserId,
+      })
+      .from(studentClassesTable)
+      .innerJoin(
+        attendanceRecordsTable,
+        eq(studentClassesTable.rosterStudentId, attendanceRecordsTable.rosterStudentId),
+      )
+      .innerJoin(
+        attendanceSessionsTable,
+        eq(attendanceRecordsTable.sessionId, attendanceSessionsTable.id),
+      )
+      .innerJoin(
+        attendanceClassesTable,
+        eq(attendanceSessionsTable.classId, attendanceClassesTable.id),
+      )
+      .where(
+        and(
+          eq(studentClassesTable.studentId, currentStudent.id),
+          isNull(studentClassesTable.removedAt),
+          matchesStudentDepartmentSql(currentStudent.department!),
+        ),
       ),
-    );
-  const lecturerNames = await resolveLecturerNames(
-    rows.map((row) => row.ownerUserId),
+    db
+      .select({
+        classId: attendanceClassesTable.id,
+        courseCode: attendanceClassesTable.courseCode,
+        courseTitle: attendanceClassesTable.courseTitle,
+        department: attendanceClassesTable.department,
+        programme: attendanceClassesTable.programme,
+        level: attendanceClassesTable.level,
+        semester: attendanceClassesTable.semester,
+        academicYear: attendanceClassesTable.academicYear,
+        archived: attendanceClassesTable.archived,
+        ownerUserId: attendanceClassesTable.ownerUserId,
+      })
+      .from(studentClassesTable)
+      .innerJoin(
+        attendanceClassesTable,
+        eq(studentClassesTable.classId, attendanceClassesTable.id),
+      )
+      .where(
+        and(
+          eq(studentClassesTable.studentId, currentStudent.id),
+          isNull(studentClassesTable.removedAt),
+          matchesStudentDepartmentSql(currentStudent.department!),
+        ),
+      ),
+  ]);
+
+  const lecturerNames = await resolveLecturerNames([
+    ...rows.map((row) => row.ownerUserId),
+    ...enrolments.map((row) => row.ownerUserId),
+  ]);
+  const currentTerm = await resolveCurrentAcademicPeriod(
+    enrolments.length > 0 ? enrolments : rows,
   );
-  const currentTerm = await resolveCurrentAcademicPeriod(rows);
   const records = rows
     .sort(
       (a, b) =>
@@ -3440,9 +3476,12 @@ router.get("/v1/me/attendance", async (req, res): Promise<void> => {
       classId: record.classId,
       courseCode: record.courseCode,
       courseTitle: record.courseTitle,
+      department: record.department,
       programme: record.programme,
+      level: record.level,
       semester: record.semester,
       academicYear: record.academicYear,
+      archived: record.archived,
       venue: record.venue,
       lecturerName: lecturerNames.get(record.ownerUserId) ?? "",
       topic: record.topic || "Lecture Session",
@@ -3451,11 +3490,91 @@ router.get("/v1/me/attendance", async (req, res): Promise<void> => {
       markedAt: record.markedAt?.toISOString() ?? null,
     }));
 
+  const statsByClass = new Map<
+    string,
+    {
+      total: number;
+      attended: number;
+      present: number;
+      late: number;
+      absent: number;
+      excused: number;
+      review: number;
+    }
+  >();
+  for (const record of records) {
+    const entry = statsByClass.get(record.classId) ?? {
+      total: 0,
+      attended: 0,
+      present: 0,
+      late: 0,
+      absent: 0,
+      excused: 0,
+      review: 0,
+    };
+    entry.total += 1;
+    if (record.status === "present") {
+      entry.present += 1;
+      entry.attended += 1;
+    } else if (record.status === "late") {
+      entry.late += 1;
+      entry.attended += 1;
+    } else if (record.status === "absent") {
+      entry.absent += 1;
+    } else if (record.status === "excused") {
+      entry.excused += 1;
+    } else {
+      entry.review += 1;
+    }
+    statsByClass.set(record.classId, entry);
+  }
+
+  const enrolledCourses = enrolments
+    .map((cls) => {
+      const stats = statsByClass.get(cls.classId) ?? {
+        total: 0,
+        attended: 0,
+        present: 0,
+        late: 0,
+        absent: 0,
+        excused: 0,
+        review: 0,
+      };
+      return {
+        classId: cls.classId,
+        courseCode: cls.courseCode,
+        courseTitle: cls.courseTitle,
+        department: cls.department,
+        programme: cls.programme,
+        level: cls.level,
+        semester: cls.semester,
+        academicYear: cls.academicYear,
+        archived: cls.archived,
+        lecturerName: lecturerNames.get(cls.ownerUserId) ?? "",
+        totalSessions: stats.total,
+        attendedCount: stats.attended,
+        presentCount: stats.present,
+        lateCount: stats.late,
+        absentCount: stats.absent,
+        excusedCount: stats.excused,
+        reviewCount: stats.review,
+        percentage:
+          stats.total > 0 ? Math.round((stats.attended / stats.total) * 100) : 0,
+      };
+    })
+    .sort((a, b) => {
+      const yearCmp = b.academicYear.localeCompare(a.academicYear);
+      if (yearCmp !== 0) return yearCmp;
+      if (b.level !== a.level) return b.level - a.level;
+      return a.courseCode.localeCompare(b.courseCode);
+    });
+
   const totalSessions = records.length;
-  const attendedCount = records.filter((r) => r.status === "present" || r.status === "late").length;
-  const percentage = totalSessions > 0
-    ? Math.round((attendedCount / totalSessions) * 100)
-    : 0;
+  const attendedCount = records.filter(
+    (r) => r.status === "present" || r.status === "late",
+  ).length;
+  const percentage =
+    totalSessions > 0 ? Math.round((attendedCount / totalSessions) * 100) : 0;
 
   res.json({
     studentIndex: indexQuery,
@@ -3464,8 +3583,8 @@ router.get("/v1/me/attendance", async (req, res): Promise<void> => {
     totalSessions,
     attendedCount,
     percentage,
-    thresholdPercentage: memoryStore.adminSettings.attendanceThresholdPct,
     records,
+    enrolledCourses,
   });
 });
 

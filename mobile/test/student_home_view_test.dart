@@ -1,8 +1,123 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:student_attendance_mobile/models/student_models.dart';
+import 'package:student_attendance_mobile/screens/s11_profile_screen.dart';
+import 'package:student_attendance_mobile/screens/s9_history_screen.dart';
 import 'package:student_attendance_mobile/screens/student_courses_screen.dart';
 import 'package:student_attendance_mobile/screens/student_home_view.dart';
+import 'package:student_attendance_mobile/services/api_service.dart';
+
+class _FakeHistoryProfileApi extends ApiService {
+  _FakeHistoryProfileApi() {
+    currentUser = StudentUser(
+      id: 'stu-ama',
+      indexNumber: '5231001',
+      fullName: 'Ama Boateng',
+      email: 'ama.boateng@university.edu',
+      department: 'Computer Science',
+      departmentActive: true,
+      phone: '+233241234567',
+      faceEnrolled: true,
+      biometricConsentActive: true,
+      boundDeviceId: 'device-1',
+    );
+  }
+
+  @override
+  Future<Map<String, dynamic>> getMyClassesSummary() async => {
+        'currentSemester': 'Semester 1',
+        'currentAcademicYear': '2026/2027',
+        'classes': [
+          {'id': 'bcsd-1', 'courseCode': 'BCSD'},
+        ],
+      };
+
+  @override
+  Future<Map<String, dynamic>> getBiometricStatus() async => {
+        'consentActive': true,
+        'faceEnrolled': true,
+      };
+
+  @override
+  Future<Map<String, dynamic>> getAttendanceHistory() async => {
+        'studentIndex': '5231001',
+        'currentSemester': 'Semester 1',
+        'currentAcademicYear': '2026/2027',
+        'totalSessions': 2,
+        'attendedCount': 2,
+        'percentage': 100,
+        'records': [
+          {
+            'id': 'rec-1',
+            'classId': 'cs201',
+            'courseCode': 'CS 201',
+            'courseTitle': 'Data Structures',
+            'department': 'Computer Science',
+            'programme': 'BSc Computer Science',
+            'level': 200,
+            'semester': 'Semester 2',
+            'academicYear': '2025/2026',
+            'archived': true,
+            'venue': 'LT 1',
+            'lecturerName': 'Dr. Owusu',
+            'topic': 'Binary Trees',
+            'date': DateTime(2025, 11, 10, 9, 0).toIso8601String(),
+            'status': 'present',
+            'markedAt': DateTime(2025, 11, 10, 9, 5).toIso8601String(),
+          },
+          {
+            'id': 'rec-2',
+            'classId': 'bcsd',
+            'courseCode': 'BCSD',
+            'courseTitle': 'Data Visualization',
+            'department': 'Computer Science',
+            'programme': 'Data Management & Analytics',
+            'level': 300,
+            'semester': 'Semester 1',
+            'academicYear': '2026/2027',
+            'archived': false,
+            'venue': 'Lab 3',
+            'lecturerName': 'Gazy Johnson',
+            'topic': 'Chart Design',
+            'date': DateTime.now().toIso8601String(),
+            'status': 'present',
+            'markedAt': DateTime.now().toIso8601String(),
+          },
+        ],
+        'enrolledCourses': [
+          {
+            'classId': 'bcsd',
+            'courseCode': 'BCSD',
+            'courseTitle': 'Data Visualization',
+            'department': 'Computer Science',
+            'programme': 'Data Management & Analytics',
+            'level': 300,
+            'semester': 'Semester 1',
+            'academicYear': '2026/2027',
+            'archived': false,
+            'lecturerName': 'Gazy Johnson',
+            'totalSessions': 1,
+            'attendedCount': 1,
+            'percentage': 100,
+          },
+          {
+            'classId': 'cs201',
+            'courseCode': 'CS 201',
+            'courseTitle': 'Data Structures',
+            'department': 'Computer Science',
+            'programme': 'BSc Computer Science',
+            'level': 200,
+            'semester': 'Semester 2',
+            'academicYear': '2025/2026',
+            'archived': true,
+            'lecturerName': 'Dr. Owusu',
+            'totalSessions': 1,
+            'attendedCount': 1,
+            'percentage': 100,
+          },
+        ],
+      };
+}
 
 void main() {
   testWidgets('student home shows the attendance summary metrics', (
@@ -295,6 +410,71 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     expect(find.text('Lecture cancelled: CS 305'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('history shows archive levels and years without 75% threshold badge', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _FakeHistoryProfileApi();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: S9HistoryScreen(
+          api: api,
+          studentIndex: '5231001',
+          onTabChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Attendance History'), findsOneWidget);
+    expect(find.textContaining('75%'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.text('Academic Archive Filters'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(find.text('Level 200'), findsWidgets);
+    expect(find.text('Level 300'), findsWidgets);
+    expect(find.text('2025/2026'), findsOneWidget);
+    expect(find.text('2026/2027'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('profile shows non-truncated academic term and contact details', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final api = _FakeHistoryProfileApi();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: S11ProfileScreen(
+          api: api,
+          studentIndex: '5231001',
+          user: api.currentUser,
+          onTabChanged: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Ama Boateng'), findsOneWidget);
+    expect(find.text('Semester 1 · 2026/2027'), findsOneWidget);
+    expect(find.text('ama.boateng@university.edu'), findsOneWidget);
+    expect(find.text('+233241234567'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import '../models/student_models.dart';
+import '../theme/app_design.dart';
 import '../widgets/error_result.dart';
 import '../widgets/floating_pill_nav.dart';
 
-const _homeInk = Color(0xFF282B5F);
-const _homeIndigo = Color(0xFF373982);
-const _homeMuted = Color(0xFF8588A4);
-const _homeCanvas = Color(0xFFF5F5FA);
-const _homeBorder = Color(0xFFE7E7F0);
+const _homeInk = kAppDeepNavy;
+const _homeIndigo = kAppRoyalBlue;
+const _homeMuted = kAppTextMuted;
+const _homeCanvas = Color(0xFFF4F6FB);
+const _homeBorder = Color(0xFFE6ECF5);
 
 enum _ClassFilter { all, active, upcoming }
 
@@ -363,7 +364,7 @@ class _StudentHomeViewState extends State<StudentHomeView> {
                               label: 'Courses',
                               value: widget.classes.length.toString(),
                               icon: Icons.menu_book_rounded,
-                              color: const Color(0xFFEDEDFC),
+                              color: const Color(0xFFEEF2FF),
                             ),
                           ),
                         ),
@@ -466,19 +467,25 @@ class _StudentHomeViewState extends State<StudentHomeView> {
     return GestureDetector(
       onTap: () => widget.onTabChanged(1),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
         decoration: BoxDecoration(
           color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: _homeBorder),
+          borderRadius: BorderRadius.circular(18),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x090F172A),
+              blurRadius: 14,
+              offset: Offset(0, 4),
+            ),
+          ],
         ),
         child: Row(
           children: [
             Container(
-              width: 30,
-              height: 30,
+              width: 32,
+              height: 32,
               decoration: BoxDecoration(
-                color: const Color(0xFFEDEDFC),
+                color: const Color(0xFFEEF2FF),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: const Icon(
@@ -532,7 +539,7 @@ class _StudentHomeViewState extends State<StudentHomeView> {
       children: [
         CircleAvatar(
           radius: 21,
-          backgroundColor: const Color(0xFFE9E9F7),
+          backgroundColor: const Color(0xFFEEF2FF),
           child: Text(
             widget.initials,
             style: const TextStyle(
@@ -702,11 +709,8 @@ class _StudentHomeViewState extends State<StudentHomeView> {
                         height: 34,
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
-                          color: isSelected ? _homeIndigo : Colors.transparent,
+                          color: isSelected ? _homeIndigo : Colors.white,
                           shape: BoxShape.circle,
-                          border: isSelected
-                              ? null
-                              : Border.all(color: _homeBorder),
                         ),
                         child: Text(
                           date.day.toString(),
@@ -863,10 +867,16 @@ class _StudentHomeViewState extends State<StudentHomeView> {
             targetClass == null ? null : () => widget.onCheckInTap(targetClass),
         borderRadius: BorderRadius.circular(19),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(19),
-            border: enabled ? null : Border.all(color: _homeBorder),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0C0F172A),
+                blurRadius: 16,
+                offset: Offset(0, 5),
+              ),
+            ],
           ),
           child: Row(
             children: [
@@ -921,8 +931,15 @@ class _StudentHomeViewState extends State<StudentHomeView> {
           child: Container(
             height: 50,
             decoration: BoxDecoration(
-              color: const Color(0xFFEFEFF7),
-              borderRadius: BorderRadius.circular(16),
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: const [
+                BoxShadow(
+                  color: Color(0x090F172A),
+                  blurRadius: 14,
+                  offset: Offset(0, 4),
+                ),
+              ],
             ),
             child: TextField(
               controller: _searchController,
@@ -999,16 +1016,16 @@ class _StudentHomeViewState extends State<StudentHomeView> {
     return Container(
       decoration: BoxDecoration(
         gradient: const LinearGradient(
-          colors: [Color(0xFF343779), Color(0xFF474A99)],
+          colors: [Color(0xFF0A1445), kAppDeepNavy, Color(0xFF1D3B8B)],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
-        borderRadius: BorderRadius.circular(22),
-        boxShadow: const [
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
           BoxShadow(
-            color: Color(0x1E373982),
-            blurRadius: 18,
-            offset: Offset(0, 9),
+            color: kAppDeepNavy.withValues(alpha: 0.22),
+            blurRadius: 24,
+            offset: const Offset(0, 12),
           ),
         ],
       ),
@@ -1302,7 +1319,6 @@ class _WeekArrowButton extends StatelessWidget {
       icon: Icon(icon, color: _homeInk, size: 20),
       style: IconButton.styleFrom(
         backgroundColor: Colors.white,
-        side: const BorderSide(color: _homeBorder),
         shape: const CircleBorder(),
       ),
     );
@@ -1335,7 +1351,13 @@ class _AttendanceRateCard extends StatelessWidget {
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: _homeBorder),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0A0F172A),
+                blurRadius: 16,
+                offset: Offset(0, 5),
+              ),
+            ],
           ),
           child: Row(
             children: [
@@ -1399,7 +1421,7 @@ class _AttendanceRateCard extends StatelessWidget {
                         value: rate ?? 0,
                         strokeWidth: 6,
                         strokeCap: StrokeCap.round,
-                        backgroundColor: const Color(0xFFEDEDFC),
+                        backgroundColor: const Color(0xFFEEF2FF),
                         valueColor:
                             const AlwaysStoppedAnimation<Color>(_homeIndigo),
                       ),
@@ -1443,7 +1465,13 @@ class _OverviewStatCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: _homeBorder),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A0F172A),
+            blurRadius: 14,
+            offset: Offset(0, 4),
+          ),
+        ],
       ),
       child: Row(
         children: [
@@ -1528,7 +1556,7 @@ class _UpcomingSessionCard extends StatelessWidget {
         ? const Color(0xFFFEE2E2)
         : isLive
             ? const Color(0xFFECFDF5)
-            : const Color(0xFFEFEFFA);
+            : const Color(0xFFEEF2FF);
     final statusLabel = isCancelled
         ? 'Cancelled'
         : isLive
@@ -1544,9 +1572,13 @@ class _UpcomingSessionCard extends StatelessWidget {
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: isCancelled ? const Color(0xFFFECACA) : _homeBorder,
-            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0A0F172A),
+                blurRadius: 14,
+                offset: Offset(0, 4),
+              ),
+            ],
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1717,7 +1749,13 @@ class _StudentClassCard extends StatelessWidget {
           padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: _homeBorder),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0A0F172A),
+                blurRadius: 14,
+                offset: Offset(0, 4),
+              ),
+            ],
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1728,7 +1766,7 @@ class _StudentClassCard extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: isOpen
                       ? const Color(0xFFE8F6EE)
-                      : const Color(0xFFEFEFFA),
+                      : const Color(0xFFEEF2FF),
                   borderRadius: BorderRadius.circular(14),
                 ),
                 child: Icon(
@@ -1844,7 +1882,7 @@ class _AnnouncementCard extends StatelessWidget {
         ? const Color(0xFFFEE2E2)
         : isOpen
             ? const Color(0xFFECFDF5)
-            : const Color(0xFFEFEFFA);
+            : const Color(0xFFEEF2FF);
     return Material(
       color: Colors.white,
       borderRadius: BorderRadius.circular(18),
@@ -1855,9 +1893,13 @@ class _AnnouncementCard extends StatelessWidget {
           padding: const EdgeInsets.all(15),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: isCancelled ? const Color(0xFFFECACA) : _homeBorder,
-            ),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0A0F172A),
+                blurRadius: 14,
+                offset: Offset(0, 4),
+              ),
+            ],
           ),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -1994,7 +2036,13 @@ class _EmptyStateCard extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: _homeBorder),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0A0F172A),
+            blurRadius: 14,
+            offset: Offset(0, 4),
+          ),
+        ],
       ),
       child: Column(
         children: [

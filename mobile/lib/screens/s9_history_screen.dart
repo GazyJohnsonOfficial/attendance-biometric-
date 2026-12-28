@@ -6,24 +6,6 @@ import '../theme/app_design.dart';
 import '../widgets/error_result.dart';
 import '../widgets/floating_pill_nav.dart';
 
-class _CourseAttendanceSummary {
-  final String courseCode;
-  final String courseTitle;
-  final String lecturerName;
-  final int attended;
-  final int total;
-
-  const _CourseAttendanceSummary({
-    required this.courseCode,
-    required this.courseTitle,
-    required this.lecturerName,
-    required this.attended,
-    required this.total,
-  });
-
-  int get percentage => total > 0 ? ((attended / total) * 100).round() : 0;
-}
-
 class S9HistoryScreen extends StatefulWidget {
   final ApiService api;
   final String studentIndex;
@@ -42,75 +24,28 @@ class S9HistoryScreen extends StatefulWidget {
 
 class _S9HistoryScreenState extends State<S9HistoryScreen>
     with WidgetsBindingObserver {
-  int _percentage = 0;
   int _totalSessions = 0;
   int _attendedCount = 0;
-  int _threshold = 75;
+  int _percentage = 0;
   String _currentSemester = '';
   String _currentAcademicYear = '';
   List<AttendanceHistoryRecord> _records = [];
-  String _recordPeriod = 'All time';
-  String _statusFilter = 'all';
+  List<HistoryCourseRecord> _enrolledCourses = [];
+
+  // Read-only Archive & Calendar Filters
+  int? _selectedLevel;
+  String? _selectedAcademicYear;
+  String? _selectedSemester;
+  String? _selectedProgramme;
   String? _selectedCourseCode;
+  String _statusFilter = 'all';
+  DateTime _calendarMonth = DateTime(DateTime.now().year, DateTime.now().month);
+  DateTime? _selectedCalendarDate;
+  bool _calendarExpanded = false;
+
   bool _isLoading = true;
   String? _loadError;
   Timer? _refreshTimer;
-
-  List<AttendanceHistoryRecord> get _filteredRecords {
-    final now = DateTime.now();
-    return _records.where((record) {
-      final date = record.date.toLocal();
-      switch (_recordPeriod) {
-        case 'This month':
-          if (date.year != now.year || date.month != now.month) return false;
-          break;
-        case 'Last 30 days':
-          if (date.isBefore(now.subtract(const Duration(days: 30)))) {
-            return false;
-          }
-          break;
-      }
-      if (_selectedCourseCode != null &&
-          record.courseCode != _selectedCourseCode) {
-        return false;
-      }
-      if (_statusFilter != 'all') {
-        if (_statusFilter == 'review') {
-          if (record.status == 'present' ||
-              record.status == 'late' ||
-              record.status == 'absent' ||
-              record.status == 'excused') {
-            return false;
-          }
-        } else if (record.status != _statusFilter) {
-          return false;
-        }
-      }
-      return true;
-    }).toList();
-  }
-
-  List<_CourseAttendanceSummary> get _courseSummaries {
-    final grouped = <String, List<AttendanceHistoryRecord>>{};
-    for (final record in _records) {
-      grouped.putIfAbsent(record.courseCode, () => []).add(record);
-    }
-    return grouped.entries.map((entry) {
-      final items = entry.value;
-      final first = items.first;
-      final attended = items
-          .where((r) => r.status == 'present' || r.status == 'late')
-          .length;
-      return _CourseAttendanceSummary(
-        courseCode: entry.key,
-        courseTitle: first.courseTitle,
-        lecturerName: first.lecturerName,
-        attended: attended,
-        total: items.length,
-      );
-    }).toList()
-      ..sort((a, b) => a.courseCode.compareTo(b.courseCode));
-  }
 
   @override
   void initState() {
@@ -152,6 +87,52 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
               AttendanceHistoryRecord.fromJson(Map<String, dynamic>.from(r)))
           .toList();
 
+      final rawCourses = data['enrolledCourses'] as List? ?? [];
+      List<HistoryCourseRecord> courses = rawCourses
+          .map((c) =>
+              HistoryCourseRecord.fromJson(Map<String, dynamic>.from(c)))
+          .toList();
+
+      // Fallback if server only returns records without enrolledCourses
+      if (courses.isEmpty && records.isNotEmpty) {
+        final grouped = <String, List<AttendanceHistoryRecord>>{};
+        for (final rec in records) {
+          final key =
+              '${rec.courseCode}|${rec.academicYear}|${rec.semester}|${rec.level}';
+          grouped.putIfAbsent(key, () => []).add(rec);
+        }
+        courses = grouped.values.map((items) {
+          final first = items.first;
+          final present = items.where((r) => r.status == 'present').length;
+          final late = items.where((r) => r.status == 'late').length;
+          final absent = items.where((r) => r.status == 'absent').length;
+          final excused = items.where((r) => r.status == 'excused').length;
+          final review = items.length - present - late - absent - excused;
+          final attended = present + late;
+          return HistoryCourseRecord(
+            classId: first.classId,
+            courseCode: first.courseCode,
+            courseTitle: first.courseTitle,
+            department: first.department,
+            programme: first.programme,
+            level: first.level,
+            semester: first.semester,
+            academicYear: first.academicYear,
+            archived: first.archived,
+            lecturerName: first.lecturerName,
+            totalSessions: items.length,
+            attendedCount: attended,
+            presentCount: present,
+            lateCount: late,
+            absentCount: absent,
+            excusedCount: excused,
+            reviewCount: review,
+            percentage:
+                items.isNotEmpty ? ((attended / items.length) * 100).round() : 0,
+          );
+        }).toList();
+      }
+
       final total = (data['totalSessions'] ?? records.length) as int;
       final attended = data['attendedCount'] ??
           records
@@ -164,16 +145,12 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
       if (!mounted) return;
       setState(() {
         _records = records;
+        _enrolledCourses = courses;
         _totalSessions = total;
         _attendedCount = attendedInt;
         _percentage = pct;
-        _threshold = (data['thresholdPercentage'] ?? 75) as int;
         _currentSemester = (data['currentSemester'] ?? '') as String;
         _currentAcademicYear = (data['currentAcademicYear'] ?? '') as String;
-        if (_selectedCourseCode != null &&
-            !records.any((r) => r.courseCode == _selectedCourseCode)) {
-          _selectedCourseCode = null;
-        }
         if (showLoading) _isLoading = false;
       });
     } catch (e) {
@@ -187,6 +164,122 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
         _loadError = e.toString().replaceAll('Exception: ', '');
       });
     }
+  }
+
+  List<int> get _availableLevels {
+    final levels = <int>{};
+    for (final c in _enrolledCourses) {
+      levels.add(c.level);
+    }
+    for (final r in _records) {
+      levels.add(r.level);
+    }
+    return levels.toList()..sort();
+  }
+
+  List<String> get _availableYears {
+    final years = <String>{};
+    for (final c in _enrolledCourses) {
+      if (c.academicYear.trim().isNotEmpty) years.add(c.academicYear.trim());
+    }
+    for (final r in _records) {
+      if (r.academicYear.trim().isNotEmpty) years.add(r.academicYear.trim());
+    }
+    return years.toList()..sort((a, b) => b.compareTo(a));
+  }
+
+  List<String> get _availableSemesters {
+    final sems = <String>{};
+    for (final c in _enrolledCourses) {
+      if (c.semester.trim().isNotEmpty) sems.add(c.semester.trim());
+    }
+    for (final r in _records) {
+      if (r.semester.trim().isNotEmpty) sems.add(r.semester.trim());
+    }
+    return sems.toList()..sort();
+  }
+
+  List<String> get _availableProgrammes {
+    final progs = <String>{};
+    for (final c in _enrolledCourses) {
+      if (c.programme.trim().isNotEmpty) progs.add(c.programme.trim());
+    }
+    for (final r in _records) {
+      if (r.programme.trim().isNotEmpty) progs.add(r.programme.trim());
+    }
+    return progs.toList()..sort();
+  }
+
+  List<int> get _calendarYears {
+    final nowYear = DateTime.now().year;
+    final years = <int>{nowYear - 4, nowYear - 3, nowYear - 2, nowYear - 1, nowYear, nowYear + 1};
+    for (final r in _records) {
+      years.add(r.date.toLocal().year);
+    }
+    return years.toList()..sort((a, b) => b.compareTo(a));
+  }
+
+  List<HistoryCourseRecord> get _filteredCourses {
+    return _enrolledCourses.where((c) {
+      if (_selectedLevel != null && c.level != _selectedLevel) return false;
+      if (_selectedAcademicYear != null &&
+          c.academicYear.trim() != _selectedAcademicYear) {
+        return false;
+      }
+      if (_selectedSemester != null &&
+          c.semester.trim() != _selectedSemester) {
+        return false;
+      }
+      if (_selectedProgramme != null &&
+          c.programme.trim() != _selectedProgramme) {
+        return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  List<AttendanceHistoryRecord> get _filteredRecords {
+    return _records.where((record) {
+      if (_selectedLevel != null && record.level != _selectedLevel) {
+        return false;
+      }
+      if (_selectedAcademicYear != null &&
+          record.academicYear.trim() != _selectedAcademicYear) {
+        return false;
+      }
+      if (_selectedSemester != null &&
+          record.semester.trim() != _selectedSemester) {
+        return false;
+      }
+      if (_selectedProgramme != null &&
+          record.programme.trim() != _selectedProgramme) {
+        return false;
+      }
+      if (_selectedCourseCode != null &&
+          record.courseCode != _selectedCourseCode) {
+        return false;
+      }
+      if (_selectedCalendarDate != null) {
+        final d = record.date.toLocal();
+        final sel = _selectedCalendarDate!;
+        if (d.year != sel.year || d.month != sel.month || d.day != sel.day) {
+          return false;
+        }
+      }
+      if (_statusFilter != 'all') {
+        if (_statusFilter == 'review') {
+          if (record.status == 'present' ||
+              record.status == 'late' ||
+              record.status == 'absent' ||
+              record.status == 'excused') {
+            return false;
+          }
+        } else if (record.status != _statusFilter) {
+          return false;
+        }
+      }
+      return true;
+    }).toList();
   }
 
   String _formatDate(DateTime d) {
@@ -206,7 +299,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
       'Dec'
     ];
     final local = d.toLocal();
-    return '${days[local.weekday - 1]}, ${local.day} ${months[local.month - 1]}';
+    return '${days[local.weekday - 1]}, ${local.day} ${months[local.month - 1]} ${local.year}';
   }
 
   String _formatTime(DateTime d) {
@@ -214,6 +307,24 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
     final hour = local.hour % 12 == 0 ? 12 : local.hour % 12;
     final minute = local.minute.toString().padLeft(2, '0');
     return '$hour:$minute ${local.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  String _monthName(int month) {
+    const months = [
+      'January',
+      'February',
+      'March',
+      'April',
+      'May',
+      'June',
+      'July',
+      'August',
+      'September',
+      'October',
+      'November',
+      'December',
+    ];
+    return months[(month - 1).clamp(0, 11)];
   }
 
   String _formatSemesterTitle(String raw) {
@@ -232,30 +343,99 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
     });
   }
 
+  void _clearAllFilters() {
+    setState(() {
+      _selectedLevel = null;
+      _selectedAcademicYear = null;
+      _selectedSemester = null;
+      _selectedProgramme = null;
+      _selectedCourseCode = null;
+      _selectedCalendarDate = null;
+      _statusFilter = 'all';
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final presentCount = _records.where((r) => r.status == 'present').length;
-    final lateCount = _records.where((r) => r.status == 'late').length;
-    final absentCount = _records.where((r) => r.status == 'absent').length;
-    final reviewCount = _records
-        .where((r) =>
-            r.status != 'present' &&
-            r.status != 'late' &&
-            r.status != 'absent' &&
-            r.status != 'excused')
-        .length;
-    final meetsMinimum = _totalSessions == 0 || _percentage >= _threshold;
-    final courseSummaries = _courseSummaries;
+    final filteredCourses = _filteredCourses;
     final filteredRecords = _filteredRecords;
+
+    // Overall statistics (reflects selected academic archive scope when filtered, or lifetime overall)
+    final scopeRecords = _records.where((record) {
+      if (_selectedLevel != null && record.level != _selectedLevel) return false;
+      if (_selectedAcademicYear != null &&
+          record.academicYear.trim() != _selectedAcademicYear) {
+        return false;
+      }
+      if (_selectedSemester != null &&
+          record.semester.trim() != _selectedSemester) {
+        return false;
+      }
+      if (_selectedProgramme != null &&
+          record.programme.trim() != _selectedProgramme) {
+        return false;
+      }
+      if (_selectedCourseCode != null &&
+          record.courseCode != _selectedCourseCode) {
+        return false;
+      }
+      return true;
+    }).toList();
+
+    final hasAcademicScope = _selectedLevel != null ||
+        _selectedAcademicYear != null ||
+        _selectedSemester != null ||
+        _selectedProgramme != null ||
+        _selectedCourseCode != null;
+
+    final int statTotal =
+        hasAcademicScope ? scopeRecords.length : _totalSessions;
+    final int statAttended = hasAcademicScope
+        ? scopeRecords
+            .where((r) => r.status == 'present' || r.status == 'late')
+            .length
+        : _attendedCount;
+    final int statRate = hasAcademicScope
+        ? (statTotal > 0 ? ((statAttended / statTotal) * 100).round() : 0)
+        : _percentage;
+
+    final presentCount =
+        scopeRecords.where((r) => r.status == 'present').length;
+    final lateCount = scopeRecords.where((r) => r.status == 'late').length;
+    final absentCount = scopeRecords.where((r) => r.status == 'absent').length;
+    final excusedCount =
+        scopeRecords.where((r) => r.status == 'excused').length;
+    final reviewCount = scopeRecords.length -
+        presentCount -
+        lateCount -
+        absentCount -
+        excusedCount;
+
+    final levels = _availableLevels;
+    final years = _availableYears;
+    final semesters = _availableSemesters;
+    final programmes = _availableProgrammes;
+
     final semesterFormatted = _formatSemesterTitle(_currentSemester);
     final termParts = [
       if (semesterFormatted.isNotEmpty) semesterFormatted,
       if (_currentAcademicYear.trim().isNotEmpty) _currentAcademicYear.trim(),
     ];
-    final termLabel =
-        termParts.isNotEmpty ? termParts.join(' · ') : 'Current Semester';
-    final hasActiveFilters =
-        _statusFilter != 'all' || _selectedCourseCode != null;
+    final heroContextLabel = hasAcademicScope
+        ? [
+            if (_selectedLevel != null) 'Level $_selectedLevel',
+            if (_selectedAcademicYear != null) _selectedAcademicYear!,
+            if (_selectedSemester != null)
+              _formatSemesterTitle(_selectedSemester!),
+            if (_selectedCourseCode != null) _selectedCourseCode!,
+          ].join(' · ')
+        : (termParts.isNotEmpty
+            ? termParts.join(' · ')
+            : 'Academic Archive');
+
+    final hasAnyFilter = hasAcademicScope ||
+        _statusFilter != 'all' ||
+        _selectedCalendarDate != null;
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FB),
@@ -264,7 +444,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
         bottom: false,
         child: Column(
           children: [
-            // Pinned Header Bar (never scrolls under status bar)
+            // Pinned Header Bar
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
               child: Row(
@@ -321,7 +501,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                             physics: const AlwaysScrollableScrollPhysics(),
                             padding: const EdgeInsets.fromLTRB(20, 6, 20, 120),
                             children: [
-                              // Borderless Deep Navy Hero Summary Card
+                              // Borderless Deep Navy Analytics Hero Card (Zero Threshold Badge)
                               Container(
                                 clipBehavior: Clip.antiAlias,
                                 decoration: BoxDecoration(
@@ -413,7 +593,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                                       const SizedBox(width: 7),
                                                       Flexible(
                                                         child: Text(
-                                                          termLabel,
+                                                          heroContextLabel,
                                                           maxLines: 1,
                                                           overflow: TextOverflow
                                                               .ellipsis,
@@ -438,28 +618,15 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                                   vertical: 6,
                                                 ),
                                                 decoration: BoxDecoration(
-                                                  color: meetsMinimum
-                                                      ? kAppRollcallOrange
-                                                          .withValues(
-                                                              alpha: 0.22)
-                                                      : const Color(0xFFEF4444)
-                                                          .withValues(
-                                                              alpha: 0.25),
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.13),
                                                   borderRadius:
                                                       BorderRadius.circular(20),
                                                 ),
                                                 child: Text(
-                                                  _totalSessions == 0
-                                                      ? 'Min $_threshold%'
-                                                      : meetsMinimum
-                                                          ? 'Eligible ≥$_threshold%'
-                                                          : 'Below $_threshold%',
-                                                  style: TextStyle(
-                                                    color: meetsMinimum
-                                                        ? const Color(
-                                                            0xFFFDE68A)
-                                                        : const Color(
-                                                            0xFFFCA5A5),
+                                                  '${_enrolledCourses.length} ${_enrolledCourses.length == 1 ? 'Course' : 'Courses'}',
+                                                  style: const TextStyle(
+                                                    color: Colors.white,
                                                     fontSize: 11,
                                                     fontWeight: FontWeight.w700,
                                                   ),
@@ -481,22 +648,17 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                                       height: 88,
                                                       child:
                                                           CircularProgressIndicator(
-                                                        value:
-                                                            (_percentage / 100)
-                                                                .clamp(
-                                                                    0.0, 1.0),
+                                                        value: (statRate / 100)
+                                                            .clamp(0.0, 1.0),
                                                         strokeWidth: 8,
                                                         backgroundColor: Colors
                                                             .white
                                                             .withValues(
                                                                 alpha: 0.14),
                                                         valueColor:
-                                                            AlwaysStoppedAnimation<
+                                                            const AlwaysStoppedAnimation<
                                                                 Color>(
-                                                          meetsMinimum
-                                                              ? kAppRollcallOrange
-                                                              : const Color(
-                                                                  0xFFF87171),
+                                                          kAppRollcallOrange,
                                                         ),
                                                         strokeCap:
                                                             StrokeCap.round,
@@ -507,9 +669,9 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                                           MainAxisSize.min,
                                                       children: [
                                                         Text(
-                                                          _totalSessions == 0
+                                                          statTotal == 0
                                                               ? '—'
-                                                              : '$_percentage%',
+                                                              : '$statRate%',
                                                           style:
                                                               const TextStyle(
                                                             color: Colors.white,
@@ -522,9 +684,9 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                                         const SizedBox(
                                                             height: 3),
                                                         Text(
-                                                          _totalSessions == 0
-                                                              ? 'Ready'
-                                                              : 'Rate',
+                                                          statTotal == 0
+                                                              ? 'Archive'
+                                                              : 'Overall',
                                                           style: TextStyle(
                                                             color: Colors.white
                                                                 .withValues(
@@ -547,9 +709,9 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                                       CrossAxisAlignment.start,
                                                   children: [
                                                     Text(
-                                                      _totalSessions == 0
-                                                          ? 'No classes held yet'
-                                                          : '$_attendedCount of $_totalSessions sessions',
+                                                      statTotal == 0
+                                                          ? 'No classes recorded yet'
+                                                          : '$statAttended of $statTotal attended',
                                                       style: const TextStyle(
                                                         color: Colors.white,
                                                         fontSize: 18.5,
@@ -560,36 +722,32 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                                     ),
                                                     const SizedBox(height: 4),
                                                     Text(
-                                                      'Index ${widget.studentIndex}',
+                                                      'Student Index ${widget.studentIndex}',
                                                       style: TextStyle(
                                                         color: Colors.white
                                                             .withValues(
-                                                                alpha: 0.74),
+                                                                alpha: 0.76),
                                                         fontSize: 12.5,
                                                         fontWeight:
                                                             FontWeight.w600,
                                                       ),
                                                     ),
                                                     const SizedBox(height: 14),
-                                                    _ThresholdProgressBar(
-                                                      percentage: _percentage,
-                                                      threshold: _threshold,
-                                                      barColor: meetsMinimum
-                                                          ? kAppRollcallOrange
-                                                          : const Color(
-                                                              0xFFF87171),
+                                                    _SimpleProgressBar(
+                                                      percentage: statRate,
+                                                      barColor:
+                                                          kAppRollcallOrange,
                                                       trackColor: Colors.white
                                                           .withValues(
                                                               alpha: 0.16),
-                                                      markerColor: Colors.white,
                                                     ),
                                                     const SizedBox(height: 6),
                                                     Text(
-                                                      'Exam eligibility minimum: $_threshold%',
+                                                      'Overall attendance statistics across recorded lectures',
                                                       style: TextStyle(
                                                         color: Colors.white
                                                             .withValues(
-                                                                alpha: 0.70),
+                                                                alpha: 0.68),
                                                         fontSize: 10.5,
                                                         fontWeight:
                                                             FontWeight.w500,
@@ -609,7 +767,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
 
                               const SizedBox(height: 16),
 
-                              // Borderless Interactive Status Filter Row
+                              // Borderless Status Analytics Strip
                               Row(
                                 children: [
                                   _StatusStatPill(
@@ -620,7 +778,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                     selected: _statusFilter == 'present',
                                     onTap: () => _toggleStatusFilter('present'),
                                   ),
-                                  const SizedBox(width: 9),
+                                  const SizedBox(width: 8),
                                   _StatusStatPill(
                                     label: 'Late',
                                     value: '$lateCount',
@@ -629,16 +787,16 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                     selected: _statusFilter == 'late',
                                     onTap: () => _toggleStatusFilter('late'),
                                   ),
-                                  const SizedBox(width: 9),
+                                  const SizedBox(width: 8),
                                   _StatusStatPill(
                                     label: 'Review',
                                     value: '$reviewCount',
-                                    color: const Color(0xFF7C3AED),
-                                    bgTint: const Color(0xFFF3E8FF),
+                                    color: kAppRoyalBlue,
+                                    bgTint: const Color(0xFFEEF2FF),
                                     selected: _statusFilter == 'review',
                                     onTap: () => _toggleStatusFilter('review'),
                                   ),
-                                  const SizedBox(width: 9),
+                                  const SizedBox(width: 8),
                                   _StatusStatPill(
                                     label: 'Absent',
                                     value: '$absentCount',
@@ -650,30 +808,73 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                 ],
                               ),
 
-                              if (courseSummaries.isNotEmpty) ...[
-                                const SizedBox(height: 22),
+                              const SizedBox(height: 20),
+
+                              // Multi-Year Interactive Calendar Card
+                              _ArchiveCalendarCard(
+                                month: _calendarMonth,
+                                selectedDate: _selectedCalendarDate,
+                                records: scopeRecords,
+                                availableYears: _calendarYears,
+                                expanded: _calendarExpanded,
+                                monthName: _monthName,
+                                onToggleExpand: () => setState(() =>
+                                    _calendarExpanded = !_calendarExpanded),
+                                onPreviousMonth: () => setState(() {
+                                  _calendarMonth = DateTime(
+                                    _calendarMonth.year,
+                                    _calendarMonth.month - 1,
+                                  );
+                                }),
+                                onNextMonth: () => setState(() {
+                                  _calendarMonth = DateTime(
+                                    _calendarMonth.year,
+                                    _calendarMonth.month + 1,
+                                  );
+                                }),
+                                onYearChanged: (yr) => setState(() {
+                                  _calendarMonth =
+                                      DateTime(yr, _calendarMonth.month);
+                                }),
+                                onDateTap: (day) => setState(() {
+                                  final isSame = _selectedCalendarDate !=
+                                          null &&
+                                      _selectedCalendarDate!.year == day.year &&
+                                      _selectedCalendarDate!.month ==
+                                          day.month &&
+                                      _selectedCalendarDate!.day == day.day;
+                                  _selectedCalendarDate = isSame ? null : day;
+                                }),
+                                onClearDate: () => setState(
+                                    () => _selectedCalendarDate = null),
+                              ),
+
+                              // Academic Level, Year, Semester, Programme Filter Controls
+                              if (levels.isNotEmpty ||
+                                  years.isNotEmpty ||
+                                  semesters.isNotEmpty ||
+                                  programmes.isNotEmpty) ...[
+                                const SizedBox(height: 20),
                                 Row(
                                   children: [
                                     const Expanded(
                                       child: Text(
-                                        'Attendance by Course',
+                                        'Academic Archive Filters',
                                         style: TextStyle(
-                                          fontSize: 17,
+                                          fontSize: 16.5,
                                           fontWeight: FontWeight.w800,
                                           color: kAppDeepNavy,
                                           letterSpacing: -0.3,
                                         ),
                                       ),
                                     ),
-                                    if (_selectedCourseCode != null)
+                                    if (hasAnyFilter)
                                       GestureDetector(
-                                        onTap: () => setState(
-                                          () => _selectedCourseCode = null,
-                                        ),
+                                        onTap: _clearAllFilters,
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 10,
-                                            vertical: 4,
+                                            vertical: 5,
                                           ),
                                           decoration: BoxDecoration(
                                             color: const Color(0xFFEEF2FF),
@@ -681,9 +882,9 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                                 BorderRadius.circular(12),
                                           ),
                                           child: const Text(
-                                            'Show all',
+                                            'Reset all',
                                             style: TextStyle(
-                                              fontSize: 12,
+                                              fontSize: 11.5,
                                               fontWeight: FontWeight.w700,
                                               color: kAppRoyalBlue,
                                             ),
@@ -692,30 +893,127 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                       ),
                                   ],
                                 ),
+                                const SizedBox(height: 10),
+                                SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: [
+                                      for (final lvl in levels)
+                                        _ArchiveFilterChip(
+                                          label: 'Level $lvl',
+                                          selected: _selectedLevel == lvl,
+                                          onTap: () => setState(() {
+                                            _selectedLevel =
+                                                _selectedLevel == lvl
+                                                    ? null
+                                                    : lvl;
+                                            _selectedCourseCode = null;
+                                          }),
+                                        ),
+                                      for (final yr in years)
+                                        _ArchiveFilterChip(
+                                          label: yr,
+                                          selected:
+                                              _selectedAcademicYear == yr,
+                                          onTap: () => setState(() {
+                                            _selectedAcademicYear =
+                                                _selectedAcademicYear == yr
+                                                    ? null
+                                                    : yr;
+                                            _selectedCourseCode = null;
+                                          }),
+                                        ),
+                                      for (final sem in semesters)
+                                        _ArchiveFilterChip(
+                                          label: _formatSemesterTitle(sem),
+                                          selected: _selectedSemester == sem,
+                                          onTap: () => setState(() {
+                                            _selectedSemester =
+                                                _selectedSemester == sem
+                                                    ? null
+                                                    : sem;
+                                            _selectedCourseCode = null;
+                                          }),
+                                        ),
+                                      if (programmes.length > 1)
+                                        for (final prog in programmes)
+                                          _ArchiveFilterChip(
+                                            label: prog,
+                                            selected:
+                                                _selectedProgramme == prog,
+                                            onTap: () => setState(() {
+                                              _selectedProgramme =
+                                                  _selectedProgramme == prog
+                                                      ? null
+                                                      : prog;
+                                              _selectedCourseCode = null;
+                                            }),
+                                          ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+
+                              // Courses Across Levels & Semesters (Read-only Course Analytics)
+                              if (filteredCourses.isNotEmpty) ...[
+                                const SizedBox(height: 22),
+                                Row(
+                                  children: [
+                                    const Expanded(
+                                      child: Text(
+                                        'Courses & Academic Terms',
+                                        style: TextStyle(
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w800,
+                                          color: kAppDeepNavy,
+                                          letterSpacing: -0.3,
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 4,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: Colors.white,
+                                        borderRadius: BorderRadius.circular(14),
+                                      ),
+                                      child: Text(
+                                        '${filteredCourses.length} ${filteredCourses.length == 1 ? 'course' : 'courses'}',
+                                        style: const TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: kAppTextMuted,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                                 const SizedBox(height: 12),
-                                for (final item in courseSummaries)
-                                  _CourseBreakdownCard(
-                                    summary: item,
-                                    threshold: _threshold,
+                                for (final course in filteredCourses)
+                                  _CourseArchiveCard(
+                                    course: course,
                                     selected:
-                                        _selectedCourseCode == item.courseCode,
+                                        _selectedCourseCode == course.courseCode,
                                     onTap: () => setState(() {
                                       _selectedCourseCode =
-                                          _selectedCourseCode == item.courseCode
+                                          _selectedCourseCode ==
+                                                  course.courseCode
                                               ? null
-                                              : item.courseCode;
+                                              : course.courseCode;
                                     }),
                                   ),
                               ],
 
                               const SizedBox(height: 22),
 
-                              // Section Header + Count Badge
+                              // Read-Only Recorded Sessions Log
                               Row(
                                 children: [
                                   const Expanded(
                                     child: Text(
-                                      'Session Records',
+                                      'Recorded Sessions',
                                       style: TextStyle(
                                         fontSize: 17,
                                         fontWeight: FontWeight.w800,
@@ -744,84 +1042,27 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                   ),
                                 ],
                               ),
-                              const SizedBox(height: 12),
 
-                              // Soft Borderless Segmented Period Switcher
-                              Container(
-                                padding: const EdgeInsets.all(4),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFE9EDF5),
-                                  borderRadius: BorderRadius.circular(18),
-                                ),
-                                child: Row(
-                                  children: [
-                                    for (final period in const [
-                                      'All time',
-                                      'This month',
-                                      'Last 30 days',
-                                    ])
-                                      Expanded(
-                                        child: GestureDetector(
-                                          onTap: () => setState(
-                                              () => _recordPeriod = period),
-                                          child: AnimatedContainer(
-                                            duration: const Duration(
-                                                milliseconds: 180),
-                                            padding: const EdgeInsets.symmetric(
-                                              vertical: 10,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: _recordPeriod == period
-                                                  ? Colors.white
-                                                  : Colors.transparent,
-                                              borderRadius:
-                                                  BorderRadius.circular(14),
-                                              boxShadow: _recordPeriod == period
-                                                  ? const [
-                                                      BoxShadow(
-                                                        color:
-                                                            Color(0x0D0F172A),
-                                                        blurRadius: 8,
-                                                        offset: Offset(0, 2),
-                                                      ),
-                                                    ]
-                                                  : null,
-                                            ),
-                                            child: Text(
-                                              period == 'Last 30 days'
-                                                  ? 'Last 30d'
-                                                  : period,
-                                              textAlign: TextAlign.center,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                fontWeight:
-                                                    _recordPeriod == period
-                                                        ? FontWeight.w700
-                                                        : FontWeight.w600,
-                                                color: _recordPeriod == period
-                                                    ? kAppDeepNavy
-                                                    : kAppTextMuted,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-
-                              if (hasActiveFilters) ...[
+                              if (_selectedCalendarDate != null ||
+                                  _selectedCourseCode != null ||
+                                  _statusFilter != 'all') ...[
                                 const SizedBox(height: 10),
                                 Wrap(
                                   spacing: 8,
                                   runSpacing: 6,
                                   children: [
+                                    if (_selectedCalendarDate != null)
+                                      _ActiveFilterChip(
+                                        label: _formatDate(
+                                            _selectedCalendarDate!),
+                                        onClear: () => setState(() =>
+                                            _selectedCalendarDate = null),
+                                      ),
                                     if (_selectedCourseCode != null)
                                       _ActiveFilterChip(
                                         label: _selectedCourseCode!,
                                         onClear: () => setState(
-                                          () => _selectedCourseCode = null,
-                                        ),
+                                            () => _selectedCourseCode = null),
                                       ),
                                     if (_statusFilter != 'all')
                                       _ActiveFilterChip(
@@ -869,7 +1110,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                       ),
                                       const SizedBox(height: 14),
                                       const Text(
-                                        'No session records yet',
+                                        'No session records found',
                                         style: TextStyle(
                                           fontSize: 16,
                                           fontWeight: FontWeight.w800,
@@ -878,10 +1119,9 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                       ),
                                       const SizedBox(height: 6),
                                       Text(
-                                        hasActiveFilters ||
-                                                _recordPeriod != 'All time'
-                                            ? 'Try clearing active filters or switching back to All time.'
-                                            : 'Checked-in and finalized course sessions will appear on your timeline as classes run.',
+                                        hasAnyFilter
+                                            ? 'No recorded attendance matches your current date, course, or level filter.'
+                                            : 'Recorded check-ins across your courses, levels, and academic years will appear here.',
                                         textAlign: TextAlign.center,
                                         style: const TextStyle(
                                           fontSize: 12.5,
@@ -953,63 +1193,43 @@ class _HistoryCircleBtn extends StatelessWidget {
   }
 }
 
-class _ThresholdProgressBar extends StatelessWidget {
+class _SimpleProgressBar extends StatelessWidget {
   final int percentage;
-  final int threshold;
   final Color barColor;
   final Color trackColor;
-  final Color markerColor;
 
-  const _ThresholdProgressBar({
+  const _SimpleProgressBar({
     required this.percentage,
-    required this.threshold,
     required this.barColor,
     required this.trackColor,
-    required this.markerColor,
   });
 
   @override
   Widget build(BuildContext context) {
     final fillRatio = (percentage / 100).clamp(0.0, 1.0);
-    final markerRatio = (threshold / 100).clamp(0.05, 0.95);
     return LayoutBuilder(
       builder: (context, constraints) {
         final totalW = constraints.maxWidth;
-        return SizedBox(
-          height: 10,
-          child: Stack(
-            alignment: Alignment.centerLeft,
-            children: [
-              Container(
-                width: totalW,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: trackColor,
-                  borderRadius: BorderRadius.circular(4),
-                ),
+        return Stack(
+          alignment: Alignment.centerLeft,
+          children: [
+            Container(
+              width: totalW,
+              height: 6,
+              decoration: BoxDecoration(
+                color: trackColor,
+                borderRadius: BorderRadius.circular(4),
               ),
-              Container(
-                width: totalW * fillRatio,
-                height: 6,
-                decoration: BoxDecoration(
-                  color: barColor,
-                  borderRadius: BorderRadius.circular(4),
-                ),
+            ),
+            Container(
+              width: totalW * fillRatio,
+              height: 6,
+              decoration: BoxDecoration(
+                color: barColor,
+                borderRadius: BorderRadius.circular(4),
               ),
-              Positioned(
-                left: (totalW * markerRatio) - 1,
-                top: 0,
-                bottom: 0,
-                child: Container(
-                  width: 2,
-                  decoration: BoxDecoration(
-                    color: markerColor,
-                    borderRadius: BorderRadius.circular(1),
-                  ),
-                ),
-              ),
-            ],
-          ),
+            ),
+          ],
         );
       },
     );
@@ -1096,23 +1316,395 @@ class _StatusStatPill extends StatelessWidget {
   }
 }
 
-class _CourseBreakdownCard extends StatelessWidget {
-  final _CourseAttendanceSummary summary;
-  final int threshold;
+class _ArchiveCalendarCard extends StatelessWidget {
+  final DateTime month;
+  final DateTime? selectedDate;
+  final List<AttendanceHistoryRecord> records;
+  final List<int> availableYears;
+  final bool expanded;
+  final String Function(int) monthName;
+  final VoidCallback onToggleExpand;
+  final VoidCallback onPreviousMonth;
+  final VoidCallback onNextMonth;
+  final ValueChanged<int> onYearChanged;
+  final ValueChanged<DateTime> onDateTap;
+  final VoidCallback onClearDate;
+
+  const _ArchiveCalendarCard({
+    required this.month,
+    required this.selectedDate,
+    required this.records,
+    required this.availableYears,
+    required this.expanded,
+    required this.monthName,
+    required this.onToggleExpand,
+    required this.onPreviousMonth,
+    required this.onNextMonth,
+    required this.onYearChanged,
+    required this.onDateTap,
+    required this.onClearDate,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final firstDay = DateTime(month.year, month.month, 1);
+    final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+    final leadingBlanks = firstDay.weekday - 1; // Mon=1 -> 0 blanks
+    final totalCells = ((leadingBlanks + daysInMonth + 6) ~/ 7) * 7;
+
+    final dayStatusMap = <int, String>{};
+    for (final rec in records) {
+      final d = rec.date.toLocal();
+      if (d.year == month.year && d.month == month.month) {
+        final existing = dayStatusMap[d.day];
+        if (existing == null || rec.status == 'present') {
+          dayStatusMap[d.day] = rec.status;
+        }
+      }
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x0B0F172A),
+            blurRadius: 20,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: const Icon(
+                  Icons.calendar_month_rounded,
+                  color: kAppRoyalBlue,
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${monthName(month.month)} ${month.year}',
+                      style: const TextStyle(
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w800,
+                        color: kAppDeepNavy,
+                      ),
+                    ),
+                    Text(
+                      selectedDate != null
+                          ? 'Showing ${selectedDate!.day}/${selectedDate!.month}/${selectedDate!.year}'
+                          : 'Tap any date or switch years',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        color: kAppTextMuted,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (selectedDate != null)
+                Padding(
+                  padding: const EdgeInsets.only(right: 6),
+                  child: GestureDetector(
+                    onTap: onClearDate,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Text(
+                        'All dates',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: kAppRoyalBlue,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              GestureDetector(
+                onTap: onToggleExpand,
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF4F6FB),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    expanded
+                        ? Icons.keyboard_arrow_up_rounded
+                        : Icons.keyboard_arrow_down_rounded,
+                    color: kAppDeepNavy,
+                    size: 20,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (expanded) ...[
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                GestureDetector(
+                  onTap: onPreviousMonth,
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF4F6FB),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.chevron_left_rounded,
+                      color: kAppDeepNavy,
+                      size: 20,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF4F6FB),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: DropdownButtonHideUnderline(
+                      child: DropdownButton<int>(
+                        value: availableYears.contains(month.year)
+                            ? month.year
+                            : availableYears.first,
+                        isExpanded: true,
+                        icon: const Icon(
+                          Icons.expand_more_rounded,
+                          size: 18,
+                          color: kAppDeepNavy,
+                        ),
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                          color: kAppDeepNavy,
+                        ),
+                        items: availableYears
+                            .map((yr) => DropdownMenuItem<int>(
+                                  value: yr,
+                                  child: Text('Year $yr'),
+                                ))
+                            .toList(),
+                        onChanged: (yr) {
+                          if (yr != null) onYearChanged(yr);
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                GestureDetector(
+                  onTap: onNextMonth,
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF4F6FB),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Icon(
+                      Icons.chevron_right_rounded,
+                      color: kAppDeepNavy,
+                      size: 20,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                for (final w in const ['M', 'T', 'W', 'T', 'F', 'S', 'S'])
+                  Expanded(
+                    child: Center(
+                      child: Text(
+                        w,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: kAppTextMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            GridView.builder(
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              itemCount: totalCells,
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 7,
+                mainAxisSpacing: 4,
+                crossAxisSpacing: 4,
+                childAspectRatio: 1.05,
+              ),
+              itemBuilder: (context, idx) {
+                final dayNumber = idx - leadingBlanks + 1;
+                if (dayNumber < 1 || dayNumber > daysInMonth) {
+                  return const SizedBox.shrink();
+                }
+                final date = DateTime(month.year, month.month, dayNumber);
+                final isSelected = selectedDate != null &&
+                    selectedDate!.year == date.year &&
+                    selectedDate!.month == date.month &&
+                    selectedDate!.day == date.day;
+                final dayStatus = dayStatusMap[dayNumber];
+                Color? dotColor;
+                if (dayStatus == 'present' || dayStatus == 'excused') {
+                  dotColor = const Color(0xFF059669);
+                } else if (dayStatus == 'late') {
+                  dotColor = kAppRollcallOrange;
+                } else if (dayStatus == 'absent') {
+                  dotColor = const Color(0xFFDC2626);
+                } else if (dayStatus != null) {
+                  dotColor = kAppRoyalBlue;
+                }
+
+                return GestureDetector(
+                  onTap: () => onDateTap(date),
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: isSelected
+                          ? kAppRoyalBlue
+                          : dayStatus != null
+                              ? const Color(0xFFF4F6FB)
+                              : Colors.transparent,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          '$dayNumber',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: isSelected || dayStatus != null
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: isSelected ? Colors.white : kAppDeepNavy,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Container(
+                          width: 4.5,
+                          height: 4.5,
+                          decoration: BoxDecoration(
+                            color: dotColor == null
+                                ? Colors.transparent
+                                : isSelected
+                                    ? Colors.white
+                                    : dotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _ArchiveFilterChip extends StatelessWidget {
+  final String label;
   final bool selected;
   final VoidCallback onTap;
 
-  const _CourseBreakdownCard({
-    required this.summary,
-    required this.threshold,
+  const _ArchiveFilterChip({
+    required this.label,
     required this.selected,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final onTrack = summary.percentage >= threshold;
-    final accent = onTrack ? const Color(0xFF059669) : const Color(0xFFDC2626);
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: GestureDetector(
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected ? kAppDeepNavy : Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x090F172A),
+                blurRadius: 10,
+                offset: Offset(0, 3),
+              ),
+            ],
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : kAppTextMuted,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CourseArchiveCard extends StatelessWidget {
+  final HistoryCourseRecord course;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _CourseArchiveCard({
+    required this.course,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final termLabel = [
+      if (course.academicYear.trim().isNotEmpty) course.academicYear.trim(),
+      if (course.semester.trim().isNotEmpty) course.semester.trim(),
+    ].join(' · ');
+
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
@@ -1134,67 +1726,126 @@ class _CourseBreakdownCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 9,
-                    vertical: 4,
-                  ),
-                  decoration: BoxDecoration(
-                    color: selected ? Colors.white : const Color(0xFFEEF2FF),
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                  child: Text(
-                    summary.courseCode,
-                    style: const TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: FontWeight.w800,
-                      color: kAppRoyalBlue,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 9),
                 Expanded(
-                  child: Text(
-                    summary.courseTitle.isNotEmpty
-                        ? summary.courseTitle
-                        : summary.courseCode,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
-                      color: kAppDeepNavy,
-                    ),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: selected
+                              ? Colors.white
+                              : const Color(0xFFEEF2FF),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Text(
+                          course.courseCode,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w800,
+                            color: kAppRoyalBlue,
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF4F6FB),
+                          borderRadius: BorderRadius.circular(9),
+                        ),
+                        child: Text(
+                          'Level ${course.level}',
+                          style: const TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: kAppDeepNavy,
+                          ),
+                        ),
+                      ),
+                      if (course.archived)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(9),
+                          ),
+                          child: const Text(
+                            'Completed',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: kAppTextMuted,
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  '${summary.percentage}%',
-                  style: TextStyle(
+                  course.totalSessions > 0 ? '${course.percentage}%' : '--',
+                  style: const TextStyle(
                     fontSize: 17,
                     fontWeight: FontWeight.w800,
-                    color: accent,
+                    color: kAppDeepNavy,
                   ),
                 ),
               ],
             ),
+            const SizedBox(height: 9),
+            Text(
+              course.courseTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: kAppDeepNavy,
+              ),
+            ),
+            if (course.programme.trim().isNotEmpty || termLabel.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                [
+                  if (course.programme.trim().isNotEmpty)
+                    course.programme.trim(),
+                  if (termLabel.isNotEmpty) termLabel,
+                ].join(' · '),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: kAppTextMuted,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
             const SizedBox(height: 11),
-            _ThresholdProgressBar(
-              percentage: summary.percentage,
-              threshold: threshold,
-              barColor: accent,
+            _SimpleProgressBar(
+              percentage: course.percentage,
+              barColor: kAppRoyalBlue,
               trackColor: const Color(0xFFE9EDF5),
-              markerColor: kAppDeepNavy.withValues(alpha: 0.45),
             ),
             const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
                   child: Text(
-                    summary.lecturerName.trim().isNotEmpty
-                        ? '${summary.lecturerName} · ${summary.attended} of ${summary.total} sessions'
-                        : '${summary.attended} of ${summary.total} sessions',
+                    course.lecturerName.trim().isNotEmpty
+                        ? course.lecturerName.trim()
+                        : 'Assigned Lecturer',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
@@ -1205,11 +1856,13 @@ class _CourseBreakdownCard extends StatelessWidget {
                   ),
                 ),
                 Text(
-                  'Min $threshold%',
+                  course.totalSessions > 0
+                      ? '${course.attendedCount}/${course.totalSessions} sessions'
+                      : 'No sessions recorded yet',
                   style: const TextStyle(
-                    fontSize: 11,
-                    color: kAppTextMuted,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 11.5,
+                    color: kAppDeepNavy,
+                    fontWeight: FontWeight.w700,
                   ),
                 ),
               ],
@@ -1327,7 +1980,6 @@ class _TimelineHistoryRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Borderless Timeline Rail
           SizedBox(
             width: 24,
             child: Column(
@@ -1398,6 +2050,15 @@ class _TimelineHistoryRow extends StatelessWidget {
                             fontWeight: FontWeight.w800,
                             color: kAppRoyalBlue,
                           ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Text(
+                        'Level ${record.level}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: kAppTextMuted,
                         ),
                       ),
                       const Spacer(),
