@@ -207,7 +207,7 @@ class _SplashScreenState extends State<SplashScreen>
               final exitAlpha = _exitToWhite.value.clamp(0.0, 1.0);
 
               return ColoredBox(
-                color: Colors.white,
+                color: const Color(0xFF081140),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -234,11 +234,11 @@ class _SplashScreenState extends State<SplashScreen>
                       ),
                     ),
 
-                    // 3. Seamless fade to solid white matching OnboardingScreen
+                    // 3. Seamless fade to Deep Navy matching OnboardingScreen
                     if (exitAlpha > 0)
                       IgnorePointer(
                         child: ColoredBox(
-                          color: Colors.white.withValues(alpha: exitAlpha),
+                          color: const Color(0xFF081140).withValues(alpha: exitAlpha),
                         ),
                       ),
                   ],

@@ -279,17 +279,13 @@ class _S8ResultScreenState extends State<S8ResultScreen>
                   if (!isPresent) ...[
                     const SizedBox(height: 16),
                     Container(
-                      padding: const EdgeInsets.all(14),
+                      padding: const EdgeInsets.all(16),
                       decoration: BoxDecoration(
                         color: isLate
-                            ? const Color(0xFFFFF3E0)
+                            ? const Color(0xFFFFF7ED)
                             : const Color(0xFFFFFBEB),
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                          color: isLate
-                              ? const Color(0xFFFFB74D)
-                              : const Color(0xFFFDE68A),
-                        ),
+                        borderRadius: BorderRadius.circular(18),
+                        boxShadow: kCardShadow,
                       ),
                       child: Row(
                         children: [

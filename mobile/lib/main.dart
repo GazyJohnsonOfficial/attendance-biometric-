@@ -54,7 +54,31 @@ class StudentAttendanceApp extends StatelessWidget {
           surface: Colors.white,
         ),
         useMaterial3: true,
-        fontFamily: 'Roboto',
+        textTheme: const TextTheme(
+          headlineSmall: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF0B1120),
+            letterSpacing: -0.5,
+          ),
+          titleLarge: TextStyle(
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF0B1120),
+            letterSpacing: -0.35,
+          ),
+          titleMedium: TextStyle(
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF0B1120),
+            letterSpacing: -0.2,
+          ),
+          bodyMedium: TextStyle(
+            color: Color(0xFF0B1120),
+            height: 1.4,
+          ),
+          bodySmall: TextStyle(
+            color: Color(0xFF64748B),
+            height: 1.35,
+          ),
+        ),
         appBarTheme: const AppBarTheme(
           centerTitle: false,
           elevation: 0,
