@@ -1,11 +1,11 @@
 {
-    "name": "student_attendance_mobile",
-    "short_name": "student_attendance_mobile",
+    "name": "Rollcallgo",
+    "short_name": "Rollcallgo",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#0175C2",
-    "theme_color": "#0175C2",
-    "description": "A new Flutter project.",
+    "background_color": "#F4F6FB",
+    "theme_color": "#F4F6FB",
+    "description": "ROLLCALLGO Biometric Student Attendance App",
     "orientation": "portrait-primary",
     "prefer_related_applications": false,
     "icons": [

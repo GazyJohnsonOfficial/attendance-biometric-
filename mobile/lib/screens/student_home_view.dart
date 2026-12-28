@@ -447,13 +447,24 @@ class _StudentHomeViewState extends State<StudentHomeView> {
     );
   }
 
+  String _formatSemesterTitle(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1))
+        .join(' ');
+  }
+
   Widget _buildAcademicTermPill() {
     final fallbackClass = widget.classes.isNotEmpty ? widget.classes.first : null;
-    final semester = widget.currentSemester.trim().isNotEmpty
+    final rawSemester = widget.currentSemester.trim().isNotEmpty
         ? widget.currentSemester.trim()
         : (fallbackClass?.semester.trim().isNotEmpty == true
             ? fallbackClass!.semester.trim()
             : 'Current Semester');
+    final semester = _formatSemesterTitle(rawSemester);
     final academicYear = widget.currentAcademicYear.trim().isNotEmpty
         ? widget.currentAcademicYear.trim()
         : (fallbackClass?.academicYear.trim() ?? '');
