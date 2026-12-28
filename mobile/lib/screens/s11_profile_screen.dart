@@ -685,71 +685,56 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                             ),
                           ),
 
-                          const SizedBox(height: 12),
+                          const SizedBox(height: 4),
 
-                          Wrap(
-                            alignment: WrapAlignment.center,
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                  vertical: 5,
+                          Text(
+                            termLabel,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: kAppTextMuted,
+                            ),
+                          ),
+
+                          const SizedBox(height: 10),
+
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: faceEnrolled
+                                  ? const Color(0xFFECFDF5)
+                                  : const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  faceEnrolled
+                                      ? Icons.verified_rounded
+                                      : Icons.shield_outlined,
+                                  size: 13,
+                                  color: faceEnrolled
+                                      ? const Color(0xFF047857)
+                                      : const Color(0xFFB45309),
                                 ),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFEEF2FF),
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Text(
-                                  termLabel,
-                                  style: const TextStyle(
+                                const SizedBox(width: 5),
+                                Text(
+                                  faceEnrolled ? 'Verified ID' : 'Unverified',
+                                  style: TextStyle(
                                     fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
-                                    color: kAppRoyalBlue,
+                                    color: faceEnrolled
+                                        ? const Color(0xFF047857)
+                                        : const Color(0xFFB45309),
                                   ),
                                 ),
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 11,
-                                  vertical: 5,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: faceEnrolled
-                                      ? const Color(0xFFECFDF5)
-                                      : const Color(0xFFFEF3C7),
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      faceEnrolled
-                                          ? Icons.verified_rounded
-                                          : Icons.shield_outlined,
-                                      size: 12.5,
-                                      color: faceEnrolled
-                                          ? const Color(0xFF047857)
-                                          : const Color(0xFFB45309),
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      faceEnrolled
-                                          ? 'Verified ID'
-                                          : 'Unverified',
-                                      style: TextStyle(
-                                        fontSize: 11.5,
-                                        fontWeight: FontWeight.w700,
-                                        color: faceEnrolled
-                                            ? const Color(0xFF047857)
-                                            : const Color(0xFFB45309),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
+                              ],
+                            ),
                           ),
                         ],
                       ),

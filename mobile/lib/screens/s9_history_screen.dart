@@ -515,50 +515,38 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
                                         Expanded(
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(
-                                              horizontal: 11,
-                                              vertical: 5,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: const Color(0xFFEEF2FF),
-                                              borderRadius:
-                                                  BorderRadius.circular(14),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                Container(
-                                                  width: 6,
-                                                  height: 6,
-                                                  decoration:
-                                                      const BoxDecoration(
-                                                    color: kAppRollcallOrange,
-                                                    shape: BoxShape.circle,
-                                                  ),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              const Text(
+                                                'ACADEMIC ARCHIVE',
+                                                style: TextStyle(
+                                                  color: kAppTextMuted,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  letterSpacing: 0.7,
                                                 ),
-                                                const SizedBox(width: 6),
-                                                Flexible(
-                                                  child: Text(
-                                                    heroContextLabel,
-                                                    maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
-                                                    style: const TextStyle(
-                                                      color: kAppRoyalBlue,
-                                                      fontSize: 11.5,
-                                                      fontWeight:
-                                                          FontWeight.w700,
-                                                    ),
-                                                  ),
+                                              ),
+                                              const SizedBox(height: 3),
+                                              Text(
+                                                heroContextLabel,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  color: kAppDeepNavy,
+                                                  fontSize: 14,
+                                                  fontWeight: FontWeight.w800,
                                                 ),
-                                              ],
-                                            ),
+                                              ),
+                                            ],
                                           ),
                                         ),
-                                        const SizedBox(width: 8),
+                                        const SizedBox(width: 10),
                                         Container(
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 11,
@@ -567,7 +555,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                           decoration: BoxDecoration(
                                             color: const Color(0xFFF4F6FB),
                                             borderRadius:
-                                                BorderRadius.circular(14),
+                                                BorderRadius.circular(12),
                                           ),
                                           child: Text(
                                             '${_enrolledCourses.length} ${_enrolledCourses.length == 1 ? 'Course' : 'Courses'}',
@@ -1199,6 +1187,15 @@ class _StatusStatPill extends StatelessWidget {
           ),
           child: Column(
             children: [
+              Text(
+                value,
+                style: TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w800,
+                  color: selected ? color : kAppDeepNavy,
+                ),
+              ),
+              const SizedBox(height: 4),
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 mainAxisSize: MainAxisSize.min,
@@ -1212,26 +1209,19 @@ class _StatusStatPill extends StatelessWidget {
                     ),
                   ),
                   const SizedBox(width: 5),
-                  Text(
-                    value,
-                    style: TextStyle(
-                      fontSize: 17,
-                      fontWeight: FontWeight.w800,
-                      color: selected ? color : kAppDeepNavy,
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                        color: selected ? color : kAppTextMuted,
+                      ),
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 3),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 11,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: selected ? color : kAppTextMuted,
-                ),
               ),
             ],
           ),
