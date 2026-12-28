@@ -17,11 +17,14 @@ class ApiService {
   static const _sessionUserKey = 'rollcallgo.student.session_user';
   static const _configuredBaseUrl =
       String.fromEnvironment('API_BASE_URL', defaultValue: '');
+  static const _productionBaseUrl =
+      'https://attendance-biometric-jv0q.onrender.com/api';
 
   static String get _defaultBaseUrl {
     if (_configuredBaseUrl.isNotEmpty) return _configuredBaseUrl;
     if (kIsWeb) return '/api';
-    if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+    if (kReleaseMode) return _productionBaseUrl;
+    if (defaultTargetPlatform == TargetPlatform.android) {
       // Use computer's IP for physical device (192.168.100.2)
       // Change this to your computer's local IP when running on physical device
       return 'http://192.168.100.2:4000/api';

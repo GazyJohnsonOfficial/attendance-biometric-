@@ -2401,7 +2401,7 @@ router.post("/v1/checkin/start", async (req, res): Promise<void> => {
     mockLocation: parsed.data.mock_location,
     requireCoordinates: false,
   });
-  if (!preGeoCheck.ok) {
+  if ("code" in preGeoCheck) {
     res.status(preGeoCheck.statusCode).json({
       error: {
         code: preGeoCheck.code,
@@ -3094,7 +3094,7 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
     mockLocation: parsed.data.mock_location,
     requireCoordinates: true,
   });
-  if (!submitGeoCheck.ok) {
+  if ("code" in submitGeoCheck) {
     res.status(submitGeoCheck.statusCode).json({
       error: {
         code: submitGeoCheck.code,
@@ -3469,7 +3469,7 @@ router.post("/v1/checkin/manual", async (req, res): Promise<void> => {
     mockLocation: false,
     requireCoordinates: true,
   });
-  if (!manualGeoCheck.ok) {
+  if ("code" in manualGeoCheck) {
     res.status(manualGeoCheck.statusCode).json({
       error: {
         code: manualGeoCheck.code,

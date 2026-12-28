@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:local_auth/local_auth.dart';
 import '../services/api_service.dart';
@@ -53,6 +54,7 @@ class _S1LoginScreenState extends State<S1LoginScreen>
   }
 
   Future<void> _checkBiometrics() async {
+    if (kIsWeb) return;
     try {
       final canCheck = await _localAuth.canCheckBiometrics;
       final isDeviceSupported = await _localAuth.isDeviceSupported();

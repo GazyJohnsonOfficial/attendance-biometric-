@@ -20,8 +20,15 @@ node_modules
 /secrets/
 /New folder/rocallgo-dd5704da4abb.json
 mobile/.firebase-config.json
+mobile/android/key.properties
+mobile/android/**/*.jks
+mobile/android/**/*.keystore
+mobile/distribution/*.apk
+mobile/distribution/web/
 New folder/google-services.json
-artifacts/api-server/models/
+# Track ONNX biometric models so Render Docker builds include Face-ID & anti-spoof weights
+artifacts/api-server/models/*
+!artifacts/api-server/models/*.onnx
 artifacts/api-server/data/
 artifacts/api-server/artifacts/
 artifacts/api-server/data/system-logs.json

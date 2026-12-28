@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env.local --import tsx server.ts",
     "build": "vite build",
-    "start": "node server.ts",
+    "start": "node --import tsx server.ts",
+    "db:push": "pnpm --filter @workspace/db push",
     "lint": "tsc --noEmit -p tsconfig.base.json"
   },
   "private": true,

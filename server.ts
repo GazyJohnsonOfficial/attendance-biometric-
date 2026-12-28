@@ -3,6 +3,7 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import { createServer as createViteServer } from "vite";
 import path from "path";
+import { existsSync } from "fs";
 import { fileURLToPath } from "url";
 import apiRouter from "./artifacts/api-server/src/routes/index.js";
 import { resolveRequestSession } from "./artifacts/api-server/src/lib/authUtils.js";
@@ -54,6 +55,25 @@ async function startServer() {
   app.use("/api", apiRouter);
 
   app.use("/api", handleApiServerError);
+
+  app.get("/Rollcallgo.mobileconfig", (_req, res) => {
+    const profilePath = path.resolve(
+      __dirname,
+      "mobile",
+      "distribution",
+      "Rollcallgo.mobileconfig",
+    );
+    if (!existsSync(profilePath)) {
+      res.status(404).json({ error: "iOS configuration profile not generated." });
+      return;
+    }
+    res.setHeader("Content-Type", "application/x-apple-aspen-config; charset=utf-8");
+    res.setHeader(
+      "Content-Disposition",
+      'attachment; filename="Rollcallgo.mobileconfig"',
+    );
+    res.sendFile(profilePath);
+  });
 
   // Vite development middleware or static production serving
   if (process.env.NODE_ENV !== "production" && process.env.SERVE_STATIC !== "true") {
