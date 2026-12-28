@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import '../models/student_models.dart';
 import '../services/api_service.dart';
 import '../theme/app_design.dart';
+import '../widgets/app_page_route.dart';
 import '../widgets/error_result.dart';
 import '../widgets/floating_pill_nav.dart';
+import '../widgets/rollcall_page_loader.dart';
 import 's1_login_screen.dart';
 import 's3_face_capture_screen.dart';
 import 's12_dispute_claim_screen.dart';
@@ -587,9 +589,17 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
             ),
 
             Expanded(
-              child: RefreshIndicator(
-                color: kAppRoyalBlue,
-                onRefresh: _refreshAll,
+              child: SmoothContentReveal(
+                child: _isLoadingStats
+                    ? const RollcallPageLoader(
+                        key: ValueKey('profile-loader'),
+                        type: RollcallSkeletonType.profile,
+                        padding: EdgeInsets.fromLTRB(20, 8, 20, 120),
+                      )
+                    : RefreshIndicator(
+                        key: const ValueKey('profile-content'),
+                        color: kAppRoyalBlue,
+                        onRefresh: _refreshAll,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.fromLTRB(20, 8, 20, 120),
@@ -980,6 +990,7 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                     ),
                   ],
                 ),
+              ),
               ),
             ),
           ],

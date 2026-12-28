@@ -3,8 +3,10 @@ import 'package:flutter/material.dart';
 import '../models/student_models.dart';
 import '../services/api_service.dart';
 import '../theme/app_design.dart';
+import '../widgets/app_page_route.dart';
 import '../widgets/error_result.dart';
 import '../widgets/floating_pill_nav.dart';
+import '../widgets/rollcall_page_loader.dart';
 
 class S9HistoryScreen extends StatefulWidget {
   final ApiService api;
@@ -474,24 +476,29 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
             ),
 
             Expanded(
-              child: _isLoading
-                  ? const Center(
-                      child: CircularProgressIndicator(color: kAppRoyalBlue),
-                    )
-                  : _loadError != null
-                      ? Center(
-                          child: Padding(
-                            padding: const EdgeInsets.all(20),
-                            child: AppErrorState(
-                              title: 'Attendance history could not load',
-                              message: _loadError!,
-                              actionLabel: 'Try Again',
-                              onAction: () => _loadHistory(),
+              child: SmoothContentReveal(
+                child: _isLoading
+                    ? const RollcallPageLoader(
+                        key: ValueKey('history-loader'),
+                        type: RollcallSkeletonType.history,
+                        padding: EdgeInsets.fromLTRB(20, 6, 20, 120),
+                      )
+                    : _loadError != null
+                        ? Center(
+                            key: const ValueKey('history-error'),
+                            child: Padding(
+                              padding: const EdgeInsets.all(20),
+                              child: AppErrorState(
+                                title: 'Attendance history could not load',
+                                message: _loadError!,
+                                actionLabel: 'Try Again',
+                                onAction: () => _loadHistory(),
+                              ),
                             ),
-                          ),
-                        )
-                      : RefreshIndicator(
-                          color: kAppRoyalBlue,
+                          )
+                        : RefreshIndicator(
+                            key: const ValueKey('history-content'),
+                            color: kAppRoyalBlue,
                           onRefresh: _loadHistory,
                           child: ListView(
                             physics: const AlwaysScrollableScrollPhysics(),
@@ -1059,6 +1066,7 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                             ],
                           ),
                         ),
+              ),
             ),
           ],
         ),

@@ -5,6 +5,7 @@ import '../services/api_service.dart';
 import '../theme/app_design.dart';
 import '../widgets/error_result.dart';
 import '../widgets/floating_pill_nav.dart';
+import '../widgets/rollcall_page_loader.dart';
 import 's5_photo_request_screen.dart';
 import 's6_join_session_screen.dart';
 import 'class_details_screen.dart';
@@ -329,6 +330,33 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
 
   @override
   Widget build(BuildContext context) {
+    final Widget activeTab = _buildTabScreen();
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 240),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) {
+        return FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0.02, 0.0),
+              end: Offset.zero,
+            ).animate(
+              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+            ),
+            child: child,
+          ),
+        );
+      },
+      child: KeyedSubtree(
+        key: ValueKey('main-tab-$_selectedTabIndex-$_viewMode'),
+        child: activeTab,
+      ),
+    );
+  }
+
+  Widget _buildTabScreen() {
     if (_selectedTabIndex == 1) {
       return StudentCoursesScreen(
         studentIndex: widget.studentIndex,
@@ -453,8 +481,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
       body: SafeArea(
         bottom: false,
         child: _isLoading
-            ? const Center(
-                child: CircularProgressIndicator(color: kAppRollcallOrange))
+            ? const RollcallPageLoader(type: RollcallSkeletonType.home)
             : _loadError != null
                 ? Center(
                     child: Padding(

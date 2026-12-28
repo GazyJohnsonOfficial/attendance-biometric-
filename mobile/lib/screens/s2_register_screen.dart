@@ -5,6 +5,7 @@ import '../services/api_service.dart';
 import '../theme/app_design.dart';
 import '../widgets/auth_ui.dart';
 import '../widgets/error_result.dart';
+import '../widgets/rollcall_page_loader.dart';
 import 's12_dispute_claim_screen.dart';
 import 'registration_welcome_screen.dart';
 
@@ -318,34 +319,8 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
         ),
         const SizedBox(height: 14),
         if (_isLoadingDepartments)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
-            decoration: BoxDecoration(
-              color: kAuthFieldBg,
-              borderRadius: BorderRadius.circular(28),
-              border: Border.all(color: kAuthBorder),
-            ),
-            child: const Row(
-              children: [
-                SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    color: kAppRoyalBlue,
-                  ),
-                ),
-                SizedBox(width: 12),
-                Text(
-                  'Loading university departments...',
-                  style: TextStyle(
-                    fontSize: 13.5,
-                    color: kAuthTextMuted,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-              ],
-            ),
+          const RollcallInlineSkeletonBar(
+            label: 'Loading university departments...',
           )
         else if (_departmentsError != null)
           AppErrorState(

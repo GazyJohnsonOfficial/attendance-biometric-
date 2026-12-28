@@ -9,6 +9,7 @@ import 'screens/s1_login_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'services/app_preferences.dart';
+import 'widgets/app_page_route.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -82,6 +83,12 @@ class StudentAttendanceApp extends StatelessWidget {
         appBarTheme: const AppBarTheme(
           centerTitle: false,
           elevation: 0,
+        ),
+        pageTransitionsTheme: PageTransitionsTheme(
+          builders: {
+            for (final platform in TargetPlatform.values)
+              platform: const SmoothPageTransitionsBuilder(),
+          },
         ),
       ),
       home: const SplashScreen(),

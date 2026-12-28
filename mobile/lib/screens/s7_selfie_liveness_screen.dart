@@ -11,6 +11,7 @@ import '../services/api_service.dart';
 import '../services/liveness_verifier.dart';
 import '../theme/app_design.dart';
 import '../widgets/error_result.dart';
+import '../widgets/rollcall_page_loader.dart';
 import 's8_result_screen.dart';
 
 class S7SelfieLivenessScreen extends StatefulWidget {
@@ -371,8 +372,9 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
                       );
                     },
                   )
-                : const Center(
-                    child: CircularProgressIndicator(color: Colors.white)),
+                : const RollcallCameraPlaceholder(
+                    label: 'Preparing front camera...',
+                  ),
           ),
 
           // ── Animated Scan Curtain Effect (Exact Match Image 3) ────────

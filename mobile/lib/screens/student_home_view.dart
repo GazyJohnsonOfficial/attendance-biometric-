@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../models/student_models.dart';
 import '../theme/app_design.dart';
+import '../widgets/app_page_route.dart';
 import '../widgets/error_result.dart';
 import '../widgets/floating_pill_nav.dart';
+import '../widgets/rollcall_page_loader.dart';
 
 const _homeInk = kAppDeepNavy;
 const _homeIndigo = kAppRoyalBlue;
@@ -280,12 +282,16 @@ class _StudentHomeViewState extends State<StudentHomeView> {
       extendBody: true,
       body: SafeArea(
         bottom: false,
-        child: widget.isLoading
-            ? const Center(
-                child: CircularProgressIndicator(color: _homeIndigo),
-              )
-            : RefreshIndicator(
-                color: _homeIndigo,
+        child: SmoothContentReveal(
+          child: widget.isLoading
+              ? const RollcallPageLoader(
+                  key: ValueKey('home-loader'),
+                  type: RollcallSkeletonType.home,
+                  padding: EdgeInsets.fromLTRB(22, 14, 22, 124),
+                )
+              : RefreshIndicator(
+                  key: const ValueKey('home-content'),
+                  color: _homeIndigo,
                 onRefresh: widget.onRefresh,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
@@ -439,6 +445,7 @@ class _StudentHomeViewState extends State<StudentHomeView> {
                   ],
                 ),
               ),
+        ),
       ),
       bottomNavigationBar: FloatingPillNav(
         currentIndex: 0,

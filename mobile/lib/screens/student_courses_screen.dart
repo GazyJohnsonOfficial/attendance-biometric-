@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../models/student_models.dart';
 import '../theme/app_design.dart';
+import '../widgets/app_page_route.dart';
 import '../widgets/floating_pill_nav.dart';
+import '../widgets/rollcall_page_loader.dart';
 
 class StudentCoursesScreen extends StatefulWidget {
   final String studentIndex;
@@ -149,12 +151,16 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
             ),
 
             Expanded(
-              child: widget.isLoading
-                  ? const Center(
-                      child: CircularProgressIndicator(color: kAppRoyalBlue),
-                    )
-                  : RefreshIndicator(
-                      color: kAppRoyalBlue,
+              child: SmoothContentReveal(
+                child: widget.isLoading
+                    ? const RollcallPageLoader(
+                        key: ValueKey('courses-loader'),
+                        type: RollcallSkeletonType.courses,
+                        padding: EdgeInsets.fromLTRB(20, 8, 20, 120),
+                      )
+                    : RefreshIndicator(
+                        key: const ValueKey('courses-content'),
+                        color: kAppRoyalBlue,
                       onRefresh: widget.onRefresh,
                       child: ListView(
                         physics: const AlwaysScrollableScrollPhysics(),
@@ -512,6 +518,7 @@ class _StudentCoursesScreenState extends State<StudentCoursesScreen> {
                       ),
                   ],
                 ),
+              ),
               ),
             ),
           ],

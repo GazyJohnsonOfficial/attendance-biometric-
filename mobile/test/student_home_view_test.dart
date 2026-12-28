@@ -6,6 +6,7 @@ import 'package:student_attendance_mobile/screens/s9_history_screen.dart';
 import 'package:student_attendance_mobile/screens/student_courses_screen.dart';
 import 'package:student_attendance_mobile/screens/student_home_view.dart';
 import 'package:student_attendance_mobile/services/api_service.dart';
+import 'package:student_attendance_mobile/widgets/rollcall_page_loader.dart';
 
 class _FakeHistoryProfileApi extends ApiService {
   _FakeHistoryProfileApi() {
@@ -487,5 +488,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Request photo re-capture'), findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('loading pages show layout skeleton and logo preloader instead of spinner', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(430, 932);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: StudentHomeView(
+          greetingName: 'Ama',
+          initials: 'AB',
+          classes: const [],
+          attendedCount: 0,
+          absentCount: 0,
+          latestTodayRecord: null,
+          pendingPhotoRequests: const [],
+          announcements: const [],
+          announcementsError: null,
+          isLoading: true,
+          onRefresh: () async {},
+          onNotificationsTap: () {},
+          onPhotoRequestTap: (_) async {},
+          onTabChanged: (_) {},
+          onClassTap: (_) {},
+          onCheckInTap: (_) {},
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.byType(RollcallPageLoader), findsOneWidget);
+    expect(find.byType(Image), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

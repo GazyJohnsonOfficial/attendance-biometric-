@@ -7,6 +7,7 @@ import '../services/api_service.dart';
 import '../services/liveness_verifier.dart';
 import '../theme/app_design.dart';
 import '../widgets/error_result.dart';
+import '../widgets/rollcall_page_loader.dart';
 import 's4_my_classes_screen.dart';
 
 class S3FaceCaptureScreen extends StatefulWidget {
@@ -234,8 +235,9 @@ class _S3FaceCaptureScreenState extends State<S3FaceCaptureScreen>
                       );
                     },
                   )
-                : const Center(
-                    child: CircularProgressIndicator(color: Colors.white)),
+                : const RollcallCameraPlaceholder(
+                    label: 'Preparing camera for enrollment...',
+                  ),
           ),
 
           // ── Rounded Corner Viewfinder (Matching Image 3) ───────────────────
