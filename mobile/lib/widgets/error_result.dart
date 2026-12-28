@@ -27,7 +27,6 @@ class AppErrorState extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: kCardShadow,
       ),
       child: _PopupContent(

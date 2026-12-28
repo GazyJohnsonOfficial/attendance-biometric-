@@ -218,9 +218,8 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                     padding:
                         const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     decoration: BoxDecoration(
-                      color: const Color(0xFFEFF6FF),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFFBFDBFE)),
+                      color: const Color(0xFFECFDF5),
+                      borderRadius: BorderRadius.circular(14),
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -239,7 +238,7 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                           style: const TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w700,
-                            color: kAppRoyalBlue,
+                            color: Color(0xFF047857),
                           ),
                         ),
                       ],
@@ -299,9 +298,6 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(20),
-                            border: Border.all(
-                              color: kAppRollcallOrange.withValues(alpha: 0.45),
-                            ),
                             boxShadow: kCardShadow,
                           ),
                           child: ListTile(
@@ -371,7 +367,6 @@ class _NotificationsScreenState extends State<NotificationsScreen>
                           decoration: BoxDecoration(
                             color: Colors.white,
                             borderRadius: BorderRadius.circular(24),
-                            border: Border.all(color: const Color(0xFFE2E8F0)),
                             boxShadow: kCardShadow,
                           ),
                           child: const Column(
@@ -466,11 +461,6 @@ class _NotificationsScreenState extends State<NotificationsScreen>
       decoration: BoxDecoration(
         color: kAppCardWhite,
         borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: isCancelled
-              ? const Color(0xFFFECACA)
-              : const Color(0xFFE2E8F0),
-        ),
         boxShadow: kCardShadow,
       ),
       child: Material(

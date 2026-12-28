@@ -16,7 +16,7 @@ const Color kAppGreenDark = Color(0xFF1D4ED8);
 const Color kAppGreenDeep = kAppDeepNavy;
 const Color kAppGreenHalo = Color(0x182563EB);
 
-const Color kAppBg = Color(0xFFF6F8FC); // Clean airy off-white background
+const Color kAppBg = Color(0xFFF4F6FB); // Clean airy off-white background
 const Color kAppCardWhite = Colors.white;
 
 const Color kAppTextDark = Color(0xFF0B1120); // Deep navy-black for titles
@@ -26,9 +26,9 @@ const Color kAppTableHeader = Color(0xFF1E293B); // Slate-navy table header pill
 // Soft modern shadow for cards
 const List<BoxShadow> kCardShadow = [
   BoxShadow(
-    color: Color(0x0A000000),
-    blurRadius: 16,
-    offset: Offset(0, 4),
+    color: Color(0x0B0F172A),
+    blurRadius: 20,
+    offset: Offset(0, 6),
   ),
 ];
 

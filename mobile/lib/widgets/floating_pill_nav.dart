@@ -31,7 +31,6 @@ class FloatingPillNav extends StatelessWidget {
           decoration: BoxDecoration(
             color: kAppCardWhite,
             borderRadius: BorderRadius.circular(28),
-            border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
             boxShadow: kDockShadow,
           ),
           child: Row(

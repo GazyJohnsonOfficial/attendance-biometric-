@@ -352,250 +352,245 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
       backgroundColor: kAppBg,
       extendBody: true,
       body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(20, 12, 20, 110),
+        bottom: false,
+        child: Column(
           children: [
-            // Top Bar
-            Row(
-              children: [
-                GestureDetector(
-                  onTap: () => Navigator.pop(context),
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: const BoxDecoration(
-                      color: kAppCardWhite,
-                      shape: BoxShape.circle,
-                      boxShadow: kCardShadow,
-                    ),
-                    child: const Icon(Icons.chevron_left_rounded,
-                        size: 26, color: kAppTextDark),
-                  ),
-                ),
-                const Expanded(
-                  child: Text(
-                    'Class Check-In',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 18,
-                      color: kAppDeepNavy,
-                      letterSpacing: -0.3,
+            // Pinned Header Bar
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: const BoxDecoration(
+                        color: kAppCardWhite,
+                        shape: BoxShape.circle,
+                        boxShadow: kCardShadow,
+                      ),
+                      child: const Icon(Icons.chevron_left_rounded,
+                          size: 24, color: kAppDeepNavy),
                     ),
                   ),
-                ),
-                GestureDetector(
-                  onTap: () => showAppPopup(
-                    context,
-                    type: AppPopupType.info,
-                    title: 'How Check-In Works',
-                    message:
-                        'Scan the rotating projector QR code or type the 6-character code, confirm your identity, and complete the liveness camera prompt.',
-                  ),
-                  child: Container(
-                    width: 44,
-                    height: 44,
-                    decoration: const BoxDecoration(
-                      color: kAppCardWhite,
-                      shape: BoxShape.circle,
-                      boxShadow: kCardShadow,
+                  const Expanded(
+                    child: Text(
+                      'Class Check-In',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17.5,
+                        color: kAppDeepNavy,
+                        letterSpacing: -0.3,
+                      ),
                     ),
-                    child: const Icon(Icons.help_outline_rounded,
-                        size: 20, color: kAppDeepNavy),
                   ),
-                ),
-              ],
-            ),
-
-            const SizedBox(height: 18),
-
-            // Deep-Navy Session Hero Card
-            Container(
-              padding: const EdgeInsets.all(22),
-              decoration: BoxDecoration(
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [kAppDeepNavy, Color(0xFF172554)],
-                ),
-                borderRadius: BorderRadius.circular(28),
-                boxShadow: [
-                  BoxShadow(
-                    color: kAppDeepNavy.withValues(alpha: 0.24),
-                    blurRadius: 26,
-                    offset: const Offset(0, 12),
+                  GestureDetector(
+                    onTap: () => showAppPopup(
+                      context,
+                      type: AppPopupType.info,
+                      title: 'How Check-In Works',
+                      message:
+                          'Scan the rotating projector QR code or type the 6-character code, confirm your identity, and complete the liveness camera prompt.',
+                    ),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: const BoxDecoration(
+                        color: kAppCardWhite,
+                        shape: BoxShape.circle,
+                        boxShadow: kCardShadow,
+                      ),
+                      child: const Icon(Icons.help_outline_rounded,
+                          size: 20, color: kAppDeepNavy),
+                    ),
                   ),
                 ],
               ),
-              child: Column(
+            ),
+
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 8, 20, 118),
                 children: [
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(14),
+                  // Native Clean White Session Check-In Card (matching Profile & Courses)
+                  Container(
+                    padding: const EdgeInsets.all(22),
+                    decoration: BoxDecoration(
+                      color: kAppCardWhite,
+                      borderRadius: BorderRadius.circular(26),
+                      boxShadow: kCardShadow,
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFEEF2FF),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: Text(
+                                widget.enrolledClass.courseCode,
+                                style: const TextStyle(
+                                  color: kAppRoyalBlue,
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              _timeString,
+                              style: const TextStyle(
+                                color: kAppDeepNavy,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                letterSpacing: 0.4,
+                              ),
+                            ),
+                          ],
                         ),
-                        child: Text(
-                          widget.enrolledClass.courseCode,
+                        const SizedBox(height: 18),
+
+                        // Circular Check-In Action Button
+                        GestureDetector(
+                          onTap: _isLoading
+                              ? null
+                              : () {
+                                  if (_codeController.text.trim().isEmpty) {
+                                    _openQrScanner();
+                                  } else {
+                                    _showIdentityConfirmation();
+                                  }
+                                },
+                          child: Container(
+                            width: 150,
+                            height: 150,
+                            padding: const EdgeInsets.all(10),
+                            decoration: const BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: Color(0xFFEEF2FF),
+                            ),
+                            child: Container(
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                gradient: const LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: [kAppRoyalBlue, Color(0xFF1D4ED8)],
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: kAppRoyalBlue.withValues(alpha: 0.30),
+                                    blurRadius: 20,
+                                    offset: const Offset(0, 8),
+                                  ),
+                                ],
+                              ),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  if (_isLoading)
+                                    const SizedBox(
+                                      width: 30,
+                                      height: 30,
+                                      child: CircularProgressIndicator(
+                                          color: Colors.white,
+                                          strokeWidth: 2.5),
+                                    )
+                                  else
+                                    Icon(
+                                      _codeController.text.trim().isEmpty
+                                          ? Icons.qr_code_scanner_rounded
+                                          : Icons.touch_app_outlined,
+                                      color: Colors.white,
+                                      size: 40,
+                                    ),
+                                  const SizedBox(height: 8),
+                                  Text(
+                                    _codeController.text.trim().isEmpty
+                                        ? 'Scan QR'
+                                        : 'Check In',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+
+                        const SizedBox(height: 16),
+                        Text(
+                          widget.enrolledClass.courseTitle,
+                          textAlign: TextAlign.center,
                           style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 12,
+                            color: kAppDeepNavy,
+                            fontSize: 15.5,
                             fontWeight: FontWeight.w800,
                           ),
                         ),
-                      ),
-                      Text(
-                        _timeString,
-                        style: const TextStyle(
-                          color: kAppRollcallOrange,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          letterSpacing: 0.5,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 18),
-
-                  // Circular Check-In Action Button
-                  GestureDetector(
-                    onTap: _isLoading
-                        ? null
-                        : () {
-                            if (_codeController.text.trim().isEmpty) {
-                              _openQrScanner();
-                            } else {
-                              _showIdentityConfirmation();
-                            }
-                          },
-                    child: Container(
-                      width: 154,
-                      height: 154,
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: kAppRoyalBlue.withValues(alpha: 0.25),
-                      ),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          gradient: const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [kAppRoyalBlue, Color(0xFF1D4ED8)],
+                        const SizedBox(height: 4),
+                        const Text(
+                          'GPS confirms lecture hall geofence during check-in',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            color: kAppTextMuted,
+                            fontSize: 11.5,
                           ),
-                          boxShadow: [
-                            BoxShadow(
-                              color: kAppRoyalBlue.withValues(alpha: 0.45),
-                              blurRadius: 22,
-                              offset: const Offset(0, 8),
-                            ),
-                          ],
                         ),
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            if (_isLoading)
-                              const SizedBox(
-                                width: 30,
-                                height: 30,
-                                child: CircularProgressIndicator(
-                                    color: Colors.white, strokeWidth: 2.5),
-                              )
-                            else
-                              Icon(
-                                _codeController.text.trim().isEmpty
-                                    ? Icons.qr_code_scanner_rounded
-                                    : Icons.touch_app_outlined,
-                                color: Colors.white,
-                                size: 40,
-                              ),
-                            const SizedBox(height: 8),
-                            Text(
-                              _codeController.text.trim().isEmpty
-                                  ? 'Scan QR'
-                                  : 'Check In',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.w800,
-                                fontSize: 15,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
+                      ],
                     ),
                   ),
 
                   const SizedBox(height: 14),
-                  Text(
-                    widget.enrolledClass.courseTitle,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 14.5,
-                      fontWeight: FontWeight.w700,
+
+                  // Session Details Strip
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 16),
+                    decoration: BoxDecoration(
+                      color: kAppCardWhite,
+                      borderRadius: BorderRadius.circular(20),
+                      boxShadow: kCardShadow,
+                    ),
+                    child: Row(
+                      children: [
+                        _AttendStatCol(
+                            label: 'Room', value: session?.venue ?? '--'),
+                        _AttendStatCol(label: 'Closes', value: closesLabel),
+                        _AttendStatCol(label: 'Session', value: sessionShort),
+                      ],
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'GPS confirms lecture hall geofence during check-in',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.72),
-                      fontSize: 11.5,
+
+                  const SizedBox(height: 16),
+
+                  if (_errorMessage != null) ...[
+                    AppErrorState(
+                      title: 'Could not join this session',
+                      message: _errorMessage!,
+                      actionLabel: 'Got it',
+                      onAction: () => setState(() => _errorMessage = null),
                     ),
-                  ),
-                ],
-              ),
-            ),
+                    const SizedBox(height: 16),
+                  ],
 
-            const SizedBox(height: 14),
-
-            // Session Details Strip
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 16),
-              decoration: BoxDecoration(
-                color: kAppCardWhite,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: kCardShadow,
-              ),
-              child: Row(
-                children: [
-                  _AttendStatCol(
-                      label: 'Room', value: session?.venue ?? '--'),
-                  _AttendStatCol(label: 'Closes', value: closesLabel),
-                  _AttendStatCol(label: 'Session', value: sessionShort),
-                ],
-              ),
-            ),
-
-            const SizedBox(height: 16),
-
-            if (_errorMessage != null) ...[
-              AppErrorState(
-                title: 'Could not join this session',
-                message: _errorMessage!,
-                actionLabel: 'Got it',
-                onAction: () => setState(() => _errorMessage = null),
-              ),
-              const SizedBox(height: 16),
-            ],
-
-            // Session Code Input Card
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: kAppCardWhite,
-                borderRadius: BorderRadius.circular(22),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: kCardShadow,
-              ),
+                  // Session Code Input Card
+                  Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      color: kAppCardWhite,
+                      borderRadius: BorderRadius.circular(22),
+                      boxShadow: kCardShadow,
+                    ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -668,15 +663,15 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                         fontSize: 16,
                       ),
                       filled: true,
-                      fillColor: const Color(0xFFF8FAFC),
+                      fillColor: const Color(0xFFF4F6FB),
                       contentPadding: const EdgeInsets.symmetric(vertical: 14),
                       border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
-                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                        borderSide: BorderSide.none,
                       ),
                       enabledBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
-                        borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                        borderSide: BorderSide.none,
                       ),
                       focusedBorder: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(14),
@@ -744,7 +739,7 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                     decoration: BoxDecoration(
                       color: kAppCardWhite,
                       borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                      boxShadow: kCardShadow,
                     ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
@@ -781,7 +776,7 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                 decoration: BoxDecoration(
                   color: Colors.white,
                   borderRadius: BorderRadius.circular(18),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  boxShadow: kCardShadow,
                 ),
                 child: const Center(
                   child: Text(
@@ -798,7 +793,6 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                   decoration: BoxDecoration(
                     color: Colors.white,
                     borderRadius: BorderRadius.circular(18),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
                     boxShadow: kCardShadow,
                   ),
                   child: Row(
@@ -861,6 +855,9 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
                     ],
                   ),
                 ),
+                ],
+              ),
+            ),
           ],
         ),
       ),

@@ -98,15 +98,55 @@ class _ClassDetailsScreenState extends State<ClassDetailsScreen>
 
     return Scaffold(
       backgroundColor: kAppBg,
-      appBar: AppBar(
-        backgroundColor: kAppBg,
-        title: const Text('Course details'),
-      ),
-      body: RefreshIndicator(
-        onRefresh: _refreshClass,
-        child: ListView(
-          padding: const EdgeInsets.all(20),
+      body: SafeArea(
+        bottom: false,
+        child: Column(
           children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+              child: Row(
+                children: [
+                  GestureDetector(
+                    onTap: () => Navigator.pop(context),
+                    child: Container(
+                      width: 44,
+                      height: 44,
+                      decoration: const BoxDecoration(
+                        color: kAppCardWhite,
+                        shape: BoxShape.circle,
+                        boxShadow: kCardShadow,
+                      ),
+                      child: const Icon(
+                        Icons.chevron_left_rounded,
+                        size: 24,
+                        color: kAppDeepNavy,
+                      ),
+                    ),
+                  ),
+                  const Expanded(
+                    child: Text(
+                      'Course details',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17.5,
+                        color: kAppDeepNavy,
+                        letterSpacing: -0.3,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 44),
+                ],
+              ),
+            ),
+            Expanded(
+              child: RefreshIndicator(
+                color: kAppRoyalBlue,
+                onRefresh: _refreshClass,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 28),
+                  children: [
             if (_refreshError != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
@@ -273,6 +313,10 @@ class _ClassDetailsScreenState extends State<ClassDetailsScreen>
                   height: 1.4,
                 ),
               ),
+          ],
+        ),
+      ),
+    ),
           ],
         ),
       ),

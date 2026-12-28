@@ -46,10 +46,11 @@ class StudentAttendanceApp extends StatelessWidget {
       title: 'Rollcallgo Student',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
+        scaffoldBackgroundColor: const Color(0xFFF4F6FB),
         colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF111827),
-          primary: const Color(0xFF111827),
-          secondary: const Color(0xFF374151),
+          seedColor: const Color(0xFF081140),
+          primary: const Color(0xFF2563EB),
+          secondary: const Color(0xFF081140),
           surface: Colors.white,
         ),
         useMaterial3: true,
