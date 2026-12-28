@@ -102,7 +102,7 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
     }
   }
 
-  void _requestRecapture() async {
+  Future<void> _requestRecapture() async {
     setState(() => _recapturePending = true);
     try {
       final response = await widget.api.requestPhotoRecapture();
@@ -129,7 +129,7 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
     }
   }
 
-  void _requestNewPhone() async {
+  Future<void> _requestNewPhone() async {
     setState(() => _deviceRebindPending = true);
     try {
       final response = await widget.api.requestDeviceRebind();
@@ -154,6 +154,199 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
         onAction: _requestNewPhone,
       );
     }
+  }
+
+  void _openPortraitSheet(bool faceEnrolled) {
+    _showDetailSheet(
+      icon: Icons.face_retouching_natural,
+      iconBg: const Color(0xFFEEF2FF),
+      iconColor: kAppRoyalBlue,
+      title: 'Registration Portrait',
+      badgeText: _recapturePending
+          ? 'Pending review'
+          : faceEnrolled
+              ? 'Encrypted & Active'
+              : 'Not set',
+      badgeBg: _recapturePending || !faceEnrolled
+          ? const Color(0xFFFEF3C7)
+          : const Color(0xFFECFDF5),
+      badgeFg: _recapturePending || !faceEnrolled
+          ? const Color(0xFFB45309)
+          : const Color(0xFF047857),
+      description: _recapturePending
+          ? 'Your photo re-capture request has been sent. Your current registration portrait stays active until a lecturer or administrator approves the update.'
+          : faceEnrolled
+              ? 'Your encrypted facial template and portrait are linked to your student account. Request a re-capture if your appearance has changed significantly.'
+              : 'Complete face enrollment so your courses can verify attendance check-ins automatically.',
+      actionLabel: _recapturePending
+          ? 'Request already submitted'
+          : 'Request photo re-capture',
+      actionEnabled: !_recapturePending,
+      onAction: () {
+        Navigator.pop(context);
+        _requestRecapture();
+      },
+    );
+  }
+
+  void _openDeviceSheet(StudentUser? user) {
+    final isLinked = user?.boundDeviceId != null;
+    _showDetailSheet(
+      icon: Icons.phonelink_lock_rounded,
+      iconBg: const Color(0xFFFEF3C7),
+      iconColor: const Color(0xFFD97706),
+      title: 'Registered Device',
+      badgeText: _deviceRebindPending
+          ? 'Request submitted'
+          : isLinked
+              ? 'Bound to this phone'
+              : 'Unlinked',
+      badgeBg: _deviceRebindPending || !isLinked
+          ? const Color(0xFFFEF3C7)
+          : const Color(0xFFECFDF5),
+      badgeFg: _deviceRebindPending || !isLinked
+          ? const Color(0xFFB45309)
+          : const Color(0xFF047857),
+      description: _deviceRebindPending
+          ? 'Your request to bind a new phone has been logged. An administrator will verify your email and approve the transfer.'
+          : isLinked
+              ? 'Your account is protected by hardware-bound device keys on this phone so nobody else can mark attendance using your index number.'
+              : 'No primary phone key is linked yet. If you switched devices, request a new-phone approval.',
+      actionLabel: _deviceRebindPending
+          ? 'Transfer request pending'
+          : 'Request new phone re-bind',
+      actionEnabled: !_deviceRebindPending,
+      onAction: () {
+        Navigator.pop(context);
+        _requestNewPhone();
+      },
+    );
+  }
+
+  void _showDetailSheet({
+    required IconData icon,
+    required Color iconBg,
+    required Color iconColor,
+    required String title,
+    required String badgeText,
+    required Color badgeBg,
+    required Color badgeFg,
+    required String description,
+    required String actionLabel,
+    required bool actionEnabled,
+    required VoidCallback onAction,
+  }) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(24, 14, 24, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFE2E8F0),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 20),
+              Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: iconBg,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(icon, color: iconColor, size: 22),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          title,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            fontWeight: FontWeight.w800,
+                            color: kAppDeepNavy,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 9,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: badgeBg,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            badgeText,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: badgeFg,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              Text(
+                description,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  color: kAppTextMuted,
+                  height: 1.5,
+                ),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                height: 50,
+                child: ElevatedButton(
+                  onPressed: actionEnabled ? onAction : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: kAppDeepNavy,
+                    foregroundColor: Colors.white,
+                    disabledBackgroundColor: const Color(0xFFE2E8F0),
+                    disabledForegroundColor: kAppTextMuted,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                  ),
+                  child: Text(
+                    actionLabel,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _revokeBiometricConsent() async {
@@ -330,15 +523,19 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
   Widget build(BuildContext context) {
     final u = widget.user ?? widget.api.currentUser;
     final fullName = (u != null && u.fullName.trim().isNotEmpty)
-        ? u.fullName
+        ? u.fullName.trim()
         : 'Student ${widget.studentIndex}';
-    final email = u?.email ?? '${widget.studentIndex}@university.edu';
+    final email = (u?.email.trim().isNotEmpty ?? false)
+        ? u!.email.trim()
+        : '${widget.studentIndex}@university.edu';
     final phone = u?.phone?.trim() ?? '';
-    final department = u?.department ?? 'Not set';
+    final department = (u?.department?.trim().isNotEmpty ?? false)
+        ? u!.department!.trim()
+        : 'Not assigned';
     final faceEnrolled = _biometricConsentActive != false &&
         (_faceTemplateActive ?? u?.faceEnrolled == true);
-    final parts =
-        fullName.trim().split(' ').where((p) => p.isNotEmpty).toList();
+
+    final parts = fullName.split(' ').where((p) => p.isNotEmpty).toList();
     final initials = parts.length >= 2
         ? '${parts[0][0]}${parts[1][0]}'.toUpperCase()
         : widget.studentIndex.length >= 2
@@ -346,13 +543,14 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                 .substring(widget.studentIndex.length - 2)
                 .toUpperCase()
             : 'ST';
+
     final semFormatted = _formatSemesterTitle(_currentSemester);
     final termParts = [
       if (semFormatted.isNotEmpty) semFormatted,
       if (_currentAcademicYear.trim().isNotEmpty) _currentAcademicYear.trim(),
     ];
     final termLabel =
-        termParts.isNotEmpty ? termParts.join(' · ') : 'Current Academic Term';
+        termParts.isNotEmpty ? termParts.join(' · ') : 'Current Term';
 
     return Scaffold(
       backgroundColor: const Color(0xFFF4F6FB),
@@ -361,12 +559,12 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
         bottom: false,
         child: Column(
           children: [
-            // Pinned Clean Header
+            // Pinned Clean App Bar
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
               child: Row(
                 children: [
-                  _ProfileCircleBtn(
+                  _CircleNavBtn(
                     icon: Icons.chevron_left_rounded,
                     iconSize: 24,
                     onTap: () => widget.onTabChanged(0),
@@ -383,7 +581,7 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                       ),
                     ),
                   ),
-                  _ProfileCircleBtn(
+                  _CircleNavBtn(
                     icon: Icons.refresh_rounded,
                     iconSize: 20,
                     onTap: _refreshAll,
@@ -398,536 +596,382 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
                 onRefresh: _refreshAll,
                 child: ListView(
                   physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 120),
+                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 120),
                   children: [
-                    // Borderless ROLLCALLGO Branded Student Identity Hero Card
+                    // Native Clean Centered Student Profile Header Card
                     Container(
-                      clipBehavior: Clip.antiAlias,
-                      decoration: BoxDecoration(
-                        gradient: const LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            Color(0xFF0A1445),
-                            kAppDeepNavy,
-                            Color(0xFF1D3B8B),
-                          ],
-                        ),
-                        borderRadius: BorderRadius.circular(28),
-                        boxShadow: [
-                          BoxShadow(
-                            color: kAppDeepNavy.withValues(alpha: 0.22),
-                            blurRadius: 28,
-                            offset: const Offset(0, 14),
-                          ),
-                        ],
-                      ),
-                      child: Stack(
-                        children: [
-                          Positioned(
-                            top: -40,
-                            right: -28,
-                            child: Container(
-                              width: 140,
-                              height: 140,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Colors.white.withValues(alpha: 0.06),
-                              ),
-                            ),
-                          ),
-                          Positioned(
-                            bottom: -48,
-                            left: -26,
-                            child: Container(
-                              width: 120,
-                              height: 120,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color:
-                                    kAppRollcallOrange.withValues(alpha: 0.08),
-                              ),
-                            ),
-                          ),
-                          Padding(
-                            padding: const EdgeInsets.all(22),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                // Full non-truncated term + verification pills
-                                Row(
-                                  children: [
-                                    Expanded(
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 11,
-                                          vertical: 6,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.13),
-                                          borderRadius:
-                                              BorderRadius.circular(20),
-                                        ),
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Container(
-                                              width: 6,
-                                              height: 6,
-                                              decoration: const BoxDecoration(
-                                                color: kAppRollcallOrange,
-                                                shape: BoxShape.circle,
-                                              ),
-                                            ),
-                                            const SizedBox(width: 7),
-                                            Flexible(
-                                              child: Text(
-                                                termLabel,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 6,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: faceEnrolled
-                                            ? const Color(0xFF10B981)
-                                                .withValues(alpha: 0.22)
-                                            : Colors.white
-                                                .withValues(alpha: 0.13),
-                                        borderRadius:
-                                            BorderRadius.circular(20),
-                                      ),
-                                      child: Row(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Icon(
-                                            faceEnrolled
-                                                ? Icons.verified_rounded
-                                                : Icons.shield_outlined,
-                                            size: 12,
-                                            color: faceEnrolled
-                                                ? const Color(0xFF4ADE80)
-                                                : Colors.white70,
-                                          ),
-                                          const SizedBox(width: 5),
-                                          Text(
-                                            faceEnrolled
-                                                ? 'Verified ID'
-                                                : 'Unverified',
-                                            style: TextStyle(
-                                              fontSize: 11,
-                                              fontWeight: FontWeight.w700,
-                                              color: faceEnrolled
-                                                  ? const Color(0xFF4ADE80)
-                                                  : Colors.white70,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-
-                                const SizedBox(height: 20),
-
-                                // Avatar & Identity Header
-                                Row(
-                                  children: [
-                                    Stack(
-                                      alignment: Alignment.bottomRight,
-                                      children: [
-                                        Container(
-                                          width: 68,
-                                          height: 68,
-                                          decoration: const BoxDecoration(
-                                            shape: BoxShape.circle,
-                                            gradient: LinearGradient(
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                              colors: [
-                                                kAppRoyalBlue,
-                                                Color(0xFF1D4ED8),
-                                              ],
-                                            ),
-                                          ),
-                                          alignment: Alignment.center,
-                                          child: Text(
-                                            initials,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontWeight: FontWeight.w800,
-                                              fontSize: 22,
-                                            ),
-                                          ),
-                                        ),
-                                        Container(
-                                          width: 22,
-                                          height: 22,
-                                          decoration: BoxDecoration(
-                                            color: faceEnrolled
-                                                ? const Color(0xFF10B981)
-                                                : kAppRollcallOrange,
-                                            shape: BoxShape.circle,
-                                          ),
-                                          child: Icon(
-                                            faceEnrolled
-                                                ? Icons.check_rounded
-                                                : Icons.priority_high_rounded,
-                                            color: Colors.white,
-                                            size: 13,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(width: 15),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            fullName,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 21,
-                                              fontWeight: FontWeight.w800,
-                                              letterSpacing: -0.4,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            'Index ${widget.studentIndex} · $department',
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.85),
-                                              fontSize: 13,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-
-                                const SizedBox(height: 16),
-
-                                // Separate Clean Contact Rows (Zero Truncation)
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 13,
-                                    vertical: 10,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.09),
-                                    borderRadius: BorderRadius.circular(16),
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      Row(
-                                        children: [
-                                          Icon(
-                                            Icons.email_outlined,
-                                            size: 14,
-                                            color: Colors.white
-                                                .withValues(alpha: 0.72),
-                                          ),
-                                          const SizedBox(width: 8),
-                                          Expanded(
-                                            child: Text(
-                                              email,
-                                              style: TextStyle(
-                                                color: Colors.white
-                                                    .withValues(alpha: 0.90),
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                      if (phone.isNotEmpty) ...[
-                                        const SizedBox(height: 6),
-                                        Row(
-                                          children: [
-                                            Icon(
-                                              Icons.phone_outlined,
-                                              size: 14,
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.72),
-                                            ),
-                                            const SizedBox(width: 8),
-                                            Text(
-                                              phone,
-                                              style: TextStyle(
-                                                color: Colors.white
-                                                    .withValues(alpha: 0.90),
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w500,
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ],
-                                    ],
-                                  ),
-                                ),
-
-                                const SizedBox(height: 16),
-
-                                // Frosted Summary Bar
-                                Container(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                    vertical: 12,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: Colors.white.withValues(alpha: 0.11),
-                                    borderRadius: BorderRadius.circular(18),
-                                  ),
-                                  child: Row(
-                                    children: [
-                                      _HeroStatCol(
-                                        label: 'Courses',
-                                        value: _isLoadingStats
-                                            ? '..'
-                                            : '${_classCount ?? '--'}',
-                                        onTap: () => widget.onTabChanged(1),
-                                      ),
-                                      _HeroStatDivider(),
-                                      _HeroStatCol(
-                                        label: 'Attendance',
-                                        value: _isLoadingStats
-                                            ? '..'
-                                            : _attendanceRate == null
-                                                ? '--'
-                                                : '$_attendanceRate%',
-                                        onTap: () => widget.onTabChanged(3),
-                                      ),
-                                      _HeroStatDivider(),
-                                      _HeroStatCol(
-                                        label: 'Biometric ID',
-                                        value: faceEnrolled
-                                            ? 'Encrypted'
-                                            : 'Not set',
-                                        accent: faceEnrolled
-                                            ? const Color(0xFF4ADE80)
-                                            : kAppRollcallOrange,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    const Text(
-                      'Biometrics & Bound Device',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: kAppDeepNavy,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Borderless Security Cards
-                    _ProfileActionCard(
-                      icon: Icons.face_retouching_natural,
-                      iconBg: const Color(0xFFEEF2FF),
-                      iconColor: kAppRoyalBlue,
-                      title: 'Registration Portrait',
-                      subtitle: _recapturePending
-                          ? 'Re-capture request submitted for administrator review.'
-                          : faceEnrolled
-                              ? 'Encrypted face template and portrait are active.'
-                              : 'No registration portrait submitted yet.',
-                      statusLabel: _recapturePending
-                          ? 'Pending'
-                          : faceEnrolled
-                              ? 'Encrypted'
-                              : 'Missing',
-                      statusBg: _recapturePending || !faceEnrolled
-                          ? const Color(0xFFFEF3C7)
-                          : const Color(0xFFECFDF5),
-                      statusFg: _recapturePending || !faceEnrolled
-                          ? const Color(0xFFB45309)
-                          : const Color(0xFF047857),
-                      actionLabel: 'Re-capture photo',
-                      onAction: _requestRecapture,
-                    ),
-                    const SizedBox(height: 12),
-                    _ProfileActionCard(
-                      icon: Icons.phonelink_lock_rounded,
-                      iconBg: const Color(0xFFFEF3C7),
-                      iconColor: kAppRollcallOrange,
-                      title: 'Registered Device',
-                      subtitle: _deviceRebindPending
-                          ? 'New-phone re-bind request submitted for admin review.'
-                          : u?.boundDeviceId != null
-                              ? 'Your account is locked to your primary student phone.'
-                              : 'No device link is currently recorded.',
-                      statusLabel: _deviceRebindPending
-                          ? 'Submitted'
-                          : u?.boundDeviceId != null
-                              ? 'Linked'
-                              : 'Unlinked',
-                      statusBg:
-                          _deviceRebindPending || u?.boundDeviceId == null
-                              ? const Color(0xFFFEF3C7)
-                              : const Color(0xFFECFDF5),
-                      statusFg:
-                          _deviceRebindPending || u?.boundDeviceId == null
-                              ? const Color(0xFFB45309)
-                              : const Color(0xFF047857),
-                      actionLabel: 'Request new phone re-bind',
-                      onAction: _requestNewPhone,
-                    ),
-                    const SizedBox(height: 12),
-                    _ProfileActionCard(
-                      icon: Icons.verified_user_outlined,
-                      iconBg: const Color(0xFFECFDF5),
-                      iconColor: const Color(0xFF059669),
-                      title: 'Privacy & Biometric Consent',
-                      subtitle: _biometricConsentActive == null
-                          ? 'Loading your current biometric consent status...'
-                          : _biometricConsentActive == true
-                              ? 'Encrypted template active; flagged check-in photos expire after 30 days.'
-                              : 'Consent withdrawn; stored face data has been deleted.',
-                      statusLabel: _revokingBiometricConsent
-                          ? 'Working'
-                          : _biometricConsentActive == null
-                              ? 'Loading'
-                              : _biometricConsentActive == true
-                                  ? 'Active'
-                                  : 'Revoked',
-                      statusBg: _biometricConsentActive == true
-                          ? const Color(0xFFECFDF5)
-                          : const Color(0xFFFEE2E2),
-                      statusFg: _biometricConsentActive == true
-                          ? const Color(0xFF047857)
-                          : const Color(0xFFB91C1C),
-                      actionLabel: _revokingBiometricConsent
-                          ? 'Processing...'
-                          : _biometricConsentActive == null
-                              ? 'Refresh status'
-                              : _biometricConsentActive == true
-                                  ? 'Withdraw consent & delete data'
-                                  : 'Restore consent & re-enroll',
-                      onAction: _biometricConsentActive == null
-                          ? _loadBiometricStatus
-                          : _biometricConsentActive == true
-                              ? _revokeBiometricConsent
-                              : _restoreBiometricConsent,
-                    ),
-
-                    const SizedBox(height: 24),
-
-                    const Text(
-                      'Preferences & Support',
-                      style: TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.w800,
-                        color: kAppDeepNavy,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Borderless Grouped List Card
-                    Container(
-                      clipBehavior: Clip.antiAlias,
+                      padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
                       decoration: BoxDecoration(
                         color: Colors.white,
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(26),
                         boxShadow: const [
                           BoxShadow(
                             color: Color(0x0B0F172A),
-                            blurRadius: 20,
-                            offset: Offset(0, 6),
+                            blurRadius: 22,
+                            offset: Offset(0, 8),
                           ),
                         ],
                       ),
                       child: Column(
                         children: [
-                          _SupportNavRow(
-                            icon: Icons.tune_rounded,
-                            iconBg: const Color(0xFFEEF2FF),
-                            iconColor: kAppRoyalBlue,
-                            title: 'Settings & accessibility',
-                            subtitle:
-                                'Text scaling and notification preferences',
-                            onTap: () => Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => const SettingsScreen(),
-                              ),
-                            ),
-                          ),
-                          const Divider(
-                            height: 1,
-                            indent: 68,
-                            color: Color(0xFFF1F5F9),
-                          ),
-                          _SupportNavRow(
-                            icon: Icons.gpp_maybe_outlined,
-                            iconBg: const Color(0xFFFEF3C7),
-                            iconColor: kAppRollcallOrange,
-                            title: 'Report an index number issue',
-                            subtitle:
-                                'Dispute if your index is linked to another profile',
-                            onTap: () {
-                              Navigator.push(
-                                context,
-                                MaterialPageRoute(
-                                  builder: (_) => S12DisputeClaimScreen(
-                                    api: widget.api,
-                                    indexNumber: widget.studentIndex,
-                                    email: email,
-                                    fullName: fullName,
+                          // Centered Monogram Avatar + Verification Tick
+                          Stack(
+                            alignment: Alignment.bottomRight,
+                            children: [
+                              Container(
+                                width: 82,
+                                height: 82,
+                                decoration: const BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [kAppRoyalBlue, kAppDeepNavy],
                                   ),
                                 ),
-                              );
-                            },
+                                alignment: Alignment.center,
+                                child: Text(
+                                  initials,
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 27,
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.5,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                width: 26,
+                                height: 26,
+                                decoration: BoxDecoration(
+                                  color: faceEnrolled
+                                      ? const Color(0xFF10B981)
+                                      : kAppRollcallOrange,
+                                  shape: BoxShape.circle,
+                                  boxShadow: const [
+                                    BoxShadow(
+                                      color: Colors.white,
+                                      spreadRadius: 2.5,
+                                    ),
+                                  ],
+                                ),
+                                child: Icon(
+                                  faceEnrolled
+                                      ? Icons.check_rounded
+                                      : Icons.priority_high_rounded,
+                                  color: Colors.white,
+                                  size: 15,
+                                ),
+                              ),
+                            ],
+                          ),
+
+                          const SizedBox(height: 14),
+
+                          Text(
+                            fullName,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w800,
+                              color: kAppDeepNavy,
+                              letterSpacing: -0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${widget.studentIndex} · $department',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: kAppTextMuted,
+                            ),
+                          ),
+
+                          const SizedBox(height: 12),
+
+                          Wrap(
+                            alignment: WrapAlignment.center,
+                            spacing: 8,
+                            runSpacing: 6,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFEEF2FF),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Text(
+                                  termLabel,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: kAppRoyalBlue,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 11,
+                                  vertical: 5,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: faceEnrolled
+                                      ? const Color(0xFFECFDF5)
+                                      : const Color(0xFFFEF3C7),
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      faceEnrolled
+                                          ? Icons.verified_rounded
+                                          : Icons.shield_outlined,
+                                      size: 12.5,
+                                      color: faceEnrolled
+                                          ? const Color(0xFF047857)
+                                          : const Color(0xFFB45309),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      faceEnrolled
+                                          ? 'Verified ID'
+                                          : 'Unverified',
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: faceEnrolled
+                                            ? const Color(0xFF047857)
+                                            : const Color(0xFFB45309),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
                           ),
                         ],
                       ),
                     ),
 
+                    const SizedBox(height: 14),
+
+                    // Clean 2-Up Metric Summary Row
+                    Row(
+                      children: [
+                        Expanded(
+                          child: _QuickStatCard(
+                            icon: Icons.menu_book_rounded,
+                            iconBg: const Color(0xFFEEF2FF),
+                            iconColor: kAppRoyalBlue,
+                            value: _isLoadingStats
+                                ? '..'
+                                : '${_classCount ?? 0}',
+                            label: 'Enrolled Courses',
+                            onTap: () => widget.onTabChanged(1),
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: _QuickStatCard(
+                            icon: Icons.insights_rounded,
+                            iconBg: const Color(0xFFFFF7ED),
+                            iconColor: const Color(0xFFEA580C),
+                            value: _isLoadingStats
+                                ? '..'
+                                : '${_attendanceRate ?? 0}%',
+                            label: 'Attendance Rate',
+                            onTap: () => widget.onTabChanged(3),
+                          ),
+                        ),
+                      ],
+                    ),
+
                     const SizedBox(height: 22),
 
-                    // Borderless Soft Sign Out Pill
+                    // Section 1: Personal Information (Native Grouped Container)
+                    const _SectionLabel('STUDENT DETAILS'),
+                    const SizedBox(height: 8),
+                    _GroupedSurface(
+                      children: [
+                        _DetailTile(
+                          icon: Icons.badge_outlined,
+                          iconBg: const Color(0xFFEEF2FF),
+                          iconColor: kAppRoyalBlue,
+                          label: 'Index Number',
+                          value: widget.studentIndex,
+                        ),
+                        const _RowDivider(),
+                        _DetailTile(
+                          icon: Icons.email_outlined,
+                          iconBg: const Color(0xFFF0F9FF),
+                          iconColor: const Color(0xFF0284C7),
+                          label: 'University Email',
+                          value: email,
+                        ),
+                        if (phone.isNotEmpty) ...[
+                          const _RowDivider(),
+                          _DetailTile(
+                            icon: Icons.phone_outlined,
+                            iconBg: const Color(0xFFECFDF5),
+                            iconColor: const Color(0xFF059669),
+                            label: 'Phone Number',
+                            value: phone,
+                          ),
+                        ],
+                      ],
+                    ),
+
+                    const SizedBox(height: 22),
+
+                    // Section 2: Biometric & Bound Device (Clean Tappable List Rows)
+                    const _SectionLabel('SECURITY & BIOMETRICS'),
+                    const SizedBox(height: 8),
+                    _GroupedSurface(
+                      children: [
+                        _ActionListRow(
+                          icon: Icons.face_retouching_natural,
+                          iconBg: const Color(0xFFEEF2FF),
+                          iconColor: kAppRoyalBlue,
+                          title: 'Registration Portrait',
+                          subtitle: _recapturePending
+                              ? 'Re-capture request pending'
+                              : faceEnrolled
+                                  ? 'Encrypted face template active'
+                                  : 'Capture needed for verification',
+                          badgeLabel: _recapturePending
+                              ? 'Pending'
+                              : faceEnrolled
+                                  ? 'Encrypted'
+                                  : 'Missing',
+                          badgeBg: _recapturePending || !faceEnrolled
+                              ? const Color(0xFFFEF3C7)
+                              : const Color(0xFFECFDF5),
+                          badgeFg: _recapturePending || !faceEnrolled
+                              ? const Color(0xFFB45309)
+                              : const Color(0xFF047857),
+                          onTap: () => _openPortraitSheet(faceEnrolled),
+                        ),
+                        const _RowDivider(),
+                        _ActionListRow(
+                          icon: Icons.phonelink_lock_rounded,
+                          iconBg: const Color(0xFFFFF7ED),
+                          iconColor: const Color(0xFFEA580C),
+                          title: 'Registered Device',
+                          subtitle: _deviceRebindPending
+                              ? 'Device transfer request submitted'
+                              : u?.boundDeviceId != null
+                                  ? 'Hardware key bound to this phone'
+                                  : 'No active phone key recorded',
+                          badgeLabel: _deviceRebindPending
+                              ? 'Pending'
+                              : u?.boundDeviceId != null
+                                  ? 'Linked'
+                                  : 'Unlinked',
+                          badgeBg:
+                              _deviceRebindPending || u?.boundDeviceId == null
+                                  ? const Color(0xFFFEF3C7)
+                                  : const Color(0xFFECFDF5),
+                          badgeFg:
+                              _deviceRebindPending || u?.boundDeviceId == null
+                                  ? const Color(0xFFB45309)
+                                  : const Color(0xFF047857),
+                          onTap: () => _openDeviceSheet(u),
+                        ),
+                        const _RowDivider(),
+                        _ActionListRow(
+                          icon: Icons.verified_user_outlined,
+                          iconBg: const Color(0xFFECFDF5),
+                          iconColor: const Color(0xFF059669),
+                          title: 'Biometric Consent',
+                          subtitle: _revokingBiometricConsent
+                              ? 'Updating consent status...'
+                              : _biometricConsentActive == null
+                                  ? 'Checking consent status...'
+                                  : _biometricConsentActive == true
+                                      ? 'Tap to review or withdraw consent'
+                                      : 'Tap to restore consent & re-enroll',
+                          badgeLabel: _revokingBiometricConsent
+                              ? 'Working'
+                              : _biometricConsentActive == null
+                                  ? 'Loading'
+                                  : _biometricConsentActive == true
+                                      ? 'Active'
+                                      : 'Revoked',
+                          badgeBg: _biometricConsentActive == true
+                              ? const Color(0xFFECFDF5)
+                              : const Color(0xFFFEE2E2),
+                          badgeFg: _biometricConsentActive == true
+                              ? const Color(0xFF047857)
+                              : const Color(0xFFB91C1C),
+                          onTap: _biometricConsentActive == null
+                              ? _loadBiometricStatus
+                              : _biometricConsentActive == true
+                                  ? _revokeBiometricConsent
+                                  : _restoreBiometricConsent,
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 22),
+
+                    // Section 3: Preferences & Support
+                    const _SectionLabel('PREFERENCES & SUPPORT'),
+                    const SizedBox(height: 8),
+                    _GroupedSurface(
+                      children: [
+                        _ActionListRow(
+                          icon: Icons.tune_rounded,
+                          iconBg: const Color(0xFFEEF2FF),
+                          iconColor: kAppRoyalBlue,
+                          title: 'Settings & Accessibility',
+                          subtitle: 'Text scaling and notification alerts',
+                          onTap: () => Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const SettingsScreen(),
+                            ),
+                          ),
+                        ),
+                        const _RowDivider(),
+                        _ActionListRow(
+                          icon: Icons.gpp_maybe_outlined,
+                          iconBg: const Color(0xFFFEF3C7),
+                          iconColor: const Color(0xFFD97706),
+                          title: 'Report Index Issue',
+                          subtitle:
+                              'Open a dispute if someone claimed your index',
+                          onTap: () {
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => S12DisputeClaimScreen(
+                                  api: widget.api,
+                                  indexNumber: widget.studentIndex,
+                                  email: email,
+                                  fullName: fullName,
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                      ],
+                    ),
+
+                    const SizedBox(height: 22),
+
+                    // Clean Soft Sign-Out Card Row
                     Material(
                       color: const Color(0xFFFFF1F2),
-                      borderRadius: BorderRadius.circular(24),
+                      borderRadius: BorderRadius.circular(20),
                       child: InkWell(
                         onTap: _logout,
-                        borderRadius: BorderRadius.circular(24),
+                        borderRadius: BorderRadius.circular(20),
                         child: Container(
                           height: 54,
                           alignment: Alignment.center,
@@ -968,12 +1012,12 @@ class _S11ProfileScreenState extends State<S11ProfileScreen> {
   }
 }
 
-class _ProfileCircleBtn extends StatelessWidget {
+class _CircleNavBtn extends StatelessWidget {
   final IconData icon;
   final double iconSize;
   final VoidCallback onTap;
 
-  const _ProfileCircleBtn({
+  const _CircleNavBtn({
     required this.icon,
     required this.iconSize,
     required this.onTap,
@@ -1003,99 +1047,124 @@ class _ProfileCircleBtn extends StatelessWidget {
   }
 }
 
-class _HeroStatCol extends StatelessWidget {
-  final String label;
+class _QuickStatCard extends StatelessWidget {
+  final IconData icon;
+  final Color iconBg;
+  final Color iconColor;
   final String value;
-  final Color? accent;
-  final VoidCallback? onTap;
+  final String label;
+  final VoidCallback onTap;
 
-  const _HeroStatCol({
-    required this.label,
+  const _QuickStatCard({
+    required this.icon,
+    required this.iconBg,
+    required this.iconColor,
     required this.value,
-    this.accent,
-    this.onTap,
+    required this.label,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
-    final content = Column(
-      children: [
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: accent ?? Colors.white,
-            fontSize: 16.5,
-            fontWeight: FontWeight.w800,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          label,
-          style: TextStyle(
-            color: Colors.white.withValues(alpha: 0.72),
-            fontSize: 11,
-            fontWeight: FontWeight.w600,
-          ),
-        ),
-      ],
-    );
-
-    if (onTap == null) return Expanded(child: content);
-    return Expanded(
-      child: GestureDetector(
+    return Material(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(22),
+      child: InkWell(
         onTap: onTap,
-        behavior: HitTestBehavior.opaque,
-        child: content,
+        borderRadius: BorderRadius.circular(22),
+        child: Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(22),
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0B0F172A),
+                blurRadius: 18,
+                offset: Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(13),
+                ),
+                child: Icon(icon, color: iconColor, size: 20),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      value,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 19,
+                        fontWeight: FontWeight.w800,
+                        color: kAppDeepNavy,
+                      ),
+                    ),
+                    Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: kAppTextMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
-class _HeroStatDivider extends StatelessWidget {
+class _SectionLabel extends StatelessWidget {
+  final String text;
+
+  const _SectionLabel(this.text);
+
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: 1,
-      height: 26,
-      color: Colors.white.withValues(alpha: 0.14),
+    return Padding(
+      padding: const EdgeInsets.only(left: 4),
+      child: Text(
+        text,
+        style: const TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w800,
+          letterSpacing: 0.7,
+          color: kAppTextMuted,
+        ),
+      ),
     );
   }
 }
 
-class _ProfileActionCard extends StatelessWidget {
-  final IconData icon;
-  final Color iconBg;
-  final Color iconColor;
-  final String title;
-  final String subtitle;
-  final String statusLabel;
-  final Color statusBg;
-  final Color statusFg;
-  final String actionLabel;
-  final VoidCallback onAction;
+class _GroupedSurface extends StatelessWidget {
+  final List<Widget> children;
 
-  const _ProfileActionCard({
-    required this.icon,
-    required this.iconBg,
-    required this.iconColor,
-    required this.title,
-    required this.subtitle,
-    required this.statusLabel,
-    required this.statusBg,
-    required this.statusFg,
-    required this.actionLabel,
-    required this.onAction,
-  });
+  const _GroupedSurface({required this.children});
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(18),
+      clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(22),
         boxShadow: const [
           BoxShadow(
             color: Color(0x0B0F172A),
@@ -1104,98 +1173,80 @@ class _ProfileActionCard extends StatelessWidget {
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(children: children),
+    );
+  }
+}
+
+class _RowDivider extends StatelessWidget {
+  const _RowDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    return const Divider(
+      height: 1,
+      indent: 68,
+      endIndent: 16,
+      color: Color(0xFFF1F5F9),
+    );
+  }
+}
+
+class _DetailTile extends StatelessWidget {
+  final IconData icon;
+  final Color iconBg;
+  final Color iconColor;
+  final String label;
+  final String value;
+
+  const _DetailTile({
+    required this.icon,
+    required this.iconBg,
+    required this.iconColor,
+    required this.label,
+    required this.value,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
+      child: Row(
         children: [
-          Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: iconBg,
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Icon(icon, color: iconColor, size: 20),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  title,
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(
+              color: iconBg,
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: iconColor, size: 19),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
                   style: const TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: kAppTextMuted,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  value,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14,
                     fontWeight: FontWeight.w700,
-                    fontSize: 15,
                     color: kAppDeepNavy,
                   ),
                 ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusBg,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Text(
-                  statusLabel,
-                  style: TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w700,
-                    color: statusFg,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(
-            subtitle,
-            style: const TextStyle(
-              fontSize: 12.5,
-              color: kAppTextMuted,
-              height: 1.45,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: Material(
-              color: const Color(0xFFEEF2FF),
-              borderRadius: BorderRadius.circular(14),
-              child: InkWell(
-                onTap: onAction,
-                borderRadius: BorderRadius.circular(14),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 13,
-                    vertical: 9,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          actionLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: kAppRoyalBlue,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 5),
-                      const Icon(
-                        Icons.arrow_forward_rounded,
-                        size: 14,
-                        color: kAppRoyalBlue,
-                      ),
-                    ],
-                  ),
-                ),
-              ),
+              ],
             ),
           ),
         ],
@@ -1204,20 +1255,26 @@ class _ProfileActionCard extends StatelessWidget {
   }
 }
 
-class _SupportNavRow extends StatelessWidget {
+class _ActionListRow extends StatelessWidget {
   final IconData icon;
   final Color iconBg;
   final Color iconColor;
   final String title;
   final String subtitle;
+  final String? badgeLabel;
+  final Color? badgeBg;
+  final Color? badgeFg;
   final VoidCallback onTap;
 
-  const _SupportNavRow({
+  const _ActionListRow({
     required this.icon,
     required this.iconBg,
     required this.iconColor,
     required this.title,
     required this.subtitle,
+    this.badgeLabel,
+    this.badgeBg,
+    this.badgeFg,
     required this.onTap,
   });
 
@@ -1228,17 +1285,17 @@ class _SupportNavRow extends StatelessWidget {
       child: InkWell(
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
           child: Row(
             children: [
               Container(
-                width: 42,
-                height: 42,
+                width: 40,
+                height: 40,
                 decoration: BoxDecoration(
                   color: iconBg,
-                  borderRadius: BorderRadius.circular(14),
+                  borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(icon, color: iconColor, size: 20),
+                child: Icon(icon, color: iconColor, size: 19),
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -1247,15 +1304,19 @@ class _SupportNavRow extends StatelessWidget {
                   children: [
                     Text(
                       title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
-                        fontWeight: FontWeight.w700,
                         fontSize: 14.5,
+                        fontWeight: FontWeight.w700,
                         color: kAppDeepNavy,
                       ),
                     ),
                     const SizedBox(height: 2),
                     Text(
                       subtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontSize: 12,
                         color: kAppTextMuted,
@@ -1264,6 +1325,28 @@ class _SupportNavRow extends StatelessWidget {
                   ],
                 ),
               ),
+              if (badgeLabel != null) ...[
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 9,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: badgeBg ?? const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Text(
+                    badgeLabel!,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: badgeFg ?? kAppRoyalBlue,
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 4),
               const Icon(
                 Icons.chevron_right_rounded,
                 size: 20,

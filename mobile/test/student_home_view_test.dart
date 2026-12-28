@@ -475,6 +475,17 @@ void main() {
     expect(find.text('Semester 1 · 2026/2027'), findsOneWidget);
     expect(find.text('ama.boateng@university.edu'), findsOneWidget);
     expect(find.text('+233241234567'), findsOneWidget);
+    expect(find.text('Enrolled Courses'), findsOneWidget);
+    expect(find.text('Attendance Rate'), findsOneWidget);
+
+    await tester.scrollUntilVisible(
+      find.text('Registration Portrait'),
+      300,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(find.text('Registration Portrait'));
+    await tester.pumpAndSettle();
+    expect(find.text('Request photo re-capture'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }
