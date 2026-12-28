@@ -2,9 +2,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/student_models.dart';
 import '../services/api_service.dart';
+import '../services/app_update_service.dart';
 import '../theme/app_design.dart';
 import '../widgets/error_result.dart';
 import '../widgets/floating_pill_nav.dart';
+import '../widgets/in_app_update_dialog.dart';
 import '../widgets/rollcall_page_loader.dart';
 import 's5_photo_request_screen.dart';
 import 's6_join_session_screen.dart';
@@ -52,15 +54,22 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
   StreamSubscription<dynamic>? _pushSubscription;
   StreamSubscription<Map<String, dynamic>>? _wsSubscription;
   DateTime _now = DateTime.now();
+  int? _promptedUpdateBuild;
+  bool _checkingForUpdate = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadData();
+    unawaited(_checkForAppUpdate());
     widget.api.ensureRealtimeConnected();
     _wsSubscription = widget.api.realtimeEvents.listen((event) {
       if (!mounted) return;
+      if (event['event'] == 'app_update_available') {
+        unawaited(_checkForAppUpdate(forceShowModal: true));
+        return;
+      }
       if (event['event'] != 'connected') {
         _loadData(showLoading: false);
       }
@@ -99,6 +108,23 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _loadData(showLoading: false);
+      unawaited(_checkForAppUpdate());
+    }
+  }
+
+  Future<void> _checkForAppUpdate({bool forceShowModal = false}) async {
+    if (_checkingForUpdate) return;
+    _checkingForUpdate = true;
+    try {
+      final release = await AppUpdateService.checkForAvailableUpdate(widget.api);
+      if (!mounted || release == null) return;
+      if (!forceShowModal && _promptedUpdateBuild == release.buildNumber) {
+        return;
+      }
+      _promptedUpdateBuild = release.buildNumber;
+      await showInAppUpdateDialog(context, release: release);
+    } finally {
+      _checkingForUpdate = false;
     }
   }
 

@@ -9,6 +9,7 @@ import apiRouter from "./artifacts/api-server/src/routes/index.js";
 import { resolveRequestSession } from "./artifacts/api-server/src/lib/authUtils.js";
 import { attachStudentRealtimeSocketServer } from "./artifacts/api-server/src/lib/studentRealtimeSocket.js";
 import { initializeAdminSettings } from "./artifacts/api-server/src/lib/adminSettings.js";
+import { initializeStudentAppRelease } from "./artifacts/api-server/src/lib/studentAppRelease.js";
 import { initializeApprovalQueues } from "./artifacts/api-server/src/lib/approvalQueues.js";
 import { initializeAuthSessions } from "./artifacts/api-server/src/lib/authSessions.js";
 import { initializeLecturerAccounts } from "./artifacts/api-server/src/lib/lecturerAccounts.js";
@@ -95,6 +96,7 @@ async function startServer() {
   await initializeLecturerAccounts();
   await initializeReferenceCatalog();
   await initializeAdminSettings();
+  await initializeStudentAppRelease();
   await initializeApprovalQueues();
   await initializeAuthSessions();
 

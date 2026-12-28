@@ -42,6 +42,7 @@ import {
   studentSessionsTable,
 } from "@workspace/db";
 import { logger } from "../../lib/logger";
+import { getStudentAppReleaseInfo } from "../../lib/studentAppRelease";
 import { BIOMETRIC_CONSENT_POLICY_VERSION } from "../../lib/biometricConsent";
 import {
   assertBiometricEncryptionConfigured,
@@ -674,6 +675,10 @@ async function synchronizeStudentRosterLinks(studentId: string): Promise<void> {
     }
   });
 }
+
+router.get("/v1/app/version", (_req, res): void => {
+  res.json(getStudentAppReleaseInfo());
+});
 
 // ---------------------------------------------------------------------------
 // S1: Student Login

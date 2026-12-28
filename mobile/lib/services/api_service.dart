@@ -1051,6 +1051,20 @@ class ApiService {
     }
     return data;
   }
+
+  Future<Map<String, dynamic>> getLatestAppVersion() async {
+    final res = await http
+        .get(
+          Uri.parse('$baseUrl/v1/app/version'),
+          headers: _headers,
+        )
+        .timeout(const Duration(seconds: 8));
+    final data = jsonDecode(res.body);
+    if (res.statusCode >= 400) {
+      throw Exception(data['error'] ?? 'Could not check for updates.');
+    }
+    return Map<String, dynamic>.from(data as Map);
+  }
 }
 
 class ApiActionException implements Exception {

@@ -32,6 +32,10 @@ import {
 import { persistAdminPolicyState } from "../../lib/approvalQueues";
 import { UpdateAdminSettingsBodySchema as UpdateSettingsBody } from "../../lib/adminSettingsSchema";
 import {
+  getStudentAppReleaseInfo,
+  publishStudentAppRelease,
+} from "../../lib/studentAppRelease";
+import {
   getAdminDepartmentScope,
   requireAdmin,
   revokeAllUserSessions,
@@ -1617,6 +1621,32 @@ router.get("/admin/integrity", async (req, res): Promise<void> => {
 });
 
 // ---------- 6. SETTINGS, POLICY, DATA REQUESTS & ANNOUNCEMENTS ----------
+router.get("/admin/app-release", (_req, res): void => {
+  res.json(getStudentAppReleaseInfo());
+});
+
+const PublishAppReleaseBody = z.object({
+  version: z.string().trim().min(1).max(32),
+  buildNumber: z.number().int().min(1).max(999999),
+  downloadUrl: z.string().trim().url().max(500).optional(),
+  releaseNotes: z.string().trim().min(1).max(1000).optional(),
+  mandatory: z.boolean().optional(),
+});
+
+router.post("/admin/app-release", async (req, res): Promise<void> => {
+  if (req.authSession?.role !== "super_admin") {
+    res.status(403).json({ error: "Only super administrators can publish mobile releases." });
+    return;
+  }
+  const parsed = PublishAppReleaseBody.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message ?? "Invalid release payload." });
+    return;
+  }
+  const release = await publishStudentAppRelease(parsed.data);
+  res.json(release);
+});
+
 router.get("/admin/settings", (_req, res): void => {
   res.json(memoryStore.adminSettings);
 });
