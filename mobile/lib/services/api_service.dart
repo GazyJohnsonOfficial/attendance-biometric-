@@ -15,6 +15,8 @@ class ApiService {
   static const _secureStorage = FlutterSecureStorage();
   static const _sessionTokenKey = 'rollcallgo.student.session_token';
   static const _sessionUserKey = 'rollcallgo.student.session_user';
+  static const _biometricIndexKey = 'rollcallgo.student.biometric_index';
+  static const _biometricPasswordKey = 'rollcallgo.student.biometric_password';
   static const _configuredBaseUrl =
       String.fromEnvironment('API_BASE_URL', defaultValue: '');
   static const _productionBaseUrl =
@@ -507,12 +509,45 @@ class ApiService {
     );
     if (rememberMe) {
       await _persistSession();
+      if (!kIsWeb) {
+        try {
+          await _secureStorage.write(
+              key: _biometricIndexKey, value: currentUser!.indexNumber);
+          await _secureStorage.write(
+              key: _biometricPasswordKey, value: password);
+        } catch (_) {}
+      }
     } else {
       await _clearPersistedSession();
+      if (!kIsWeb) {
+        try {
+          await _secureStorage.delete(key: _biometricIndexKey);
+          await _secureStorage.delete(key: _biometricPasswordKey);
+        } catch (_) {}
+      }
     }
     await _configurePushNotifications();
     return currentUser!;
   }
+
+  Future<({String indexNumber, String password})?>
+      getSavedBiometricCredentials() async {
+    if (kIsWeb) return null;
+    try {
+      final index = await _secureStorage.read(key: _biometricIndexKey);
+      final password = await _secureStorage.read(key: _biometricPasswordKey);
+      if (index != null &&
+          index.trim().isNotEmpty &&
+          password != null &&
+          password.isNotEmpty) {
+        return (indexNumber: index.trim(), password: password);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  Future<bool> hasSavedBiometricCredentials() async =>
+      (await getSavedBiometricCredentials()) != null;
 
   Future<String> saveStudentPhone({required String phone}) async {
     final res = await http.put(

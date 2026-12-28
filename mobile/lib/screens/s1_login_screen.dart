@@ -29,6 +29,7 @@ class _S1LoginScreenState extends State<S1LoginScreen>
   bool _isLoading = false;
   final LocalAuthentication _localAuth = LocalAuthentication();
   bool _canCheckBiometrics = false;
+  bool _hasSavedCredentials = false;
 
   late final AnimationController _animController;
   late final Animation<double> _fadeIn;
@@ -58,20 +59,39 @@ class _S1LoginScreenState extends State<S1LoginScreen>
     try {
       final canCheck = await _localAuth.canCheckBiometrics;
       final isDeviceSupported = await _localAuth.isDeviceSupported();
+      final hasCreds = await widget.api.hasSavedBiometricCredentials();
       if (mounted) {
-        setState(() => _canCheckBiometrics = canCheck || isDeviceSupported);
+        setState(() {
+          _canCheckBiometrics = canCheck || isDeviceSupported;
+          _hasSavedCredentials = hasCreds;
+        });
       }
     } catch (_) {}
   }
 
   Future<void> _authenticateBiometrics() async {
     try {
+      final creds = await widget.api.getSavedBiometricCredentials();
+      if (creds == null) {
+        if (!mounted) return;
+        showAppToast(
+          context,
+          type: AppPopupType.info,
+          title: 'Set Up Biometric Unlock',
+          message:
+              'Sign in once with "Remember me" checked so your phone can unlock automatically with your fingerprint or Face ID next time.',
+        );
+        return;
+      }
       final authenticated = await _localAuth.authenticate(
         localizedReason: 'Verify device biometric or PIN to sign in',
         options:
             const AuthenticationOptions(stickyAuth: true, biometricOnly: false),
       );
       if (authenticated && mounted) {
+        _indexController.text = creds.indexNumber;
+        _passwordController.text = creds.password;
+        _rememberMe = true;
         _login();
       }
     } catch (e) {
@@ -329,9 +349,11 @@ class _S1LoginScreenState extends State<S1LoginScreen>
                   onPressed: _isLoading ? null : _authenticateBiometrics,
                   icon: const Icon(Icons.fingerprint_rounded,
                       size: 20, color: kAppDeepNavy),
-                  label: const Text(
-                    'Unlock with Device Biometrics',
-                    style: TextStyle(
+                  label: Text(
+                    _hasSavedCredentials
+                        ? 'Unlock with Device Biometrics'
+                        : 'Biometric Unlock (Sign in once first)',
+                    style: const TextStyle(
                       color: kAppDeepNavy,
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
