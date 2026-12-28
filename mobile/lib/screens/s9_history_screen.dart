@@ -216,6 +216,16 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
     return '$hour:$minute ${local.hour < 12 ? 'AM' : 'PM'}';
   }
 
+  String _formatSemesterTitle(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return '';
+    return trimmed
+        .split(' ')
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1))
+        .join(' ');
+  }
+
   void _toggleStatusFilter(String key) {
     setState(() {
       _statusFilter = _statusFilter == key ? 'all' : key;
@@ -237,218 +247,355 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
     final meetsMinimum = _totalSessions == 0 || _percentage >= _threshold;
     final courseSummaries = _courseSummaries;
     final filteredRecords = _filteredRecords;
+    final semesterFormatted = _formatSemesterTitle(_currentSemester);
     final termParts = [
-      if (_currentSemester.trim().isNotEmpty) _currentSemester.trim(),
+      if (semesterFormatted.isNotEmpty) semesterFormatted,
       if (_currentAcademicYear.trim().isNotEmpty) _currentAcademicYear.trim(),
     ];
+    final termLabel =
+        termParts.isNotEmpty ? termParts.join(' · ') : 'Current Semester';
     final hasActiveFilters =
         _statusFilter != 'all' || _selectedCourseCode != null;
 
     return Scaffold(
-      backgroundColor: kAppBg,
+      backgroundColor: const Color(0xFFF4F6FB),
       extendBody: true,
       body: SafeArea(
         bottom: false,
-        child: _isLoading
-            ? const Center(
-                child: CircularProgressIndicator(color: kAppRoyalBlue),
-              )
-            : _loadError != null
-                ? Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: AppErrorState(
-                        title: 'Attendance history could not load',
-                        message: _loadError!,
-                        actionLabel: 'Try Again',
-                        onAction: () => _loadHistory(),
+        child: Column(
+          children: [
+            // Pinned Header Bar (never scrolls under status bar)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 12, 20, 10),
+              child: Row(
+                children: [
+                  _HistoryCircleBtn(
+                    icon: Icons.chevron_left_rounded,
+                    iconSize: 24,
+                    onTap: () => widget.onTabChanged(0),
+                  ),
+                  const Expanded(
+                    child: Text(
+                      'Attendance History',
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 17.5,
+                        color: kAppDeepNavy,
+                        letterSpacing: -0.3,
                       ),
                     ),
-                  )
-                : RefreshIndicator(
-                    color: kAppRoyalBlue,
-                    onRefresh: _loadHistory,
-                    child: ListView(
-                      physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(20, 12, 20, 118),
-                      children: [
-                        // Top Bar
-                        Row(
-                          children: [
-                            _HistoryCircleBtn(
-                              icon: Icons.chevron_left_rounded,
-                              iconSize: 26,
-                              onTap: () => widget.onTabChanged(0),
-                            ),
-                            const Expanded(
-                              child: Text(
-                                'Attendance History',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  fontWeight: FontWeight.w800,
-                                  fontSize: 18,
-                                  color: kAppDeepNavy,
-                                  letterSpacing: -0.3,
-                                ),
-                              ),
-                            ),
-                            _HistoryCircleBtn(
-                              icon: Icons.refresh_rounded,
-                              iconSize: 20,
-                              onTap: _loadHistory,
-                            ),
-                          ],
-                        ),
+                  ),
+                  _HistoryCircleBtn(
+                    icon: Icons.refresh_rounded,
+                    iconSize: 20,
+                    onTap: _loadHistory,
+                  ),
+                ],
+              ),
+            ),
 
-                        const SizedBox(height: 18),
-
-                        // Hero Standing Card with Threshold Progress
-                        Container(
-                          clipBehavior: Clip.antiAlias,
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                Color(0xFF060E36),
-                                kAppDeepNavy,
-                                Color(0xFF1E3A8A),
-                              ],
-                            ),
-                            borderRadius: BorderRadius.circular(28),
-                            boxShadow: [
-                              BoxShadow(
-                                color: kAppDeepNavy.withValues(alpha: 0.24),
-                                blurRadius: 26,
-                                offset: const Offset(0, 12),
-                              ),
-                            ],
-                          ),
+            Expanded(
+              child: _isLoading
+                  ? const Center(
+                      child: CircularProgressIndicator(color: kAppRoyalBlue),
+                    )
+                  : _loadError != null
+                      ? Center(
                           child: Padding(
                             padding: const EdgeInsets.all(20),
-                            child: Column(
-                              children: [
-                                Row(
+                            child: AppErrorState(
+                              title: 'Attendance history could not load',
+                              message: _loadError!,
+                              actionLabel: 'Try Again',
+                              onAction: () => _loadHistory(),
+                            ),
+                          ),
+                        )
+                      : RefreshIndicator(
+                          color: kAppRoyalBlue,
+                          onRefresh: _loadHistory,
+                          child: ListView(
+                            physics: const AlwaysScrollableScrollPhysics(),
+                            padding: const EdgeInsets.fromLTRB(20, 6, 20, 120),
+                            children: [
+                              // Borderless Deep Navy Hero Summary Card
+                              Container(
+                                clipBehavior: Clip.antiAlias,
+                                decoration: BoxDecoration(
+                                  gradient: const LinearGradient(
+                                    begin: Alignment.topLeft,
+                                    end: Alignment.bottomRight,
+                                    colors: [
+                                      Color(0xFF0A1445),
+                                      kAppDeepNavy,
+                                      Color(0xFF1D3B8B),
+                                    ],
+                                  ),
+                                  borderRadius: BorderRadius.circular(28),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color:
+                                          kAppDeepNavy.withValues(alpha: 0.22),
+                                      blurRadius: 28,
+                                      offset: const Offset(0, 14),
+                                    ),
+                                  ],
+                                ),
+                                child: Stack(
                                   children: [
-                                    if (termParts.isNotEmpty)
-                                      Flexible(
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 10,
-                                            vertical: 5,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: Colors.white
-                                                .withValues(alpha: 0.12),
-                                            borderRadius:
-                                                BorderRadius.circular(16),
-                                          ),
-                                          child: Row(
-                                            mainAxisSize: MainAxisSize.min,
+                                    Positioned(
+                                      top: -40,
+                                      right: -28,
+                                      child: Container(
+                                        width: 140,
+                                        height: 140,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: Colors.white
+                                              .withValues(alpha: 0.06),
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      bottom: -50,
+                                      left: -25,
+                                      child: Container(
+                                        width: 120,
+                                        height: 120,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: kAppRollcallOrange
+                                              .withValues(alpha: 0.08),
+                                        ),
+                                      ),
+                                    ),
+                                    Padding(
+                                      padding: const EdgeInsets.all(22),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
                                             children: [
-                                              const Icon(
-                                                Icons.calendar_today_rounded,
-                                                size: 11,
-                                                color: kAppRollcallOrange,
+                                              Expanded(
+                                                child: Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                    horizontal: 12,
+                                                    vertical: 6,
+                                                  ),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.white
+                                                        .withValues(
+                                                            alpha: 0.13),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            20),
+                                                  ),
+                                                  child: Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      Container(
+                                                        width: 6,
+                                                        height: 6,
+                                                        decoration:
+                                                            const BoxDecoration(
+                                                          color:
+                                                              kAppRollcallOrange,
+                                                          shape:
+                                                              BoxShape.circle,
+                                                        ),
+                                                      ),
+                                                      const SizedBox(width: 7),
+                                                      Flexible(
+                                                        child: Text(
+                                                          termLabel,
+                                                          maxLines: 1,
+                                                          overflow: TextOverflow
+                                                              .ellipsis,
+                                                          style:
+                                                              const TextStyle(
+                                                            color: Colors.white,
+                                                            fontSize: 11.5,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                ),
                                               ),
-                                              const SizedBox(width: 6),
-                                              Flexible(
+                                              const SizedBox(width: 8),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 11,
+                                                  vertical: 6,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: meetsMinimum
+                                                      ? kAppRollcallOrange
+                                                          .withValues(
+                                                              alpha: 0.22)
+                                                      : const Color(0xFFEF4444)
+                                                          .withValues(
+                                                              alpha: 0.25),
+                                                  borderRadius:
+                                                      BorderRadius.circular(20),
+                                                ),
                                                 child: Text(
-                                                  termParts.join(' · '),
-                                                  maxLines: 1,
-                                                  overflow:
-                                                      TextOverflow.ellipsis,
-                                                  style: const TextStyle(
-                                                    color: Colors.white,
-                                                    fontSize: 11.5,
-                                                    fontWeight: FontWeight.w600,
+                                                  _totalSessions == 0
+                                                      ? 'Min $_threshold%'
+                                                      : meetsMinimum
+                                                          ? 'Eligible ≥$_threshold%'
+                                                          : 'Below $_threshold%',
+                                                  style: TextStyle(
+                                                    color: meetsMinimum
+                                                        ? const Color(
+                                                            0xFFFDE68A)
+                                                        : const Color(
+                                                            0xFFFCA5A5),
+                                                    fontSize: 11,
+                                                    fontWeight: FontWeight.w700,
                                                   ),
                                                 ),
                                               ),
                                             ],
                                           ),
-                                        ),
-                                      )
-                                    else
-                                      const SizedBox.shrink(),
-                                    const Spacer(),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 10,
-                                        vertical: 5,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: meetsMinimum
-                                            ? kAppRollcallOrange
-                                                .withValues(alpha: 0.20)
-                                            : const Color(0xFFEF4444)
-                                                .withValues(alpha: 0.22),
-                                        borderRadius: BorderRadius.circular(16),
-                                      ),
-                                      child: Text(
-                                        _totalSessions == 0
-                                            ? 'Min $_threshold%'
-                                            : meetsMinimum
-                                                ? 'Eligible (≥$_threshold%)'
-                                                : 'Below $_threshold%',
-                                        style: TextStyle(
-                                          color: meetsMinimum
-                                              ? kAppRollcallOrange
-                                              : const Color(0xFFFCA5A5),
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.w700,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 18),
-                                Row(
-                                  children: [
-                                    SizedBox(
-                                      width: 96,
-                                      height: 96,
-                                      child: Stack(
-                                        alignment: Alignment.center,
-                                        children: [
-                                          SizedBox(
-                                            width: 92,
-                                            height: 92,
-                                            child: CircularProgressIndicator(
-                                              value: (_percentage / 100)
-                                                  .clamp(0.0, 1.0),
-                                              strokeWidth: 8.5,
-                                              backgroundColor: Colors.white
-                                                  .withValues(alpha: 0.14),
-                                              valueColor:
-                                                  AlwaysStoppedAnimation<Color>(
-                                                meetsMinimum
-                                                    ? kAppRollcallOrange
-                                                    : const Color(0xFFF87171),
-                                              ),
-                                              strokeCap: StrokeCap.round,
-                                            ),
-                                          ),
-                                          Column(
-                                            mainAxisSize: MainAxisSize.min,
+                                          const SizedBox(height: 20),
+                                          Row(
                                             children: [
-                                              Text(
-                                                '$_percentage%',
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 22,
-                                                  fontWeight: FontWeight.w800,
-                                                  height: 1.0,
+                                              SizedBox(
+                                                width: 92,
+                                                height: 92,
+                                                child: Stack(
+                                                  alignment: Alignment.center,
+                                                  children: [
+                                                    SizedBox(
+                                                      width: 88,
+                                                      height: 88,
+                                                      child:
+                                                          CircularProgressIndicator(
+                                                        value:
+                                                            (_percentage / 100)
+                                                                .clamp(
+                                                                    0.0, 1.0),
+                                                        strokeWidth: 8,
+                                                        backgroundColor: Colors
+                                                            .white
+                                                            .withValues(
+                                                                alpha: 0.14),
+                                                        valueColor:
+                                                            AlwaysStoppedAnimation<
+                                                                Color>(
+                                                          meetsMinimum
+                                                              ? kAppRollcallOrange
+                                                              : const Color(
+                                                                  0xFFF87171),
+                                                        ),
+                                                        strokeCap:
+                                                            StrokeCap.round,
+                                                      ),
+                                                    ),
+                                                    Column(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        Text(
+                                                          _totalSessions == 0
+                                                              ? '—'
+                                                              : '$_percentage%',
+                                                          style:
+                                                              const TextStyle(
+                                                            color: Colors.white,
+                                                            fontSize: 21,
+                                                            fontWeight:
+                                                                FontWeight.w800,
+                                                            height: 1.0,
+                                                          ),
+                                                        ),
+                                                        const SizedBox(
+                                                            height: 3),
+                                                        Text(
+                                                          _totalSessions == 0
+                                                              ? 'Ready'
+                                                              : 'Rate',
+                                                          style: TextStyle(
+                                                            color: Colors.white
+                                                                .withValues(
+                                                                    alpha:
+                                                                        0.68),
+                                                            fontSize: 10,
+                                                            fontWeight:
+                                                                FontWeight.w600,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ],
                                                 ),
                                               ),
-                                              const SizedBox(height: 3),
-                                              Text(
-                                                'Rate',
-                                                style: TextStyle(
-                                                  color: Colors.white
-                                                      .withValues(alpha: 0.65),
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w600,
+                                              const SizedBox(width: 18),
+                                              Expanded(
+                                                child: Column(
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment.start,
+                                                  children: [
+                                                    Text(
+                                                      _totalSessions == 0
+                                                          ? 'No classes held yet'
+                                                          : '$_attendedCount of $_totalSessions sessions',
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                        fontSize: 18.5,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        letterSpacing: -0.3,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 4),
+                                                    Text(
+                                                      'Index ${widget.studentIndex}',
+                                                      style: TextStyle(
+                                                        color: Colors.white
+                                                            .withValues(
+                                                                alpha: 0.74),
+                                                        fontSize: 12.5,
+                                                        fontWeight:
+                                                            FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(height: 14),
+                                                    _ThresholdProgressBar(
+                                                      percentage: _percentage,
+                                                      threshold: _threshold,
+                                                      barColor: meetsMinimum
+                                                          ? kAppRollcallOrange
+                                                          : const Color(
+                                                              0xFFF87171),
+                                                      trackColor: Colors.white
+                                                          .withValues(
+                                                              alpha: 0.16),
+                                                      markerColor: Colors.white,
+                                                    ),
+                                                    const SizedBox(height: 6),
+                                                    Text(
+                                                      'Exam eligibility minimum: $_threshold%',
+                                                      style: TextStyle(
+                                                        color: Colors.white
+                                                            .withValues(
+                                                                alpha: 0.70),
+                                                        fontSize: 10.5,
+                                                        fontWeight:
+                                                            FontWeight.w500,
+                                                      ),
+                                                    ),
+                                                  ],
                                                 ),
                                               ),
                                             ],
@@ -456,304 +603,312 @@ class _S9HistoryScreenState extends State<S9HistoryScreen>
                                         ],
                                       ),
                                     ),
-                                    const SizedBox(width: 18),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            '$_attendedCount of $_totalSessions sessions',
-                                            style: const TextStyle(
-                                              color: Colors.white,
-                                              fontSize: 19,
-                                              fontWeight: FontWeight.w800,
-                                              letterSpacing: -0.3,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            'Index ${widget.studentIndex}',
-                                            style: TextStyle(
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.72),
-                                              fontSize: 12.5,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 12),
-                                          _ThresholdProgressBar(
-                                            percentage: _percentage,
-                                            threshold: _threshold,
-                                            barColor: meetsMinimum
-                                                ? kAppRollcallOrange
-                                                : const Color(0xFFF87171),
-                                            trackColor: Colors.white
-                                                .withValues(alpha: 0.16),
-                                            markerColor: Colors.white,
-                                          ),
-                                          const SizedBox(height: 5),
-                                          Text(
-                                            'Exam eligibility threshold: $_threshold%',
-                                            style: TextStyle(
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.68),
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w500,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
                                   ],
                                 ),
-                              ],
-                            ),
-                          ),
-                        ),
-
-                        const SizedBox(height: 14),
-
-                        // Interactive Status Filter Row
-                        Row(
-                          children: [
-                            _StatusStatPill(
-                              label: 'Present',
-                              value: '$presentCount',
-                              color: const Color(0xFF059669),
-                              selected: _statusFilter == 'present',
-                              onTap: () => _toggleStatusFilter('present'),
-                            ),
-                            const SizedBox(width: 8),
-                            _StatusStatPill(
-                              label: 'Late',
-                              value: '$lateCount',
-                              color: kAppRollcallOrange,
-                              selected: _statusFilter == 'late',
-                              onTap: () => _toggleStatusFilter('late'),
-                            ),
-                            const SizedBox(width: 8),
-                            _StatusStatPill(
-                              label: 'Review',
-                              value: '$reviewCount',
-                              color: const Color(0xFF7C3AED),
-                              selected: _statusFilter == 'review',
-                              onTap: () => _toggleStatusFilter('review'),
-                            ),
-                            const SizedBox(width: 8),
-                            _StatusStatPill(
-                              label: 'Absent',
-                              value: '$absentCount',
-                              color: const Color(0xFFDC2626),
-                              selected: _statusFilter == 'absent',
-                              onTap: () => _toggleStatusFilter('absent'),
-                            ),
-                          ],
-                        ),
-
-                        if (courseSummaries.isNotEmpty) ...[
-                          const SizedBox(height: 22),
-                          Row(
-                            children: [
-                              const Text(
-                                'Attendance by Course',
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w800,
-                                  color: kAppDeepNavy,
-                                ),
                               ),
-                              const Spacer(),
-                              if (_selectedCourseCode != null)
-                                GestureDetector(
-                                  onTap: () => setState(
-                                    () => _selectedCourseCode = null,
-                                  ),
-                                  child: const Text(
-                                    'Show all',
-                                    style: TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w700,
-                                      color: kAppRoyalBlue,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
-                          const SizedBox(height: 10),
-                          for (final item in courseSummaries)
-                            _CourseBreakdownCard(
-                              summary: item,
-                              threshold: _threshold,
-                              selected:
-                                  _selectedCourseCode == item.courseCode,
-                              onTap: () => setState(() {
-                                _selectedCourseCode =
-                                    _selectedCourseCode == item.courseCode
-                                        ? null
-                                        : item.courseCode;
-                              }),
-                            ),
-                        ],
 
-                        const SizedBox(height: 20),
+                              const SizedBox(height: 16),
 
-                        // Section Title + Segmented Period Switcher
-                        const Text(
-                          'Session Records',
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w800,
-                            color: kAppDeepNavy,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        Container(
-                          padding: const EdgeInsets.all(4),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFFE2E8F0).withValues(alpha: 0.7),
-                            borderRadius: BorderRadius.circular(18),
-                          ),
-                          child: Row(
-                            children: [
-                              for (final period in const [
-                                'All time',
-                                'This month',
-                                'Last 30 days',
-                              ])
-                                Expanded(
-                                  child: GestureDetector(
-                                    onTap: () =>
-                                        setState(() => _recordPeriod = period),
-                                    child: AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 180),
-                                      padding: const EdgeInsets.symmetric(
-                                        vertical: 9,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: _recordPeriod == period
-                                            ? Colors.white
-                                            : Colors.transparent,
-                                        borderRadius: BorderRadius.circular(14),
-                                        boxShadow: _recordPeriod == period
-                                            ? kCardShadow
-                                            : null,
-                                      ),
+                              // Borderless Interactive Status Filter Row
+                              Row(
+                                children: [
+                                  _StatusStatPill(
+                                    label: 'Present',
+                                    value: '$presentCount',
+                                    color: const Color(0xFF059669),
+                                    bgTint: const Color(0xFFECFDF5),
+                                    selected: _statusFilter == 'present',
+                                    onTap: () => _toggleStatusFilter('present'),
+                                  ),
+                                  const SizedBox(width: 9),
+                                  _StatusStatPill(
+                                    label: 'Late',
+                                    value: '$lateCount',
+                                    color: const Color(0xFFD97706),
+                                    bgTint: const Color(0xFFFEF3C7),
+                                    selected: _statusFilter == 'late',
+                                    onTap: () => _toggleStatusFilter('late'),
+                                  ),
+                                  const SizedBox(width: 9),
+                                  _StatusStatPill(
+                                    label: 'Review',
+                                    value: '$reviewCount',
+                                    color: const Color(0xFF7C3AED),
+                                    bgTint: const Color(0xFFF3E8FF),
+                                    selected: _statusFilter == 'review',
+                                    onTap: () => _toggleStatusFilter('review'),
+                                  ),
+                                  const SizedBox(width: 9),
+                                  _StatusStatPill(
+                                    label: 'Absent',
+                                    value: '$absentCount',
+                                    color: const Color(0xFFDC2626),
+                                    bgTint: const Color(0xFFFEE2E2),
+                                    selected: _statusFilter == 'absent',
+                                    onTap: () => _toggleStatusFilter('absent'),
+                                  ),
+                                ],
+                              ),
+
+                              if (courseSummaries.isNotEmpty) ...[
+                                const SizedBox(height: 22),
+                                Row(
+                                  children: [
+                                    const Expanded(
                                       child: Text(
-                                        period == 'Last 30 days'
-                                            ? 'Last 30d'
-                                            : period,
-                                        textAlign: TextAlign.center,
+                                        'Attendance by Course',
                                         style: TextStyle(
-                                          fontSize: 12,
-                                          fontWeight: _recordPeriod == period
-                                              ? FontWeight.w700
-                                              : FontWeight.w600,
-                                          color: _recordPeriod == period
-                                              ? kAppDeepNavy
-                                              : kAppTextMuted,
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.w800,
+                                          color: kAppDeepNavy,
+                                          letterSpacing: -0.3,
                                         ),
                                       ),
                                     ),
-                                  ),
+                                    if (_selectedCourseCode != null)
+                                      GestureDetector(
+                                        onTap: () => setState(
+                                          () => _selectedCourseCode = null,
+                                        ),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 10,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFEEF2FF),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                          ),
+                                          child: const Text(
+                                            'Show all',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                              color: kAppRoyalBlue,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
+                                const SizedBox(height: 12),
+                                for (final item in courseSummaries)
+                                  _CourseBreakdownCard(
+                                    summary: item,
+                                    threshold: _threshold,
+                                    selected:
+                                        _selectedCourseCode == item.courseCode,
+                                    onTap: () => setState(() {
+                                      _selectedCourseCode =
+                                          _selectedCourseCode == item.courseCode
+                                              ? null
+                                              : item.courseCode;
+                                    }),
+                                  ),
+                              ],
+
+                              const SizedBox(height: 22),
+
+                              // Section Header + Count Badge
+                              Row(
+                                children: [
+                                  const Expanded(
+                                    child: Text(
+                                      'Session Records',
+                                      style: TextStyle(
+                                        fontSize: 17,
+                                        fontWeight: FontWeight.w800,
+                                        color: kAppDeepNavy,
+                                        letterSpacing: -0.3,
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 10,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.white,
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                    child: Text(
+                                      '${filteredRecords.length} ${filteredRecords.length == 1 ? 'entry' : 'entries'}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: kAppTextMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 12),
+
+                              // Soft Borderless Segmented Period Switcher
+                              Container(
+                                padding: const EdgeInsets.all(4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE9EDF5),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: Row(
+                                  children: [
+                                    for (final period in const [
+                                      'All time',
+                                      'This month',
+                                      'Last 30 days',
+                                    ])
+                                      Expanded(
+                                        child: GestureDetector(
+                                          onTap: () => setState(
+                                              () => _recordPeriod = period),
+                                          child: AnimatedContainer(
+                                            duration: const Duration(
+                                                milliseconds: 180),
+                                            padding: const EdgeInsets.symmetric(
+                                              vertical: 10,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: _recordPeriod == period
+                                                  ? Colors.white
+                                                  : Colors.transparent,
+                                              borderRadius:
+                                                  BorderRadius.circular(14),
+                                              boxShadow: _recordPeriod == period
+                                                  ? const [
+                                                      BoxShadow(
+                                                        color:
+                                                            Color(0x0D0F172A),
+                                                        blurRadius: 8,
+                                                        offset: Offset(0, 2),
+                                                      ),
+                                                    ]
+                                                  : null,
+                                            ),
+                                            child: Text(
+                                              period == 'Last 30 days'
+                                                  ? 'Last 30d'
+                                                  : period,
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight:
+                                                    _recordPeriod == period
+                                                        ? FontWeight.w700
+                                                        : FontWeight.w600,
+                                                color: _recordPeriod == period
+                                                    ? kAppDeepNavy
+                                                    : kAppTextMuted,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+
+                              if (hasActiveFilters) ...[
+                                const SizedBox(height: 10),
+                                Wrap(
+                                  spacing: 8,
+                                  runSpacing: 6,
+                                  children: [
+                                    if (_selectedCourseCode != null)
+                                      _ActiveFilterChip(
+                                        label: _selectedCourseCode!,
+                                        onClear: () => setState(
+                                          () => _selectedCourseCode = null,
+                                        ),
+                                      ),
+                                    if (_statusFilter != 'all')
+                                      _ActiveFilterChip(
+                                        label: 'Status: $_statusFilter',
+                                        onClear: () => setState(
+                                            () => _statusFilter = 'all'),
+                                      ),
+                                  ],
+                                ),
+                              ],
+
+                              const SizedBox(height: 14),
+
+                              if (filteredRecords.isEmpty)
+                                Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 24,
+                                    vertical: 34,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(24),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color(0x0B0F172A),
+                                        blurRadius: 20,
+                                        offset: Offset(0, 8),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Column(
+                                    children: [
+                                      Container(
+                                        width: 58,
+                                        height: 58,
+                                        decoration: const BoxDecoration(
+                                          color: Color(0xFFEEF2FF),
+                                          shape: BoxShape.circle,
+                                        ),
+                                        child: const Icon(
+                                          Icons.history_rounded,
+                                          size: 28,
+                                          color: kAppRoyalBlue,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 14),
+                                      const Text(
+                                        'No session records yet',
+                                        style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w800,
+                                          color: kAppDeepNavy,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 6),
+                                      Text(
+                                        hasActiveFilters ||
+                                                _recordPeriod != 'All time'
+                                            ? 'Try clearing active filters or switching back to All time.'
+                                            : 'Checked-in and finalized course sessions will appear on your timeline as classes run.',
+                                        textAlign: TextAlign.center,
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          color: kAppTextMuted,
+                                          height: 1.45,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                )
+                              else
+                                ...List.generate(filteredRecords.length, (i) {
+                                  final r = filteredRecords[i];
+                                  return _TimelineHistoryRow(
+                                    record: r,
+                                    dateLabel: _formatDate(r.date),
+                                    timeLabel:
+                                        _formatTime(r.markedAt ?? r.date),
+                                    isLast: i == filteredRecords.length - 1,
+                                  );
+                                }),
                             ],
                           ),
                         ),
-
-                        if (hasActiveFilters) ...[
-                          const SizedBox(height: 10),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 6,
-                            children: [
-                              if (_selectedCourseCode != null)
-                                _ActiveFilterChip(
-                                  label: _selectedCourseCode!,
-                                  onClear: () => setState(
-                                    () => _selectedCourseCode = null,
-                                  ),
-                                ),
-                              if (_statusFilter != 'all')
-                                _ActiveFilterChip(
-                                  label: 'Status: $_statusFilter',
-                                  onClear: () =>
-                                      setState(() => _statusFilter = 'all'),
-                                ),
-                            ],
-                          ),
-                        ],
-
-                        const SizedBox(height: 14),
-
-                        if (filteredRecords.isEmpty)
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 24,
-                              vertical: 34,
-                            ),
-                            decoration: BoxDecoration(
-                              color: Colors.white,
-                              borderRadius: BorderRadius.circular(24),
-                              border: Border.all(
-                                color: const Color(0xFFE2E8F0),
-                              ),
-                              boxShadow: kCardShadow,
-                            ),
-                            child: Column(
-                              children: [
-                                Container(
-                                  width: 58,
-                                  height: 58,
-                                  decoration: const BoxDecoration(
-                                    color: Color(0xFFEFF6FF),
-                                    shape: BoxShape.circle,
-                                  ),
-                                  child: const Icon(
-                                    Icons.history_rounded,
-                                    size: 28,
-                                    color: kAppRoyalBlue,
-                                  ),
-                                ),
-                                const SizedBox(height: 14),
-                                const Text(
-                                  'No session records found',
-                                  style: TextStyle(
-                                    fontSize: 15.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: kAppDeepNavy,
-                                  ),
-                                ),
-                                const SizedBox(height: 5),
-                                Text(
-                                  hasActiveFilters ||
-                                          _recordPeriod != 'All time'
-                                      ? 'Try clearing active filters or switching back to All time.'
-                                      : 'Checked-in and finalized course sessions will appear on your timeline here.',
-                                  textAlign: TextAlign.center,
-                                  style: const TextStyle(
-                                    fontSize: 12.5,
-                                    color: kAppTextMuted,
-                                    height: 1.45,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          )
-                        else
-                          ...List.generate(filteredRecords.length, (i) {
-                            final r = filteredRecords[i];
-                            return _TimelineHistoryRow(
-                              record: r,
-                              dateLabel: _formatDate(r.date),
-                              timeLabel: _formatTime(r.markedAt ?? r.date),
-                              isLast: i == filteredRecords.length - 1,
-                            );
-                          }),
-                      ],
-                    ),
-                  ),
+            ),
+          ],
+        ),
       ),
       bottomNavigationBar: FloatingPillNav(
         currentIndex: 3,
@@ -782,9 +937,15 @@ class _HistoryCircleBtn extends StatelessWidget {
         width: 44,
         height: 44,
         decoration: const BoxDecoration(
-          color: kAppCardWhite,
+          color: Colors.white,
           shape: BoxShape.circle,
-          boxShadow: kCardShadow,
+          boxShadow: [
+            BoxShadow(
+              color: Color(0x0C0F172A),
+              blurRadius: 14,
+              offset: Offset(0, 4),
+            ),
+          ],
         ),
         child: Icon(icon, size: iconSize, color: kAppDeepNavy),
       ),
@@ -859,6 +1020,7 @@ class _StatusStatPill extends StatelessWidget {
   final String label;
   final String value;
   final Color color;
+  final Color bgTint;
   final bool selected;
   final VoidCallback onTap;
 
@@ -866,6 +1028,7 @@ class _StatusStatPill extends StatelessWidget {
     required this.label,
     required this.value,
     required this.color,
+    required this.bgTint,
     required this.selected,
     required this.onTap,
   });
@@ -877,15 +1040,17 @@ class _StatusStatPill extends StatelessWidget {
         onTap: onTap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(vertical: 11, horizontal: 6),
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
           decoration: BoxDecoration(
-            color: selected ? color.withValues(alpha: 0.08) : Colors.white,
+            color: selected ? bgTint : Colors.white,
             borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: selected ? color : const Color(0xFFE2E8F0),
-              width: selected ? 1.5 : 1,
-            ),
-            boxShadow: kCardShadow,
+            boxShadow: const [
+              BoxShadow(
+                color: Color(0x0B0F172A),
+                blurRadius: 14,
+                offset: Offset(0, 5),
+              ),
+            ],
           ),
           child: Column(
             children: [
@@ -912,9 +1077,11 @@ class _StatusStatPill extends StatelessWidget {
                   ),
                 ],
               ),
-              const SizedBox(height: 2),
+              const SizedBox(height: 3),
               Text(
                 label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 11,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
@@ -950,16 +1117,18 @@ class _CourseBreakdownCard extends StatelessWidget {
       onTap: onTap,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 180),
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.all(15),
+        margin: const EdgeInsets.only(bottom: 12),
+        padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
-          color: selected ? const Color(0xFFEFF6FF) : Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: selected ? kAppRoyalBlue : const Color(0xFFE2E8F0),
-            width: selected ? 1.5 : 1,
-          ),
-          boxShadow: kCardShadow,
+          color: selected ? const Color(0xFFEEF2FF) : Colors.white,
+          borderRadius: BorderRadius.circular(22),
+          boxShadow: const [
+            BoxShadow(
+              color: Color(0x0B0F172A),
+              blurRadius: 18,
+              offset: Offset(0, 6),
+            ),
+          ],
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -968,12 +1137,12 @@ class _CourseBreakdownCard extends StatelessWidget {
               children: [
                 Container(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
+                    horizontal: 9,
                     vertical: 4,
                   ),
                   decoration: BoxDecoration(
-                    color: const Color(0xFFEFF6FF),
-                    borderRadius: BorderRadius.circular(8),
+                    color: selected ? Colors.white : const Color(0xFFEEF2FF),
+                    borderRadius: BorderRadius.circular(9),
                   ),
                   child: Text(
                     summary.courseCode,
@@ -984,7 +1153,7 @@ class _CourseBreakdownCard extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: 9),
                 Expanded(
                   child: Text(
                     summary.courseTitle.isNotEmpty
@@ -993,7 +1162,7 @@ class _CourseBreakdownCard extends StatelessWidget {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(
-                      fontSize: 14,
+                      fontSize: 14.5,
                       fontWeight: FontWeight.w700,
                       color: kAppDeepNavy,
                     ),
@@ -1010,15 +1179,15 @@ class _CourseBreakdownCard extends StatelessWidget {
                 ),
               ],
             ),
-            const SizedBox(height: 10),
+            const SizedBox(height: 11),
             _ThresholdProgressBar(
               percentage: summary.percentage,
               threshold: threshold,
               barColor: accent,
-              trackColor: const Color(0xFFE2E8F0),
+              trackColor: const Color(0xFFE9EDF5),
               markerColor: kAppDeepNavy.withValues(alpha: 0.45),
             ),
-            const SizedBox(height: 7),
+            const SizedBox(height: 8),
             Row(
               children: [
                 Expanded(
@@ -1064,11 +1233,10 @@ class _ActiveFilterChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
       decoration: BoxDecoration(
-        color: const Color(0xFFEFF6FF),
+        color: const Color(0xFFEEF2FF),
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFBFDBFE)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1139,7 +1307,7 @@ class _TimelineHistoryRow extends StatelessWidget {
       case 'excused':
         statusLabel = 'Excused';
         fgColor = kAppRoyalBlue;
-        bgColor = const Color(0xFFEFF6FF);
+        bgColor = const Color(0xFFEEF2FF);
         statusIcon = Icons.verified_user_rounded;
         break;
       default:
@@ -1159,19 +1327,27 @@ class _TimelineHistoryRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Timeline Rail
+          // Borderless Timeline Rail
           SizedBox(
             width: 24,
             child: Column(
               children: [
                 const SizedBox(height: 18),
                 Container(
-                  width: 12,
-                  height: 12,
+                  width: 14,
+                  height: 14,
+                  alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: bgColor,
                     shape: BoxShape.circle,
-                    border: Border.all(color: fgColor, width: 2.5),
+                  ),
+                  child: Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: fgColor,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
                 if (!isLast)
@@ -1189,12 +1365,17 @@ class _TimelineHistoryRow extends StatelessWidget {
           Expanded(
             child: Container(
               margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.all(15),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-                boxShadow: kCardShadow,
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x0B0F172A),
+                    blurRadius: 16,
+                    offset: Offset(0, 6),
+                  ),
+                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1207,7 +1388,7 @@ class _TimelineHistoryRow extends StatelessWidget {
                           vertical: 3,
                         ),
                         decoration: BoxDecoration(
-                          color: const Color(0xFFEFF6FF),
+                          color: const Color(0xFFEEF2FF),
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
