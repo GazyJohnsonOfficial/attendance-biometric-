@@ -159,12 +159,95 @@ const MAX_CHECKIN_FRAME_BASE64_LENGTH = 1_500_000;
 const FACE_MATCH_COSINE_THRESHOLD = Number.parseFloat(
   process.env.FACE_MATCH_COSINE_THRESHOLD ?? "0.45",
 );
+const FACE_MATCH_BORDERLINE_THRESHOLD = Number.parseFloat(
+  process.env.FACE_MATCH_BORDERLINE_THRESHOLD ?? "0.36",
+);
 const FACE_MATCH_COSINE_THRESHOLD_MIN = Number.parseFloat(
   process.env.FACE_MATCH_COSINE_THRESHOLD_MIN ?? "0.0",
 );
 const FACE_MATCH_COSINE_THRESHOLD_MAX = Number.parseFloat(
   process.env.FACE_MATCH_COSINE_THRESHOLD_MAX ?? "1.0",
 );
+const GEOFENCE_ACCURACY_ALLOWANCE_M = 30;
+
+function evaluateGeofenceProximity(params: {
+  sessionLat: string | null;
+  sessionLng: string | null;
+  locationSkipped: boolean;
+  radiusM: number;
+  venue: string;
+  latitude?: number | null;
+  longitude?: number | null;
+  accuracyM?: number | null;
+  mockLocation?: boolean;
+  requireCoordinates: boolean;
+}):
+  | { ok: true; distanceM: number | null }
+  | {
+      ok: false;
+      statusCode: 400 | 403;
+      code: string;
+      message: string;
+      retryable: boolean;
+    } {
+  if (params.locationSkipped || !params.sessionLat) {
+    return { ok: true, distanceM: null };
+  }
+  if (params.mockLocation) {
+    return {
+      ok: false,
+      statusCode: 403,
+      code: "MOCK_LOCATION_REJECTED",
+      message:
+        "Mock or spoofed GPS coordinates detected. Turn off location mocking and try again.",
+      retryable: false,
+    };
+  }
+  if (params.latitude == null || params.longitude == null) {
+    if (!params.requireCoordinates) {
+      return { ok: true, distanceM: null };
+    }
+    return {
+      ok: false,
+      statusCode: 400,
+      code: "LOCATION_REQUIRED",
+      message:
+        "Location permission is required to verify you are inside the classroom geofence.",
+      retryable: true,
+    };
+  }
+  const lat1 = Number(params.sessionLat);
+  const lng1 = Number(params.sessionLng ?? "0");
+  const dLat = (params.latitude - lat1) * (Math.PI / 180);
+  const dLng = (params.longitude - lng1) * (Math.PI / 180);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(lat1 * (Math.PI / 180)) *
+      Math.cos(params.latitude * (Math.PI / 180)) *
+      Math.sin(dLng / 2) ** 2;
+  const distanceM = Math.round(
+    6371e3 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)),
+  );
+  const jitterForgivenessM = Math.min(
+    Math.max(0, Math.round(params.accuracyM ?? 0)),
+    GEOFENCE_ACCURACY_ALLOWANCE_M,
+  );
+  const effectiveDistanceM = Math.max(0, distanceM - jitterForgivenessM);
+  if (effectiveDistanceM > params.radiusM) {
+    const accLabel =
+      params.accuracyM != null && params.accuracyM > 0
+        ? ` (±${Math.round(params.accuracyM)}m GPS accuracy)`
+        : "";
+    return {
+      ok: false,
+      statusCode: 403,
+      code: "GEOFENCE_OUTSIDE",
+      message: `You are ${distanceM}m${accLabel} from ${params.venue} (allowed radius: ${params.radiusM}m). Move inside the classroom or step near a window and retry GPS.`,
+      retryable: true,
+    };
+  }
+  return { ok: true, distanceM };
+}
 
 // Anti-spoof sensitivity: 'strict', 'moderate', 'lenient'
 const PAD_SENSITIVITY_MODE = (process.env.PAD_SENSITIVITY_MODE ?? "moderate") as
@@ -2192,6 +2275,10 @@ const CheckinStartBody = z.object({
   code: z.string().trim().min(3).max(64).optional(),
   qrPayload: z.string().trim().min(1).max(512).optional(),
   deviceId: z.string().trim().min(1).max(200).default("device_android_default"),
+  latitude: z.number().min(-90).max(90).optional().nullable(),
+  longitude: z.number().min(-180).max(180).optional().nullable(),
+  accuracy_m: z.number().nonnegative().optional().nullable(),
+  mock_location: z.boolean().optional().default(false),
 }).refine(
   (body) => Boolean(body.code) !== Boolean(body.qrPayload),
   "Provide either a session code or a student-app QR payload.",
@@ -2251,6 +2338,10 @@ router.post("/v1/checkin/start", async (req, res): Promise<void> => {
       codeMode: attendanceSessionsTable.codeMode,
       venue: attendanceSessionsTable.venue,
       endsAt: attendanceSessionsTable.endsAt,
+      radiusM: attendanceSessionsTable.radiusM,
+      locationLat: attendanceSessionsTable.locationLat,
+      locationLng: attendanceSessionsTable.locationLng,
+      locationSkipped: attendanceSessionsTable.locationSkipped,
     })
     .from(studentClassesTable)
     .innerJoin(
@@ -2298,11 +2389,34 @@ router.post("/v1/checkin/start", async (req, res): Promise<void> => {
     return;
   }
 
+  const preGeoCheck = evaluateGeofenceProximity({
+    sessionLat: matchedSession.locationLat,
+    sessionLng: matchedSession.locationLng,
+    locationSkipped: matchedSession.locationSkipped,
+    radiusM: matchedSession.radiusM,
+    venue: matchedSession.venue,
+    latitude: parsed.data.latitude,
+    longitude: parsed.data.longitude,
+    accuracyM: parsed.data.accuracy_m,
+    mockLocation: parsed.data.mock_location,
+    requireCoordinates: false,
+  });
+  if (!preGeoCheck.ok) {
+    res.status(preGeoCheck.statusCode).json({
+      error: {
+        code: preGeoCheck.code,
+        message: preGeoCheck.message,
+        retryable: preGeoCheck.retryable,
+      },
+    });
+    return;
+  }
+
   const challengeId = randomUUID();
   const nonce = randomUUID().replace(/-/g, "").slice(0, 16);
   const livenessPrompt =
     checkinLivenessPrompts[randomInt(0, checkinLivenessPrompts.length)];
-  const expiresAt = new Date(Date.now() + 90 * 1000);
+  const expiresAt = new Date(Date.now() + 180 * 1000);
 
   await db.insert(studentCheckinChallengesTable).values({
     id: challengeId,
@@ -2320,7 +2434,7 @@ router.post("/v1/checkin/start", async (req, res): Promise<void> => {
     challenge_id: challengeId,
     nonce,
     liveness_prompt: livenessPrompt,
-    expires_in: 90,
+    expires_in: 180,
     class: {
       course: matchedSession.courseCode,
       title: matchedSession.courseTitle,
@@ -2635,6 +2749,7 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
 
   let faceMatchOutcome:
     | "matched"
+    | "borderline"
     | "mismatch"
     | "no_template"
     | "unsupported_template"
@@ -2754,7 +2869,9 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
             faceMatchOutcome =
               faceResult.cosine_similarity >= FACE_MATCH_COSINE_THRESHOLD
                 ? "matched"
-                : "mismatch";
+                : faceResult.cosine_similarity >= FACE_MATCH_BORDERLINE_THRESHOLD
+                  ? "borderline"
+                  : "mismatch";
 
             // Log biometric metrics for fraud pattern monitoring
             logger.info(
@@ -2812,6 +2929,7 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
   if (padModelPrediction === "unavailable") flags.push("PAD_MODEL_UNAVAILABLE");
   if (!parsed.data.liveness_completed) flags.push("CLIENT_LIVENESS_REJECTED");
   if (faceMatchOutcome === "matched") flags.push("FACE_MATCH_PASSED");
+  if (faceMatchOutcome === "borderline") flags.push("FACE_APPEARANCE_SHIFT");
   if (faceMatchOutcome === "mismatch") flags.push("FACE_MATCH_MISMATCH");
   if (
     faceMatchOutcome === "no_template" ||
@@ -2964,53 +3082,29 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
     return;
   }
 
-  let distanceM: number | null = null;
-  if (!session.locationSkipped && session.locationLat) {
-    if (parsed.data.mock_location) {
-      res.status(403).json({
-        error: {
-          code: "MOCK_LOCATION_REJECTED",
-          message:
-            "Mock or spoofed GPS coordinates detected. Turn off location mocking and try again.",
-          retryable: false,
-        },
-      });
-      return;
-    }
-    if (parsed.data.latitude == null || parsed.data.longitude == null) {
-      res.status(400).json({
-        error: {
-          code: "LOCATION_REQUIRED",
-          message:
-            "Your GPS location is required to verify you are inside the classroom geofence.",
-          retryable: true,
-        },
-      });
-      return;
-    }
-    const lat1 = Number(session.locationLat);
-    const lng1 = Number(session.locationLng ?? "0");
-    const lat2 = parsed.data.latitude;
-    const lng2 = parsed.data.longitude;
-    const dLat = (lat2 - lat1) * (Math.PI / 180);
-    const dLng = (lng2 - lng1) * (Math.PI / 180);
-    const a =
-      Math.sin(dLat / 2) ** 2 +
-      Math.cos(lat1 * (Math.PI / 180)) *
-        Math.cos(lat2 * (Math.PI / 180)) *
-        Math.sin(dLng / 2) ** 2;
-    distanceM = Math.round(6371e3 * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)));
-    if (distanceM > session.radiusM) {
-      res.status(403).json({
-        error: {
-          code: "GEOFENCE_OUTSIDE",
-          message: `You are ${distanceM}m from ${session.venue} (allowed radius: ${session.radiusM}m). Move inside the classroom geofence to check in.`,
-          retryable: true,
-        },
-      });
-      return;
-    }
+  const submitGeoCheck = evaluateGeofenceProximity({
+    sessionLat: session.locationLat,
+    sessionLng: session.locationLng,
+    locationSkipped: session.locationSkipped,
+    radiusM: session.radiusM,
+    venue: session.venue,
+    latitude: parsed.data.latitude,
+    longitude: parsed.data.longitude,
+    accuracyM: parsed.data.accuracy_m,
+    mockLocation: parsed.data.mock_location,
+    requireCoordinates: true,
+  });
+  if (!submitGeoCheck.ok) {
+    res.status(submitGeoCheck.statusCode).json({
+      error: {
+        code: submitGeoCheck.code,
+        message: submitGeoCheck.message,
+        retryable: submitGeoCheck.retryable,
+      },
+    });
+    return;
   }
+  const distanceM = submitGeoCheck.distanceM;
 
   const incomingDeviceId = challenge.deviceId;
   const status = resolveStudentCheckinStatus(flags, isLate);
@@ -3363,41 +3457,28 @@ router.post("/v1/checkin/manual", async (req, res): Promise<void> => {
   }
 
   const flags: string[] = [];
-  let distanceM: number | null = null;
-  if (!matchedSession.locationSkipped && matchedSession.locationLat) {
-    if (parsed.data.latitude == null || parsed.data.longitude == null) {
-      res.status(400).json({
-        error: {
-          code: "LOCATION_REQUIRED",
-          message:
-            "Location permission is required to verify you are inside the classroom geofence.",
-        },
-      });
-      return;
-    }
-    const lat1 = Number(matchedSession.locationLat);
-    const lng1 = Number(matchedSession.locationLng ?? "0");
-    const lat2 = parsed.data.latitude;
-    const lng2 = parsed.data.longitude;
-    const dLat = (lat2 - lat1) * (Math.PI / 180);
-    const dLng = (lng2 - lng1) * (Math.PI / 180);
-    const a =
-      Math.sin(dLat / 2) ** 2 +
-      Math.cos(lat1 * (Math.PI / 180)) *
-        Math.cos(lat2 * (Math.PI / 180)) *
-        Math.sin(dLng / 2) ** 2;
-    const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    distanceM = Math.round(6371e3 * c);
-    if (distanceM > matchedSession.radiusM) {
-      res.status(403).json({
-        error: {
-          code: "GEOFENCE_OUTSIDE",
-          message: `You are ${distanceM}m from ${matchedSession.venue} (allowed radius: ${matchedSession.radiusM}m). Move inside the classroom geofence to check in.`,
-        },
-      });
-      return;
-    }
+  const manualGeoCheck = evaluateGeofenceProximity({
+    sessionLat: matchedSession.locationLat,
+    sessionLng: matchedSession.locationLng,
+    locationSkipped: matchedSession.locationSkipped,
+    radiusM: matchedSession.radiusM,
+    venue: matchedSession.venue,
+    latitude: parsed.data.latitude,
+    longitude: parsed.data.longitude,
+    accuracyM: parsed.data.accuracy_m,
+    mockLocation: false,
+    requireCoordinates: true,
+  });
+  if (!manualGeoCheck.ok) {
+    res.status(manualGeoCheck.statusCode).json({
+      error: {
+        code: manualGeoCheck.code,
+        message: manualGeoCheck.message,
+      },
+    });
+    return;
   }
+  const distanceM = manualGeoCheck.distanceM;
 
   if (
     matchedSession.lateAfterMinutes != null &&

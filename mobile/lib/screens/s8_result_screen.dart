@@ -60,6 +60,8 @@ class _S8ResultScreenState extends State<S8ResultScreen>
         widget.result.isLate || widget.result.reasons.contains('LATE');
     final needsReview = widget.result.needsReview;
     final faceMatched = widget.result.reasons.contains('FACE_MATCH_PASSED');
+    final faceAppearanceShift =
+        widget.result.reasons.contains('FACE_APPEARANCE_SHIFT');
     final faceMismatch = widget.result.reasons.contains('FACE_MATCH_MISMATCH');
     final faceUnavailable =
         widget.result.reasons.contains('FACE_MATCH_UNAVAILABLE');
@@ -90,9 +92,11 @@ class _S8ResultScreenState extends State<S8ResultScreen>
                             ? 'The head-turn sequence was not verified. The heuristic is uncalibrated; lecturer review is required.'
                             : 'A head-turn signal may have been observed, but the sequence heuristic and anti-spoof model are not validated. Lecturer review is still required.';
     final faceMatchSummary = faceMatched
-        ? 'Face similarity exceeded the provisional threshold. Server-side liveness is unverified, so lecturer review is required.'
-        : faceMismatch
-            ? 'Face similarity fell below the provisional threshold. Lecturer review is required.'
+        ? 'Face similarity exceeded the verification threshold. Submitted for lecturer confirmation.'
+        : faceAppearanceShift
+            ? 'Appearance change detected (such as lighting or grooming). Your live selfie is with your lecturer for quick side-by-side confirmation—you can also request a portrait update in Profile.'
+            : faceMismatch
+                ? 'Face similarity fell below the verification threshold. Lecturer review is required.'
             : faceUnavailable
                 ? 'Face matching could not run for this check-in. Lecturer review is required.'
                 : faceEvidenceInvalid
@@ -241,7 +245,7 @@ class _S8ResultScreenState extends State<S8ResultScreen>
                             icon: Icons.face_rounded,
                             title: 'Face template match',
                             subtitle: faceMatchSummary,
-                            ok: faceMatched,
+                            ok: faceMatched || faceAppearanceShift,
                           ),
                           const Padding(
                             padding: EdgeInsets.symmetric(vertical: 12),

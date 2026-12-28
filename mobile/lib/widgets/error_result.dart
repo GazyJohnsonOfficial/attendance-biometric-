@@ -339,6 +339,8 @@ Future<void> showAppErrorDialog(
   String actionLabel = 'Got it',
   bool barrierDismissible = true,
   VoidCallback? onAction,
+  String? secondaryLabel,
+  VoidCallback? onSecondary,
 }) {
   return showAppPopup(
     context,
@@ -348,6 +350,8 @@ Future<void> showAppErrorDialog(
     type: AppPopupType.error,
     barrierDismissible: barrierDismissible,
     onAction: onAction,
+    secondaryLabel: secondaryLabel,
+    onSecondary: onSecondary,
   );
 }
 

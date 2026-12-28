@@ -872,11 +872,15 @@ class ApiService {
     return data;
   }
 
-  /// S6 & S7: Start Check-In (Validate Code, Receive Nonce + Liveness Prompt)
+  /// S6 & S7: Start Check-In (Validate Code, Pre-Check Geofence, Receive Nonce + Liveness Prompt)
   Future<CheckinChallenge> startCheckin({
     String? code,
     String? qrPayload,
     String? deviceId,
+    double? latitude,
+    double? longitude,
+    double? accuracyM,
+    bool mockLocation = false,
   }) async {
     if ((code == null) == (qrPayload == null)) {
       throw ArgumentError(
@@ -892,6 +896,10 @@ class ApiService {
               if (code != null) 'code': code,
               if (qrPayload != null) 'qrPayload': qrPayload,
               if (deviceId != null) 'deviceId': deviceId,
+              if (latitude != null) 'latitude': latitude,
+              if (longitude != null) 'longitude': longitude,
+              if (accuracyM != null) 'accuracy_m': accuracyM,
+              if (mockLocation) 'mock_location': mockLocation,
             }),
           )
           .timeout(const Duration(seconds: 20));

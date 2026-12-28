@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:geolocator/geolocator.dart';
 import '../models/student_models.dart';
 import '../services/api_service.dart';
 import '../theme/app_design.dart';
@@ -264,6 +265,34 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
     );
   }
 
+  Future<Position?> _tryPrefetchPosition() async {
+    try {
+      final enabled = await Geolocator.isLocationServiceEnabled();
+      if (!enabled) {
+        throw Exception(
+          'Turn on location services before starting check-in.',
+        );
+      }
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        throw Exception(
+          'Allow location access so we can confirm you are inside the classroom geofence.',
+        );
+      }
+      return await Geolocator.getCurrentPosition(
+        desiredAccuracy: LocationAccuracy.high,
+        timeLimit: const Duration(seconds: 6),
+      );
+    } on TimeoutException {
+      // Allow moving to camera where a fuller 10s GPS lock will be retried.
+      return null;
+    }
+  }
+
   void _proceedToLiveness() async {
     final code = _codeController.text.trim();
     final qrPayload = _qrPayload;
@@ -279,10 +308,15 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
     });
 
     try {
+      final prePos = await _tryPrefetchPosition();
       final challenge = await widget.api.startCheckin(
         code: code.isEmpty ? null : code,
         qrPayload: qrPayload,
         deviceId: widget.api.currentUser?.boundDeviceId,
+        latitude: prePos?.latitude,
+        longitude: prePos?.longitude,
+        accuracyM: prePos?.accuracy,
+        mockLocation: prePos?.isMocked ?? false,
       );
       if (!mounted) return;
       Navigator.push(

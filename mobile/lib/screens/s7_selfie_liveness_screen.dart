@@ -67,8 +67,8 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
 
   void _startCountdown() {
     _secondsLeft = widget.challenge.expiresInSeconds > 0
-        ? math.min(widget.challenge.expiresInSeconds, 90)
-        : 60;
+        ? math.min(widget.challenge.expiresInSeconds, 180)
+        : 180;
     _timer = Timer.periodic(const Duration(seconds: 1), (t) {
       if (!mounted) return;
       if (_secondsLeft > 1) {
@@ -319,15 +319,25 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
       setState(() => _isSubmitting = false);
       showAppErrorDialog(
         context,
-        title: 'Connection Lost — Check-In Blocked',
+        title: 'Connection Lost — Ready to Retry',
         message:
-            '${e.message} Attendance is restricted when offline so nothing was sent or saved. Reconnect and scan again.',
-        actionLabel: 'Return to check-in',
-        onAction: () => Navigator.of(context).pop(),
+            '${e.message} Attendance was not sent while offline. Your captured verification frames are still ready—reconnect and tap Retry Submit.',
+        actionLabel: 'Retry Submit',
+        onAction: _submitCapturedFrames,
+        secondaryLabel: 'Return to Check-In',
+        onSecondary: () => Navigator.of(context).pop(),
       );
     } on ApiActionException catch (e) {
       if (!mounted) return;
       setState(() => _isSubmitting = false);
+      final isFaceRetry = e.code == 'FACE_MISMATCH' ||
+          e.code == 'FACE_CAPTURE_INVALID' ||
+          e.code == 'LIVENESS_MOVEMENT_REQUIRED' ||
+          e.code == 'SPOOF_DETECTED';
+      if (isFaceRetry) {
+        _capturedFrames.clear();
+        _captureMessage = _captureInstruction;
+      }
       final title = switch (e.code) {
         'FACE_MISMATCH' => 'Face Verification Failed',
         'FACE_CAPTURE_INVALID' ||
@@ -348,8 +358,12 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
         message: e.message,
         actionLabel: e.retryable ? 'Try Again' : 'Return to Class',
         onAction: e.retryable
-            ? _captureAndSubmit
+            ? (isFaceRetry ? () {} : _submitCapturedFrames)
             : () => Navigator.of(context).pop(),
+        secondaryLabel:
+            e.code == 'FACE_MISMATCH' ? 'Request Portrait Update' : null,
+        onSecondary:
+            e.code == 'FACE_MISMATCH' ? _requestPortraitRecapture : null,
       );
     } catch (e) {
       if (!mounted) return;
@@ -360,6 +374,28 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
         message: e.toString().replaceAll('Exception: ', ''),
         actionLabel: 'Try Again',
         onAction: _captureAndSubmit,
+      );
+    }
+  }
+
+  Future<void> _requestPortraitRecapture() async {
+    try {
+      final res = await widget.api.requestPhotoRecapture();
+      if (!mounted) return;
+      showAppToast(
+        context,
+        type: AppPopupType.success,
+        title: 'Portrait Update Requested',
+        message: (res['message'] as String?) ??
+            'Your portrait re-capture request has been sent for review.',
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showAppToast(
+        context,
+        type: AppPopupType.error,
+        title: 'Request Could Not Send',
+        message: e.toString().replaceAll('Exception: ', ''),
       );
     }
   }
