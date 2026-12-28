@@ -31,6 +31,7 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       overflow: hidden;
     }
+
     #rollcall-preloader {
       position: fixed;
       inset: 0;
@@ -41,146 +42,256 @@
       background: #F4F6FB;
       transition: opacity 280ms cubic-bezier(0.22, 1, 0.36, 1), visibility 280ms ease;
     }
+
     @media (min-width: 601px) {
       #rollcall-preloader {
         background: #0F172A;
         padding: 16px;
+        box-sizing: border-box;
       }
       .rc-shell {
         width: 402px;
-        height: min(860px, calc(100vh - 32px));
+        height: min(860px, max(640px, calc(100vh - 32px)));
         border-radius: 42px;
         border: 6px solid #334155;
         box-shadow: 0 18px 36px rgba(0, 0, 0, 0.5);
+        box-sizing: border-box;
+      }
+      .rc-status {
+        display: flex;
+      }
+      .rc-content {
+        padding-top: 46px;
       }
     }
+
     @media (max-width: 600px) {
       .rc-shell {
         width: 100%;
         height: 100%;
+        box-sizing: border-box;
+      }
+      .rc-status {
+        display: none;
+      }
+      .rc-content {
+        padding-top: 20px;
       }
     }
+
     .rc-shell {
       position: relative;
       background: #F4F6FB;
       overflow: hidden;
-      padding: 48px 22px 24px;
-      box-sizing: border-box;
+      display: flex;
+      flex-direction: column;
     }
+
+    .rc-status {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 32px;
+      padding: 0 20px;
+      align-items: center;
+      justify-content: space-between;
+      pointer-events: none;
+      z-index: 2;
+    }
+    .rc-time {
+      font-size: 12px;
+      font-weight: 600;
+      color: #111827;
+    }
+    .rc-island {
+      width: 68px;
+      height: 16px;
+      background: #000000;
+      border-radius: 12px;
+    }
+    .rc-signals {
+      display: flex;
+      gap: 4px;
+      align-items: center;
+    }
+    .rc-sig-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 4px;
+      background: #111827;
+    }
+
+    .rc-content {
+      flex: 1;
+      padding: 20px 22px 104px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
     .rc-skel {
-      border-radius: 16px;
-      background: linear-gradient(100deg, #E9EEF7 20%, #F7FAFF 50%, #E9EEF7 80%);
+      border-radius: 12px;
+      background: linear-gradient(100deg, #E7EDF7 20%, #F7FAFF 50%, #E7EDF7 80%);
       background-size: 220% 100%;
-      animation: rc-shimmer 1.45s ease-in-out infinite;
+      animation: rc-shimmer 1.4s ease-in-out infinite;
     }
+
     .rc-skel-dark {
-      border-radius: 26px;
-      background: linear-gradient(100deg, #0E1B5C 20%, #1E328A 50%, #0E1B5C 80%);
+      border-radius: 12px;
+      background: linear-gradient(100deg, #15256E 20%, #2841A8 50%, #15256E 80%);
       background-size: 220% 100%;
-      animation: rc-shimmer 1.45s ease-in-out infinite;
+      animation: rc-shimmer 1.4s ease-in-out infinite;
     }
-    .rc-row {
+
+    .rc-header {
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
     }
-    .rc-hero-bar {
-      height: 26px;
-      width: 65%;
-      margin-bottom: 10px;
-    }
-    .rc-sub-bar {
-      height: 14px;
-      width: 52%;
-      margin-bottom: 20px;
-    }
+
     .rc-card {
       background: #FFFFFF;
-      border-radius: 24px;
-      padding: 18px;
+      border-radius: 22px;
+      padding: 16px;
       box-shadow: 0 6px 20px rgba(15, 23, 42, 0.045);
-      margin-top: 18px;
     }
-    .rc-logo-overlay {
-      position: absolute;
-      inset: 0;
+
+    .rc-term {
       display: flex;
       align-items: center;
-      justify-content: center;
-      pointer-events: none;
+      gap: 12px;
+      padding: 12px 14px;
+      margin-bottom: 18px;
+      border-radius: 20px;
     }
-    .rc-logo-pill {
-      background: rgba(255, 255, 255, 0.96);
+
+    .rc-search-row {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .rc-hero-card {
       border-radius: 26px;
-      padding: 18px 24px;
-      box-shadow: 0 12px 30px rgba(8, 17, 64, 0.14);
+      padding: 20px;
+      background: linear-gradient(135deg, #081140 0%, #0E2375 100%);
+      margin-bottom: 20px;
+    }
+
+    .rc-week {
       display: flex;
-      flex-direction: column;
-      align-items: center;
-      animation: rc-pulse 1.5s ease-in-out infinite;
+      justify-content: space-between;
+      margin: 12px 0 16px;
     }
-    .rc-logo-pill img {
-      height: 52px;
-      width: auto;
-      display: block;
-    }
-    .rc-bar-track {
-      width: 78px;
-      height: 3.5px;
-      background: #E8EEF8;
-      border-radius: 4px;
-      overflow: hidden;
-      margin-top: 10px;
-      position: relative;
-    }
-    .rc-bar-fill {
+
+    .rc-dock {
       position: absolute;
-      inset: 0 auto 0 0;
-      width: 48%;
-      border-radius: 4px;
-      background: linear-gradient(90deg, #2563EB, #F59E0B);
-      animation: rc-slide 1.35s ease-in-out infinite;
+      left: 12px;
+      right: 12px;
+      bottom: 12px;
+      height: 58px;
+      background: #FFFFFF;
+      border-radius: 28px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.09);
+      padding: 6px 10px;
+      box-sizing: border-box;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
     }
+
+    .rc-dock-active {
+      width: 68px;
+      height: 44px;
+      border-radius: 22px;
+      background: #2563EB;
+      opacity: 0.22;
+    }
+
+    .rc-dock-item {
+      width: 36px;
+      height: 28px;
+      border-radius: 10px;
+    }
+
     @keyframes rc-shimmer {
       0% { background-position: 200% 0; }
       100% { background-position: -200% 0; }
-    }
-    @keyframes rc-pulse {
-      0%, 100% { transform: scale(0.97); }
-      50% { transform: scale(1.03); }
-    }
-    @keyframes rc-slide {
-      0% { transform: translateX(-110%); }
-      100% { transform: translateX(220%); }
     }
   </style>
 </head>
 <body>
   <div id="rollcall-preloader" aria-label="Loading Rollcallgo">
     <div class="rc-shell">
-      <div class="rc-row">
-        <div class="rc-skel" style="width:44px;height:44px;border-radius:22px;"></div>
-        <div style="flex:1;">
-          <div class="rc-skel" style="width:76px;height:10px;margin-bottom:6px;"></div>
-          <div class="rc-skel" style="width:128px;height:16px;"></div>
-        </div>
-        <div class="rc-skel" style="width:44px;height:44px;border-radius:22px;"></div>
+      <div class="rc-status">
+        <span class="rc-time">9:41</span>
+        <span class="rc-island"></span>
+        <span class="rc-signals">
+          <span class="rc-sig-dot"></span>
+          <span class="rc-sig-dot"></span>
+          <span class="rc-sig-dot" style="width:14px;"></span>
+        </span>
       </div>
-      <div class="rc-skel" style="height:52px;border-radius:20px;margin-bottom:18px;"></div>
-      <div class="rc-skel rc-hero-bar"></div>
-      <div class="rc-skel rc-sub-bar"></div>
-      <div class="rc-skel-dark" style="height:160px;"></div>
-      <div class="rc-card">
-        <div class="rc-skel" style="width:92px;height:20px;margin-bottom:12px;"></div>
-        <div class="rc-skel" style="width:78%;height:15px;margin-bottom:8px;"></div>
-        <div class="rc-skel" style="width:54%;height:12px;"></div>
-      </div>
-      <div class="rc-logo-overlay">
-        <div class="rc-logo-pill">
-          <img src="icons/rollcallgo-logo.png" alt="ROLLCALLGO" />
-          <div class="rc-bar-track"><div class="rc-bar-fill"></div></div>
+
+      <div class="rc-content">
+        <div class="rc-header">
+          <div class="rc-skel" style="width:44px;height:44px;border-radius:22px;"></div>
+          <div style="flex:1;">
+            <div class="rc-skel" style="width:74px;height:10px;margin-bottom:6px;border-radius:5px;"></div>
+            <div class="rc-skel" style="width:120px;height:16px;border-radius:8px;"></div>
+          </div>
+          <div class="rc-skel" style="width:44px;height:44px;border-radius:22px;"></div>
         </div>
+
+        <div class="rc-card rc-term">
+          <div class="rc-skel" style="width:34px;height:34px;border-radius:11px;"></div>
+          <div style="flex:1;">
+            <div class="rc-skel" style="width:136px;height:13px;margin-bottom:5px;border-radius:6px;"></div>
+            <div class="rc-skel" style="width:94px;height:10px;border-radius:5px;"></div>
+          </div>
+        </div>
+
+        <div class="rc-skel" style="width:210px;height:26px;margin-bottom:8px;border-radius:9px;"></div>
+        <div class="rc-skel" style="width:158px;height:26px;margin-bottom:10px;border-radius:9px;"></div>
+        <div class="rc-skel" style="width:225px;height:13px;margin-bottom:18px;border-radius:6px;"></div>
+
+        <div class="rc-search-row">
+          <div class="rc-skel" style="flex:1;height:48px;border-radius:24px;"></div>
+          <div class="rc-skel" style="width:48px;height:48px;border-radius:18px;"></div>
+        </div>
+
+        <div class="rc-hero-card">
+          <div class="rc-skel-dark" style="width:118px;height:16px;margin-bottom:14px;"></div>
+          <div class="rc-skel-dark" style="width:205px;height:20px;margin-bottom:8px;"></div>
+          <div class="rc-skel-dark" style="width:162px;height:12px;margin-bottom:16px;"></div>
+          <div class="rc-skel-dark" style="width:132px;height:34px;border-radius:18px;"></div>
+        </div>
+
+        <div class="rc-week">
+          <div class="rc-skel" style="width:38px;height:52px;border-radius:19px;"></div>
+          <div class="rc-skel" style="width:38px;height:52px;border-radius:19px;"></div>
+          <div class="rc-skel" style="width:38px;height:52px;border-radius:19px;"></div>
+          <div class="rc-skel" style="width:38px;height:52px;border-radius:19px;"></div>
+          <div class="rc-skel" style="width:38px;height:52px;border-radius:19px;"></div>
+          <div class="rc-skel" style="width:38px;height:52px;border-radius:19px;"></div>
+          <div class="rc-skel" style="width:38px;height:52px;border-radius:19px;"></div>
+        </div>
+
+        <div class="rc-card">
+          <div class="rc-skel" style="width:82px;height:20px;margin-bottom:12px;border-radius:10px;"></div>
+          <div class="rc-skel" style="width:76%;height:15px;margin-bottom:8px;border-radius:7px;"></div>
+          <div class="rc-skel" style="width:52%;height:11px;border-radius:6px;"></div>
+        </div>
+      </div>
+
+      <div class="rc-dock">
+        <div class="rc-dock-active"></div>
+        <div class="rc-skel rc-dock-item"></div>
+        <div class="rc-skel rc-dock-item"></div>
+        <div class="rc-skel rc-dock-item"></div>
+        <div class="rc-skel rc-dock-item"></div>
       </div>
     </div>
   </div>

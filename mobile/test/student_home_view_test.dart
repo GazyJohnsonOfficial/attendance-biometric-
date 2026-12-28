@@ -490,7 +490,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('loading pages show layout skeleton and logo preloader instead of spinner', (
+  testWidgets('loading pages show pure layout skeleton without spinner or logo overlay', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(430, 932);
@@ -523,7 +523,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
 
     expect(find.byType(RollcallPageLoader), findsOneWidget);
-    expect(find.byType(Image), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(tester.takeException(), isNull);
 

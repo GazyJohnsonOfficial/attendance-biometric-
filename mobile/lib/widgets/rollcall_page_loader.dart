@@ -9,18 +9,16 @@ enum RollcallSkeletonType {
   generic,
 }
 
-/// Page-aware layout skeleton + centered ROLLCALLGO logo preloader.
-/// Displays a calm preview of the page structure while data loads,
-/// replacing bare spinning indicators with a branded reveal.
+/// Pure page-aware shimmering skeleton screen shown while page data loads,
+/// giving an immediate wireframe preview of the layout without spinners or
+/// floating logo overlays.
 class RollcallPageLoader extends StatefulWidget {
   final RollcallSkeletonType type;
-  final bool showLogoOverlay;
   final EdgeInsetsGeometry? padding;
 
   const RollcallPageLoader({
     super.key,
     required this.type,
-    this.showLogoOverlay = true,
     this.padding,
   });
 
@@ -37,7 +35,7 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
     super.initState();
     _controller = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 1450),
+      duration: const Duration(milliseconds: 1400),
     )..repeat();
   }
 
@@ -52,88 +50,12 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, _) {
-        final t = _controller.value;
-        final shimmerAlignX = -1.6 + (t * 3.2);
-        final pulse = 0.96 + (0.04 * (0.5 - (t - 0.5).abs()) * 2);
-
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            SingleChildScrollView(
-              physics: const NeverScrollableScrollPhysics(),
-              padding: widget.padding ??
-                  const EdgeInsets.fromLTRB(20, 10, 20, 110),
-              child: _buildSkeletonLayout(shimmerAlignX),
-            ),
-            if (widget.showLogoOverlay)
-              IgnorePointer(
-                child: Align(
-                  alignment: const Alignment(0, -0.08),
-                  child: Transform.scale(
-                    scale: pulse,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 22,
-                        vertical: 16,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.95),
-                        borderRadius: BorderRadius.circular(26),
-                        boxShadow: const [
-                          BoxShadow(
-                            color: Color(0x14081140),
-                            blurRadius: 28,
-                            offset: Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Image.asset(
-                            'assets/images/rollcallgo_logo.png',
-                            height: 52,
-                            fit: BoxFit.contain,
-                          ),
-                          const SizedBox(height: 10),
-                          SizedBox(
-                            width: 76,
-                            height: 3.5,
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  const ColoredBox(color: Color(0xFFE8EEF8)),
-                                  FractionallySizedBox(
-                                    alignment: Alignment(
-                                      -1.2 + (t * 2.4),
-                                      0,
-                                    ),
-                                    widthFactor: 0.48,
-                                    child: Container(
-                                      decoration: BoxDecoration(
-                                        borderRadius: BorderRadius.circular(4),
-                                        gradient: const LinearGradient(
-                                          colors: [
-                                            kAppRoyalBlue,
-                                            kAppRollcallOrange,
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+        final alignX = -1.7 + (_controller.value * 3.4);
+        return SingleChildScrollView(
+          physics: const NeverScrollableScrollPhysics(),
+          padding: widget.padding ??
+              const EdgeInsets.fromLTRB(20, 10, 20, 110),
+          child: _buildSkeletonLayout(alignX),
         );
       },
     );
@@ -142,14 +64,14 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
   Widget _shimmerBox({
     double? width,
     required double height,
-    double radius = 14,
+    double radius = 12,
     required double alignX,
     bool dark = false,
   }) {
     final baseColor =
-        dark ? const Color(0xFF0E1B5C) : const Color(0xFFE9EEF7);
+        dark ? const Color(0xFF15256E) : const Color(0xFFE7EDF7);
     final highlightColor =
-        dark ? const Color(0xFF1E328A) : const Color(0xFFF6F9FF);
+        dark ? const Color(0xFF2841A8) : const Color(0xFFF6F9FF);
 
     return Container(
       width: width,
@@ -166,7 +88,6 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
   }
 
   Widget _skeletonCard({
-    required double alignX,
     required Widget child,
     EdgeInsetsGeometry padding = const EdgeInsets.all(18),
     double radius = 24,
@@ -188,6 +109,7 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            // Header row (avatar + greeting + notification bell)
             Row(
               children: [
                 _shimmerBox(width: 44, height: 44, radius: 22, alignX: alignX),
@@ -196,10 +118,10 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _shimmerBox(
-                        width: 78, height: 10, radius: 6, alignX: alignX),
+                        width: 72, height: 10, radius: 5, alignX: alignX),
                     const SizedBox(height: 6),
                     _shimmerBox(
-                        width: 124, height: 16, radius: 8, alignX: alignX),
+                        width: 118, height: 16, radius: 8, alignX: alignX),
                   ],
                 ),
                 const Spacer(),
@@ -207,14 +129,42 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
               ],
             ),
             const SizedBox(height: 16),
-            _shimmerBox(height: 56, radius: 20, alignX: alignX),
+
+            // Academic term card
+            _skeletonCard(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              radius: 20,
+              child: Row(
+                children: [
+                  _shimmerBox(
+                      width: 34, height: 34, radius: 11, alignX: alignX),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _shimmerBox(
+                            width: 138, height: 13, radius: 6, alignX: alignX),
+                        const SizedBox(height: 5),
+                        _shimmerBox(
+                            width: 96, height: 10, radius: 5, alignX: alignX),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 18),
-            _shimmerBox(width: 220, height: 28, radius: 10, alignX: alignX),
+
+            // Headline + subhead
+            _shimmerBox(width: 215, height: 28, radius: 10, alignX: alignX),
             const SizedBox(height: 8),
-            _shimmerBox(width: 160, height: 28, radius: 10, alignX: alignX),
+            _shimmerBox(width: 165, height: 28, radius: 10, alignX: alignX),
             const SizedBox(height: 10),
-            _shimmerBox(width: 240, height: 14, radius: 7, alignX: alignX),
+            _shimmerBox(width: 230, height: 13, radius: 6, alignX: alignX),
             const SizedBox(height: 18),
+
+            // Search + filter button
             Row(
               children: [
                 Expanded(
@@ -225,8 +175,66 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
               ],
             ),
             const SizedBox(height: 18),
-            _shimmerBox(height: 164, radius: 26, alignX: alignX, dark: true),
-            const SizedBox(height: 20),
+
+            // Deep navy feature attendance banner skeleton
+            Container(
+              padding: const EdgeInsets.all(20),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(26),
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [kAppDeepNavy, Color(0xFF0E2375)],
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _shimmerBox(
+                    width: 120,
+                    height: 18,
+                    radius: 9,
+                    alignX: alignX,
+                    dark: true,
+                  ),
+                  const SizedBox(height: 14),
+                  _shimmerBox(
+                    width: 210,
+                    height: 20,
+                    radius: 9,
+                    alignX: alignX,
+                    dark: true,
+                  ),
+                  const SizedBox(height: 8),
+                  _shimmerBox(
+                    width: 168,
+                    height: 12,
+                    radius: 6,
+                    alignX: alignX,
+                    dark: true,
+                  ),
+                  const SizedBox(height: 16),
+                  _shimmerBox(
+                    width: 136,
+                    height: 36,
+                    radius: 18,
+                    alignX: alignX,
+                    dark: true,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 22),
+
+            // Schedule strip
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _shimmerBox(width: 128, height: 18, radius: 8, alignX: alignX),
+                _shimmerBox(width: 78, height: 14, radius: 7, alignX: alignX),
+              ],
+            ),
+            const SizedBox(height: 14),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: List.generate(
@@ -239,17 +247,28 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
                 ),
               ),
             ),
-            const SizedBox(height: 18),
+            const SizedBox(height: 16),
+
+            // Upcoming lecture card skeleton
             _skeletonCard(
-              alignX: alignX,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _shimmerBox(width: 90, height: 22, radius: 11, alignX: alignX),
+                  Row(
+                    children: [
+                      _shimmerBox(
+                          width: 66, height: 22, radius: 10, alignX: alignX),
+                      const SizedBox(width: 8),
+                      _shimmerBox(
+                          width: 78, height: 22, radius: 10, alignX: alignX),
+                    ],
+                  ),
                   const SizedBox(height: 12),
-                  _shimmerBox(width: 210, height: 16, radius: 8, alignX: alignX),
+                  _shimmerBox(
+                      width: 200, height: 16, radius: 8, alignX: alignX),
                   const SizedBox(height: 8),
-                  _shimmerBox(width: 150, height: 12, radius: 6, alignX: alignX),
+                  _shimmerBox(
+                      width: 145, height: 12, radius: 6, alignX: alignX),
                 ],
               ),
             ),
@@ -261,7 +280,6 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _skeletonCard(
-              alignX: alignX,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -315,7 +333,6 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
               (_) => Padding(
                 padding: const EdgeInsets.only(bottom: 14),
                 child: _skeletonCard(
-                  alignX: alignX,
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
@@ -336,10 +353,16 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
                       ),
                       const SizedBox(height: 12),
                       _shimmerBox(
-                          width: 190, height: 17, radius: 8, alignX: alignX),
+                          width: 195, height: 17, radius: 8, alignX: alignX),
                       const SizedBox(height: 8),
                       _shimmerBox(
-                          width: 140, height: 12, radius: 6, alignX: alignX),
+                          width: 145, height: 12, radius: 6, alignX: alignX),
+                      const SizedBox(height: 14),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: _shimmerBox(
+                            width: 102, height: 28, radius: 14, alignX: alignX),
+                      ),
                     ],
                   ),
                 ),
@@ -353,26 +376,49 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _skeletonCard(
-              alignX: alignX,
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _shimmerBox(
-                      width: 82, height: 82, radius: 41, alignX: alignX),
-                  const SizedBox(width: 18),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _shimmerBox(
-                            width: 150, height: 18, radius: 8, alignX: alignX),
-                        const SizedBox(height: 8),
-                        _shimmerBox(
-                            width: 110, height: 12, radius: 6, alignX: alignX),
-                        const SizedBox(height: 10),
-                        _shimmerBox(
-                            width: 180, height: 10, radius: 5, alignX: alignX),
-                      ],
-                    ),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      _shimmerBox(
+                          width: 140, height: 24, radius: 12, alignX: alignX),
+                      _shimmerBox(
+                          width: 74, height: 24, radius: 12, alignX: alignX),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Row(
+                    children: [
+                      _shimmerBox(
+                          width: 82, height: 82, radius: 41, alignX: alignX),
+                      const SizedBox(width: 18),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _shimmerBox(
+                                width: 150,
+                                height: 18,
+                                radius: 8,
+                                alignX: alignX),
+                            const SizedBox(height: 8),
+                            _shimmerBox(
+                                width: 112,
+                                height: 12,
+                                radius: 6,
+                                alignX: alignX),
+                            const SizedBox(height: 10),
+                            _shimmerBox(
+                                width: 180,
+                                height: 10,
+                                radius: 5,
+                                alignX: alignX),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -384,25 +430,65 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
                 (i) => Expanded(
                   child: Padding(
                     padding: EdgeInsets.only(right: i < 3 ? 8 : 0),
-                    child: _shimmerBox(height: 62, radius: 18, alignX: alignX),
+                    child: _skeletonCard(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 12),
+                      radius: 18,
+                      child: Column(
+                        children: [
+                          _shimmerBox(
+                              width: 28,
+                              height: 16,
+                              radius: 6,
+                              alignX: alignX),
+                          const SizedBox(height: 6),
+                          _shimmerBox(
+                              width: 44,
+                              height: 10,
+                              radius: 5,
+                              alignX: alignX),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
             const SizedBox(height: 14),
-            _shimmerBox(height: 66, radius: 22, alignX: alignX),
+            _skeletonCard(
+              padding: const EdgeInsets.all(16),
+              radius: 22,
+              child: Row(
+                children: [
+                  _shimmerBox(
+                      width: 38, height: 38, radius: 12, alignX: alignX),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        _shimmerBox(
+                            width: 130, height: 15, radius: 7, alignX: alignX),
+                        const SizedBox(height: 6),
+                        _shimmerBox(
+                            width: 160, height: 10, radius: 5, alignX: alignX),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
             const SizedBox(height: 16),
             _skeletonCard(
-              alignX: alignX,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   _shimmerBox(
-                      width: 110, height: 22, radius: 10, alignX: alignX),
+                      width: 112, height: 22, radius: 10, alignX: alignX),
                   const SizedBox(height: 12),
                   _shimmerBox(
-                      width: 200, height: 16, radius: 8, alignX: alignX),
-                  const SizedBox(height: 8),
+                      width: 195, height: 16, radius: 8, alignX: alignX),
+                  const SizedBox(height: 10),
                   _shimmerBox(height: 8, radius: 4, alignX: alignX),
                 ],
               ),
@@ -415,17 +501,19 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             _skeletonCard(
-              alignX: alignX,
               child: Column(
                 children: [
                   _shimmerBox(
                       width: 82, height: 82, radius: 41, alignX: alignX),
                   const SizedBox(height: 14),
                   _shimmerBox(
-                      width: 160, height: 20, radius: 9, alignX: alignX),
+                      width: 156, height: 20, radius: 9, alignX: alignX),
                   const SizedBox(height: 8),
                   _shimmerBox(
-                      width: 200, height: 13, radius: 6, alignX: alignX),
+                      width: 196, height: 13, radius: 6, alignX: alignX),
+                  const SizedBox(height: 12),
+                  _shimmerBox(
+                      width: 132, height: 26, radius: 13, alignX: alignX),
                   const SizedBox(height: 18),
                   Row(
                     children: [
@@ -445,12 +533,11 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
             ),
             const SizedBox(height: 16),
             _skeletonCard(
-              alignX: alignX,
               child: Column(
                 children: List.generate(
-                  3,
+                  4,
                   (i) => Padding(
-                    padding: EdgeInsets.only(bottom: i < 2 ? 14 : 0),
+                    padding: EdgeInsets.only(bottom: i < 3 ? 16 : 0),
                     child: Row(
                       children: [
                         _shimmerBox(
@@ -461,15 +548,15 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               _shimmerBox(
-                                  width: 140,
-                                  height: 14,
-                                  radius: 7,
+                                  width: 108,
+                                  height: 11,
+                                  radius: 5,
                                   alignX: alignX),
                               const SizedBox(height: 6),
                               _shimmerBox(
-                                  width: 90,
-                                  height: 11,
-                                  radius: 5,
+                                  width: 175,
+                                  height: 14,
+                                  radius: 7,
                                   alignX: alignX),
                             ],
                           ),
@@ -487,19 +574,39 @@ class _RollcallPageLoaderState extends State<RollcallPageLoader>
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _shimmerBox(height: 128, radius: 24, alignX: alignX),
+            _skeletonCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _shimmerBox(
+                      width: 140, height: 18, radius: 8, alignX: alignX),
+                  const SizedBox(height: 10),
+                  _shimmerBox(height: 12, radius: 6, alignX: alignX),
+                  const SizedBox(height: 8),
+                  _shimmerBox(
+                      width: 180, height: 12, radius: 6, alignX: alignX),
+                ],
+              ),
+            ),
             const SizedBox(height: 14),
-            _shimmerBox(height: 92, radius: 22, alignX: alignX),
-            const SizedBox(height: 14),
-            _shimmerBox(height: 92, radius: 22, alignX: alignX),
+            _skeletonCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _shimmerBox(
+                      width: 160, height: 16, radius: 8, alignX: alignX),
+                  const SizedBox(height: 10),
+                  _shimmerBox(height: 44, radius: 14, alignX: alignX),
+                ],
+              ),
+            ),
           ],
         );
     }
   }
 }
 
-/// Compact inline shimmer row with the ROLLCALLGO icon badge for form controls
-/// like department dropdown loading.
+/// Compact inline shimmer bar for form controls like department loading.
 class RollcallInlineSkeletonBar extends StatefulWidget {
   final String label;
   const RollcallInlineSkeletonBar({
@@ -538,7 +645,8 @@ class _RollcallInlineSkeletonBarState extends State<RollcallInlineSkeletonBar>
       builder: (context, _) {
         final alignX = -1.5 + (_controller.value * 3.0);
         return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+          constraints: const BoxConstraints(minHeight: 55),
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(28),
             gradient: LinearGradient(
@@ -550,14 +658,13 @@ class _RollcallInlineSkeletonBarState extends State<RollcallInlineSkeletonBar>
                 Color(0xFFF1F5FA),
               ],
             ),
-            boxShadow: kCardShadow,
           ),
           child: Row(
             children: [
-              Image.asset(
-                'assets/images/rollcallgo_logo.png',
-                height: 22,
-                fit: BoxFit.contain,
+              const Icon(
+                Icons.account_balance_outlined,
+                color: kAppTextMuted,
+                size: 19,
               ),
               const SizedBox(width: 12),
               Expanded(
@@ -578,8 +685,7 @@ class _RollcallInlineSkeletonBarState extends State<RollcallInlineSkeletonBar>
   }
 }
 
-/// Branded camera-preparation card replacing bare white spinners while the
-/// front camera initializes on enrollment or liveness check-in.
+/// Clean translucent viewfinder placeholder while the camera initializes.
 class RollcallCameraPlaceholder extends StatefulWidget {
   final String label;
   const RollcallCameraPlaceholder({
@@ -617,31 +723,24 @@ class _RollcallCameraPlaceholderState extends State<RollcallCameraPlaceholder>
       child: AnimatedBuilder(
         animation: _controller,
         builder: (context, child) {
-          final scale = 0.96 + (0.04 * _controller.value);
-          return Transform.scale(scale: scale, child: child);
+          final opacity = 0.65 + (0.35 * _controller.value);
+          return Opacity(opacity: opacity, child: child);
         },
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
+          padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 16),
           decoration: BoxDecoration(
             color: Colors.white.withValues(alpha: 0.12),
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(22),
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(18),
-                ),
-                child: Image.asset(
-                  'assets/images/rollcallgo_logo.png',
-                  height: 40,
-                  fit: BoxFit.contain,
-                ),
+              const Icon(
+                Icons.camera_alt_outlined,
+                color: Colors.white,
+                size: 30,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
               Text(
                 widget.label,
                 style: const TextStyle(
