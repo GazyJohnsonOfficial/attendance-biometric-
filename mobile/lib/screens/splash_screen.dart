@@ -1,13 +1,6 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
-import 'package:provider/provider.dart';
-import '../models/student_models.dart';
-import '../services/api_service.dart';
-import 'department_setup_screen.dart';
 import 'onboarding_screen.dart';
-import 'phone_setup_screen.dart';
-import 's3_face_capture_screen.dart';
-import 's4_my_classes_screen.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -24,11 +17,9 @@ class _SplashScreenState extends State<SplashScreen>
   late final Animation<double> _logoSlideInX;
   late final Animation<double> _logoSlideOutX;
   late final Animation<double> _logoOpacity;
-  late final Animation<double> _exitToWhite;
 
   bool _navigated = false;
   bool _precached = false;
-  bool _sessionCheckStarted = false;
 
   @override
   void initState() {
@@ -69,22 +60,14 @@ class _SplashScreenState extends State<SplashScreen>
       ),
     );
     _logoOpacity = TweenSequence<double>([
-      TweenSequenceItem(tween: ConstantTween<double>(1.0), weight: 72),
+      TweenSequenceItem(tween: ConstantTween<double>(1.0), weight: 74),
       TweenSequenceItem(
         tween: Tween<double>(begin: 1.0, end: 0.0)
             .chain(CurveTween(curve: Curves.easeOut)),
         weight: 22,
       ),
-      TweenSequenceItem(tween: ConstantTween<double>(0.0), weight: 6),
+      TweenSequenceItem(tween: ConstantTween<double>(0.0), weight: 4),
     ]).animate(_launchController);
-
-    // Seamless fade to solid white before instant route swap (zero route-fade glitch)
-    _exitToWhite = Tween<double>(begin: 0.0, end: 1.0).animate(
-      CurvedAnimation(
-        parent: _launchController,
-        curve: const Interval(0.76, 0.95, curve: Curves.easeInOut),
-      ),
-    );
 
     _launchController.addStatusListener((status) {
       if (status == AnimationStatus.completed) {
@@ -107,48 +90,6 @@ class _SplashScreenState extends State<SplashScreen>
       precacheImage(const AssetImage('assets/images/onboard_user_2.png'), context);
       precacheImage(const AssetImage('assets/images/onboard_user_3.png'), context);
     }
-    if (!_sessionCheckStarted) {
-      _sessionCheckStarted = true;
-      _tryRestoreSession();
-    }
-  }
-
-  Future<void> _tryRestoreSession() async {
-    try {
-      final api = Provider.of<ApiService>(context, listen: false);
-      final user = await api.restoreSession();
-      if (!mounted || _navigated || user == null) return;
-      _navigateToAuthenticatedHome(api, user);
-    } catch (_) {
-      // Fall back to standard splash -> onboarding flow if no stored session.
-    }
-  }
-
-  void _navigateToAuthenticatedHome(ApiService api, StudentUser user) {
-    if (!mounted || _navigated) return;
-    _navigated = true;
-    final Widget destination;
-    if (!user.departmentActive) {
-      destination = DepartmentSetupScreen(api: api, user: user);
-    } else if (user.phone?.trim().isNotEmpty != true) {
-      destination = PhoneSetupScreen(api: api, user: user);
-    } else if (!user.faceEnrolled && user.biometricConsentActive) {
-      destination = S3FaceCaptureScreen(api: api, user: user);
-    } else {
-      destination = S4MyClassesScreen(
-        api: api,
-        studentIndex: user.indexNumber,
-        user: user,
-      );
-    }
-    Navigator.of(context).pushReplacement(
-      PageRouteBuilder(
-        transitionDuration: const Duration(milliseconds: 220),
-        pageBuilder: (_, __, ___) => destination,
-        transitionsBuilder: (_, anim, __, child) =>
-            FadeTransition(opacity: anim, child: child),
-      ),
-    );
   }
 
   void _goToOnboarding() {
@@ -156,9 +97,13 @@ class _SplashScreenState extends State<SplashScreen>
     _navigated = true;
     Navigator.of(context).pushReplacement(
       PageRouteBuilder(
-        transitionDuration: Duration.zero,
+        transitionDuration: const Duration(milliseconds: 300),
         reverseTransitionDuration: Duration.zero,
         pageBuilder: (_, __, ___) => const OnboardingScreen(),
+        transitionsBuilder: (_, animation, __, child) => FadeTransition(
+          opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
+          child: child,
+        ),
       ),
     );
   }
@@ -184,6 +129,7 @@ class _SplashScreenState extends State<SplashScreen>
               fit: BoxFit.cover,
               width: w,
               height: h,
+              gaplessPlayback: true,
               filterQuality: FilterQuality.medium,
             ),
           );
@@ -192,6 +138,7 @@ class _SplashScreenState extends State<SplashScreen>
             child: Image.asset(
               'assets/images/rollcallgo_logo.png',
               fit: BoxFit.contain,
+              gaplessPlayback: true,
               opacity: _logoOpacity,
               filterQuality: FilterQuality.medium,
             ),
@@ -204,10 +151,19 @@ class _SplashScreenState extends State<SplashScreen>
               final bgOffsetX = _bgSlideX.value * w;
               final logoOffsetX = (_logoSlideInX.value + _logoSlideOutX.value) * w;
               final logoBreathScale = 1.0 + math.sin(t * math.pi) * 0.025;
-              final exitAlpha = _exitToWhite.value.clamp(0.0, 1.0);
 
-              return ColoredBox(
-                color: const Color(0xFF081140),
+              return DecoratedBox(
+                decoration: const BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      Color(0xFF2563EB),
+                      Color(0xFF1D4ED8),
+                      Color(0xFF0A1D6B),
+                    ],
+                  ),
+                ),
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
@@ -233,14 +189,6 @@ class _SplashScreenState extends State<SplashScreen>
                         ),
                       ),
                     ),
-
-                    // 3. Seamless fade to Deep Navy matching OnboardingScreen
-                    if (exitAlpha > 0)
-                      IgnorePointer(
-                        child: ColoredBox(
-                          color: const Color(0xFF081140).withValues(alpha: exitAlpha),
-                        ),
-                      ),
                   ],
                 ),
               );

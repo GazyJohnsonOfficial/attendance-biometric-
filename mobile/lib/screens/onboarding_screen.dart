@@ -170,6 +170,7 @@ class _OnboardingScreenState extends State<OnboardingScreen>
                     fit: BoxFit.cover,
                     width: double.infinity,
                     height: double.infinity,
+                    gaplessPlayback: true,
                     filterQuality: FilterQuality.medium,
                   ),
                 );

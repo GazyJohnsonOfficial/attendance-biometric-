@@ -84,7 +84,7 @@ class ApiService {
     } catch (_) {}
   }
 
-  Future<StudentUser?> restoreSession() async {
+  Future<({String? token, String? rawUser})> _readStoredSessionStrings() async {
     String? token;
     String? rawUser;
     if (kIsWeb) {
@@ -104,6 +104,33 @@ class ApiService {
         } catch (_) {}
       }
     }
+    return (token: token, rawUser: rawUser);
+  }
+
+  /// Fast local-only session hydration for instant startup without blocking
+  /// on network requests or showing the launch splash over an active session.
+  Future<StudentUser?> peekStoredSession() async {
+    final stored = await _readStoredSessionStrings();
+    if (stored.token == null || stored.rawUser == null) {
+      return null;
+    }
+    try {
+      final decodedUser = jsonDecode(stored.rawUser!);
+      if (decodedUser is! Map<String, dynamic>) {
+        return null;
+      }
+      setToken(stored.token);
+      currentUser = StudentUser.fromJson(decodedUser);
+      return currentUser;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<StudentUser?> restoreSession() async {
+    final stored = await _readStoredSessionStrings();
+    final token = stored.token;
+    final rawUser = stored.rawUser;
     if (token == null || rawUser == null) {
       await _clearPersistedSession();
       return null;

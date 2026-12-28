@@ -10,6 +10,7 @@ import 's5_photo_request_screen.dart';
 import 's6_join_session_screen.dart';
 import 'class_details_screen.dart';
 import 'notifications_screen.dart';
+import 's1_login_screen.dart';
 import 's9_history_screen.dart';
 import 's11_profile_screen.dart';
 import 'student_courses_screen.dart';
@@ -56,6 +57,7 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadData();
+    unawaited(widget.api.restoreSession());
     _pushSubscription = widget.api.foregroundPushMessages.listen((message) {
       _loadData(showLoading: false);
       if (!mounted) return;
@@ -130,6 +132,13 @@ class _S4MyClassesScreenState extends State<S4MyClassesScreen>
         _absentCount = records.where((r) => r.status == 'absent').length;
         if (showLoading) _isLoading = false;
       });
+    } on ApiAuthenticationException {
+      if (!mounted) return;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => S1LoginScreen(api: widget.api),
+        ),
+      );
     } catch (e) {
       if (!mounted) return;
       final message = e.toString().replaceAll('Exception: ', '');

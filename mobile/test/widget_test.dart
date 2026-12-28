@@ -3,11 +3,15 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import 'package:student_attendance_mobile/main.dart';
+import 'package:student_attendance_mobile/models/student_models.dart';
 import 'package:student_attendance_mobile/screens/onboarding_screen.dart';
 import 'package:student_attendance_mobile/screens/s1_login_screen.dart';
 import 'package:student_attendance_mobile/screens/s2_register_screen.dart';
+import 'package:student_attendance_mobile/screens/s4_my_classes_screen.dart';
+import 'package:student_attendance_mobile/screens/splash_screen.dart';
 import 'package:student_attendance_mobile/services/api_service.dart';
 import 'package:student_attendance_mobile/services/offline_queue_service.dart';
+import 'package:student_attendance_mobile/widgets/rollcall_page_loader.dart';
 
 void main() {
   testWidgets('Splash screen launches ROLLCALLGO assets and transitions to Onboarding',
@@ -59,5 +63,42 @@ void main() {
     expect(find.textContaining('Facebook'), findsNothing);
     expect(find.textContaining('GitHub'), findsNothing);
     expect(find.byIcon(Icons.apple), findsNothing);
+  });
+
+  testWidgets('Authenticated boot goes straight to home skeleton without blue splash screen',
+      (WidgetTester tester) async {
+    final apiService = ApiService();
+    final queueService = OfflineQueueService(apiService);
+    final signedInUser = StudentUser(
+      id: 'stu-ama',
+      indexNumber: '5231001',
+      fullName: 'Ama Boateng',
+      email: 'ama.boateng@university.edu',
+      department: 'Computer Science',
+      departmentActive: true,
+      phone: '+233241234567',
+      faceEnrolled: true,
+      biometricConsentActive: true,
+      boundDeviceId: 'device-1',
+    );
+    apiService.currentUser = signedInUser;
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          Provider<ApiService>.value(value: apiService),
+          ChangeNotifierProvider<OfflineQueueService>.value(value: queueService),
+        ],
+        child: StudentAttendanceApp(initialUser: signedInUser),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 120));
+
+    expect(find.byType(SplashScreen), findsNothing);
+    expect(find.byType(S4MyClassesScreen), findsOneWidget);
+    expect(find.byType(RollcallPageLoader), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
   });
 }

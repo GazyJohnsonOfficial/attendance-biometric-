@@ -3,15 +3,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'models/student_models.dart';
 import 'services/api_service.dart';
 import 'services/offline_queue_service.dart';
+import 'screens/department_setup_screen.dart';
+import 'screens/phone_setup_screen.dart';
 import 'screens/s1_login_screen.dart';
+import 'screens/s3_face_capture_screen.dart';
+import 'screens/s4_my_classes_screen.dart';
 import 'screens/splash_screen.dart';
 import 'screens/onboarding_screen.dart';
 import 'services/app_preferences.dart';
 import 'widgets/app_page_route.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(
@@ -21,9 +26,13 @@ void main() {
       statusBarIconBrightness: Brightness.dark,
     ),
   );
-  unawaited(AppPreferences.load());
+  await AppPreferences.load();
   final apiService = ApiService();
   final queueService = OfflineQueueService(apiService);
+  StudentUser? initialUser;
+  try {
+    initialUser = await apiService.peekStoredSession();
+  } catch (_) {}
 
   runApp(
     MultiProvider(
@@ -31,13 +40,36 @@ void main() {
         Provider<ApiService>.value(value: apiService),
         ChangeNotifierProvider<OfflineQueueService>.value(value: queueService),
       ],
-      child: const StudentAttendanceApp(),
+      child: StudentAttendanceApp(initialUser: initialUser),
     ),
   );
 }
 
 class StudentAttendanceApp extends StatelessWidget {
-  const StudentAttendanceApp({super.key});
+  final StudentUser? initialUser;
+
+  const StudentAttendanceApp({super.key, this.initialUser});
+
+  Widget _resolveHome(ApiService api) {
+    final user = initialUser;
+    if (user == null) {
+      return const SplashScreen();
+    }
+    if (!user.departmentActive) {
+      return DepartmentSetupScreen(api: api, user: user);
+    }
+    if (user.phone?.trim().isNotEmpty != true) {
+      return PhoneSetupScreen(api: api, user: user);
+    }
+    if (!user.faceEnrolled && user.biometricConsentActive) {
+      return S3FaceCaptureScreen(api: api, user: user);
+    }
+    return S4MyClassesScreen(
+      api: api,
+      studentIndex: user.indexNumber,
+      user: user,
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -91,7 +123,7 @@ class StudentAttendanceApp extends StatelessWidget {
           },
         ),
       ),
-      home: const SplashScreen(),
+      home: _resolveHome(api),
       routes: {
         '/onboarding': (context) => const OnboardingScreen(),
         '/login': (context) => S1LoginScreen(api: api),
