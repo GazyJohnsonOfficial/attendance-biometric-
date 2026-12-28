@@ -32,6 +32,8 @@ artifacts/api-server/models/*
 artifacts/api-server/data/
 artifacts/api-server/artifacts/
 artifacts/api-server/data/system-logs.json
+.pydeps/
+.venv/
 **/__pycache__/
 *.py[cod]
 

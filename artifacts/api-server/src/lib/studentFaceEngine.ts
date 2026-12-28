@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import path from "node:path";
 
@@ -129,6 +129,148 @@ function resolveEnginePath(): string {
   return enginePath;
 }
 
+function resolveModelDir(enginePath: string): string {
+  const configured = process.env.STUDENT_BIOMETRIC_MODEL_DIR?.trim();
+  return configured
+    ? path.resolve(configured)
+    : path.resolve(path.dirname(enginePath), "..", "..", "models");
+}
+
+let cachedPythonExecutable: string | null = null;
+
+function resolvePythonExecutable(): string {
+  const configured = process.env.STUDENT_BIOMETRIC_PYTHON?.trim();
+  if (configured) return configured;
+  if (cachedPythonExecutable) return cachedPythonExecutable;
+
+  const localVenvs = [
+    path.resolve(process.cwd(), ".venv", "bin", "python3"),
+    path.resolve(process.cwd(), ".venv", "Scripts", "python.exe"),
+  ];
+  for (const venvPy of localVenvs) {
+    if (existsSync(venvPy)) {
+      cachedPythonExecutable = venvPy;
+      return venvPy;
+    }
+  }
+
+  const candidates =
+    process.platform === "win32" ? ["python", "python3"] : ["python3", "python"];
+  for (const candidate of candidates) {
+    const check = spawnSync(candidate, ["--version"], { stdio: "ignore" });
+    if (check.status === 0) {
+      cachedPythonExecutable = candidate;
+      return candidate;
+    }
+  }
+  return candidates[0];
+}
+
+function buildPythonEnv(): NodeJS.ProcessEnv {
+  const pydepsCandidates = [
+    path.resolve(process.cwd(), ".pydeps"),
+    path.resolve(process.cwd(), "artifacts", "api-server", ".pydeps"),
+  ].filter((dir) => existsSync(dir));
+
+  if (pydepsCandidates.length === 0) {
+    return process.env;
+  }
+  const combinedPythonPath = [
+    ...pydepsCandidates,
+    process.env.PYTHONPATH,
+  ]
+    .filter(Boolean)
+    .join(path.delimiter);
+  return {
+    ...process.env,
+    PYTHONPATH: combinedPythonPath,
+  };
+}
+
+export async function probeStudentBiometricEngine(): Promise<{
+  ready: boolean;
+  python: string;
+  modelsPresent: boolean;
+  cv2Version?: string;
+  error?: string;
+}> {
+  const python = resolvePythonExecutable();
+  let enginePath: string;
+  try {
+    enginePath = resolveEnginePath();
+  } catch (err) {
+    return {
+      ready: false,
+      python,
+      modelsPresent: false,
+      error: err instanceof Error ? err.message : String(err),
+    };
+  }
+  const modelDir = resolveModelDir(enginePath);
+  const modelsPresent = [
+    "face_detection_yunet_2023mar.onnx",
+    "face_recognition_sface_2021dec.onnx",
+    "anti-spoof-mn3.onnx",
+  ].every((f) => existsSync(path.resolve(modelDir, f)));
+
+  return new Promise((resolve) => {
+    const child = spawn(
+      python,
+      [
+        "-c",
+        "import cv2, numpy; assert hasattr(cv2, 'FaceDetectorYN') and hasattr(cv2, 'FaceRecognizerSF'); print(cv2.__version__)",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"], env: buildPythonEnv(), windowsHide: true },
+    );
+    let out = "";
+    let err = "";
+    const timer = setTimeout(() => {
+      child.kill();
+      resolve({
+        ready: false,
+        python,
+        modelsPresent,
+        error: "Biometric Python probe timed out.",
+      });
+    }, 5000);
+    child.stdout.on("data", (d) => {
+      out += d.toString("utf8");
+    });
+    child.stderr.on("data", (d) => {
+      err += d.toString("utf8");
+    });
+    child.on("error", (e) => {
+      clearTimeout(timer);
+      resolve({
+        ready: false,
+        python,
+        modelsPresent,
+        error: e.message,
+      });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (code === 0 && modelsPresent) {
+        resolve({
+          ready: true,
+          python,
+          modelsPresent,
+          cv2Version: out.trim(),
+        });
+      } else {
+        resolve({
+          ready: false,
+          python,
+          modelsPresent,
+          error: !modelsPresent
+            ? `Missing ONNX models in ${modelDir}`
+            : err.trim() || `Python exited with code ${code}`,
+        });
+      }
+    });
+  });
+}
+
 export function runStudentFaceEngine(
   request: FaceEngineRequest,
 ): Promise<FaceEngineResult> {
@@ -139,10 +281,11 @@ export function runStudentFaceEngine(
     return Promise.reject(error);
   }
 
-  const python = process.env.STUDENT_BIOMETRIC_PYTHON?.trim() || "python";
+  const python = resolvePythonExecutable();
   return new Promise((resolve, reject) => {
     const child = spawn(python, [enginePath], {
       stdio: ["pipe", "pipe", "pipe"],
+      env: buildPythonEnv(),
       windowsHide: true,
     });
     const stdout: Buffer[] = [];

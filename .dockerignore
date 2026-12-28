@@ -1,6 +1,8 @@
 node_modules
 .git
 .env.local
+.pydeps
+.venv
 dist
 mobile/*
 !mobile/distribution

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node --env-file-if-exists=.env.local --import tsx server.ts",
     "build": "vite build",
+    "build:render": "pnpm build && node scripts/setup_biometrics_py.mjs",
     "start": "node --import tsx server.ts",
     "db:push": "pnpm --filter @workspace/db push",
     "lint": "tsc --noEmit -p tsconfig.base.json"
