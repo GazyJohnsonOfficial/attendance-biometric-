@@ -297,9 +297,24 @@ class _S6JoinSessionScreenState extends State<S6JoinSessionScreen> {
           ),
         ),
       );
+    } on ApiNetworkException catch (e) {
+      if (!mounted) return;
+      setState(() => _errorMessage = e.message);
+      showAppErrorDialog(
+        context,
+        title: 'Internet Connection Required',
+        message:
+            '${e.message} Attendance check-in cannot proceed while offline.',
+      );
     } catch (e) {
-      setState(
-          () => _errorMessage = e.toString().replaceAll('Exception: ', ''));
+      if (!mounted) return;
+      final clean = e.toString().replaceAll('Exception: ', '');
+      setState(() => _errorMessage = clean);
+      showAppErrorDialog(
+        context,
+        title: 'Cannot Start Check-In',
+        message: clean,
+      );
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }

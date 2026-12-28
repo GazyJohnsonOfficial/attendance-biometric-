@@ -438,6 +438,16 @@ router.post(
     const lngNum = !locationSkipped && loc?.lng != null ? loc.lng : null;
     const accuracyM =
       !locationSkipped && loc?.accuracyM != null ? loc.accuracyM : null;
+    if (
+      memoryStore.adminSettings.strictGeofence &&
+      (locationSkipped || latNum === null || lngNum === null)
+    ) {
+      res.status(400).json({
+        error:
+          "Institutional policy requires a pinned classroom GPS location and active geofence radius for every session.",
+      });
+      return;
+    }
     const warnings: string[] = [];
     if (!locationSkipped && accuracyM !== null && accuracyM > 200) {
       warnings.push("LOW_ACCURACY");
@@ -883,18 +893,29 @@ router.post(
     const flags: string[] = [];
     let distanceM: number | null = null;
     if (
-      parsed.data.lat != null &&
-      parsed.data.lng != null &&
       session.locationLat != null &&
       session.locationLng != null &&
       !session.locationSkipped
     ) {
-      const venueLat = Number(session.locationLat);
-      const venueLng = Number(session.locationLng);
-      if (!Number.isNaN(venueLat) && !Number.isNaN(venueLng)) {
-        distanceM = calculateDistanceM(parsed.data.lat, parsed.data.lng, venueLat, venueLng);
-        if (distanceM > session.radiusM) {
-          flags.push("GEO_OUTSIDE");
+      if (parsed.data.lat == null || parsed.data.lng == null) {
+        if (memoryStore.adminSettings.strictGeofence) {
+          res.status(400).json({
+            error:
+              "Location permission is required to verify you are inside the classroom geofence.",
+          });
+          return;
+        }
+      } else {
+        const venueLat = Number(session.locationLat);
+        const venueLng = Number(session.locationLng);
+        if (!Number.isNaN(venueLat) && !Number.isNaN(venueLng)) {
+          distanceM = calculateDistanceM(parsed.data.lat, parsed.data.lng, venueLat, venueLng);
+          if (distanceM > session.radiusM) {
+            res.status(403).json({
+              error: `You are ${distanceM}m from ${session.venue} (allowed radius: ${session.radiusM}m). Move inside the classroom geofence to check in.`,
+            });
+            return;
+          }
         }
       }
     }

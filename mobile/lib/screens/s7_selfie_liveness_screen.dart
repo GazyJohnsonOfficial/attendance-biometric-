@@ -190,8 +190,8 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
     }
 
     return Geolocator.getCurrentPosition(
-      desiredAccuracy: LocationAccuracy.high,
-      timeLimit: const Duration(seconds: 4),
+      desiredAccuracy: LocationAccuracy.best,
+      timeLimit: const Duration(seconds: 10),
     );
   }
 
@@ -270,10 +270,14 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSubmitting = false);
+      final rawMsg = e.toString().replaceAll('Exception: ', '');
+      final friendly = rawMsg.contains('TimeoutException')
+          ? 'Could not get a GPS fix in time. Step near a window or enable high-accuracy location and try again.'
+          : rawMsg;
       showAppErrorDialog(
         context,
-        title: 'Location is required',
-        message: e.toString().replaceAll('Exception: ', ''),
+        title: 'Location & Geofence Required',
+        message: friendly,
         actionLabel: 'Try Again',
         onAction: _captureAndSubmit,
       );
@@ -310,23 +314,49 @@ class _S7SelfieLivenessScreenState extends State<S7SelfieLivenessScreen>
           ),
         ),
       );
-    } on ApiNetworkException {
+    } on ApiNetworkException catch (e) {
       if (!mounted) return;
       setState(() => _isSubmitting = false);
       showAppErrorDialog(
         context,
-        title: 'Check-in was not confirmed',
+        title: 'Connection Lost — Check-In Blocked',
         message:
-            'The connection was lost before the server confirmed attendance. Nothing has been queued or marked present. Return to check-in and try again when you are online.',
+            '${e.message} Attendance is restricted when offline so nothing was sent or saved. Reconnect and scan again.',
         actionLabel: 'Return to check-in',
         onAction: () => Navigator.of(context).pop(),
+      );
+    } on ApiActionException catch (e) {
+      if (!mounted) return;
+      setState(() => _isSubmitting = false);
+      final title = switch (e.code) {
+        'FACE_MISMATCH' => 'Face Verification Failed',
+        'FACE_CAPTURE_INVALID' ||
+        'LIVENESS_MOVEMENT_REQUIRED' =>
+          'Adjust Face Scan',
+        'SPOOF_DETECTED' => 'Live Face Required',
+        'FACE_NOT_ENROLLED' => 'Face Enrollment Required',
+        'GEOFENCE_OUTSIDE' => 'Outside Classroom Geofence',
+        'MOCK_LOCATION_REJECTED' => 'Mock Location Blocked',
+        'LOCATION_REQUIRED' => 'Location Permission Required',
+        'SESSION_CLOSED' || 'SEMESTER_CLOSED' => 'Attendance Closed',
+        'CHALLENGE_EXPIRED' => 'Challenge Expired',
+        _ => 'Check-In Blocked',
+      };
+      showAppErrorDialog(
+        context,
+        title: title,
+        message: e.message,
+        actionLabel: e.retryable ? 'Try Again' : 'Return to Class',
+        onAction: e.retryable
+            ? _captureAndSubmit
+            : () => Navigator.of(context).pop(),
       );
     } catch (e) {
       if (!mounted) return;
       setState(() => _isSubmitting = false);
       showAppErrorDialog(
         context,
-        title: 'Check-in could not be submitted',
+        title: 'Check-In Could Not Complete',
         message: e.toString().replaceAll('Exception: ', ''),
         actionLabel: 'Try Again',
         onAction: _captureAndSubmit,

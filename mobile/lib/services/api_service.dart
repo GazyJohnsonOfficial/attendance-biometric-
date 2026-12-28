@@ -387,13 +387,24 @@ class ApiService {
   Future<Map<String, dynamic>> registerFacePortrait({
     required String photoBase64,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/v1/me/face/register'),
-      headers: _headers,
-      body: jsonEncode({
-        'photo_base64': photoBase64,
-      }),
-    );
+    late final http.Response res;
+    try {
+      res = await http
+          .post(
+            Uri.parse('$baseUrl/v1/me/face/register'),
+            headers: _headers,
+            body: jsonEncode({
+              'photo_base64': photoBase64,
+            }),
+          )
+          .timeout(const Duration(seconds: 30));
+    } on http.ClientException catch (e) {
+      throw ApiNetworkException(
+          'Could not reach the attendance service: ${e.message}');
+    } on TimeoutException {
+      throw const ApiNetworkException(
+          'Face enrollment timed out. Check your internet connection and try again.');
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not register face portrait.');
@@ -705,10 +716,24 @@ class ApiService {
 
   /// S4: Get Enrolled Classes + Pending Photo Request Count
   Future<Map<String, dynamic>> getMyClassesSummary() async {
-    final res = await http.get(
-      Uri.parse('$baseUrl/v1/me/classes'),
-      headers: _headers,
-    );
+    late final http.Response res;
+    try {
+      res = await http
+          .get(
+            Uri.parse('$baseUrl/v1/me/classes'),
+            headers: _headers,
+          )
+          .timeout(const Duration(seconds: 20));
+    } on http.ClientException catch (e) {
+      throw ApiNetworkException(
+          'Could not reach the campus server: ${e.message}');
+    } on TimeoutException {
+      throw const ApiNetworkException(
+          'The campus server did not respond in time.');
+    }
+    if (res.statusCode == 401) {
+      throw const ApiAuthenticationException();
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not load classes.');
@@ -732,10 +757,24 @@ class ApiService {
   }
 
   Future<List<Map<String, dynamic>>> getInstitutionalAnnouncements() async {
-    final res = await http.get(
-      Uri.parse('$baseUrl/v1/me/announcements'),
-      headers: _headers,
-    );
+    late final http.Response res;
+    try {
+      res = await http
+          .get(
+            Uri.parse('$baseUrl/v1/me/announcements'),
+            headers: _headers,
+          )
+          .timeout(const Duration(seconds: 20));
+    } on http.ClientException catch (e) {
+      throw ApiNetworkException(
+          'Could not reach the campus server: ${e.message}');
+    } on TimeoutException {
+      throw const ApiNetworkException(
+          'Announcements took too long to load.');
+    }
+    if (res.statusCode == 401) {
+      throw const ApiAuthenticationException();
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not load announcements.');
@@ -843,20 +882,40 @@ class ApiService {
       throw ArgumentError(
           'Provide either a session code or a student-app QR payload.');
     }
-    final res = await http.post(
-      Uri.parse('$baseUrl/v1/checkin/start'),
-      headers: _headers,
-      body: jsonEncode({
-        if (code != null) 'code': code,
-        if (qrPayload != null) 'qrPayload': qrPayload,
-        if (deviceId != null) 'deviceId': deviceId,
-      }),
-    );
+    late final http.Response res;
+    try {
+      res = await http
+          .post(
+            Uri.parse('$baseUrl/v1/checkin/start'),
+            headers: _headers,
+            body: jsonEncode({
+              if (code != null) 'code': code,
+              if (qrPayload != null) 'qrPayload': qrPayload,
+              if (deviceId != null) 'deviceId': deviceId,
+            }),
+          )
+          .timeout(const Duration(seconds: 20));
+    } on http.ClientException catch (e) {
+      throw ApiNetworkException(
+          'Could not reach the attendance service: ${e.message}');
+    } on TimeoutException {
+      throw const ApiNetworkException(
+          'The attendance service did not respond in time.');
+    }
+    if (res.statusCode == 401) {
+      throw const ApiAuthenticationException();
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       final err = data['error'];
-      throw Exception(
-          err is Map ? (err['message'] ?? 'Check-in failed') : err.toString());
+      if (err is Map) {
+        throw ApiActionException(
+          code: (err['code'] ?? 'CHECKIN_START_FAILED').toString(),
+          message: (err['message'] ?? 'Check-in failed').toString(),
+          retryable: err['retryable'] != false,
+        );
+      }
+      throw Exception(err.toString());
     }
     return CheckinChallenge.fromJson(data);
   }
@@ -902,28 +961,65 @@ class ApiService {
       throw const ApiNetworkException(
           'The attendance service did not respond in time.');
     }
+    if (res.statusCode == 401) {
+      throw const ApiAuthenticationException();
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       final err = data['error'];
-      throw Exception(err is Map
-          ? (err['message'] ?? 'Submission rejected')
-          : err.toString());
+      if (err is Map) {
+        throw ApiActionException(
+          code: (err['code'] ?? 'CHECKIN_REJECTED').toString(),
+          message: (err['message'] ?? 'Submission rejected').toString(),
+          retryable: err['retryable'] != false,
+        );
+      }
+      throw Exception(err.toString());
     }
     return CheckinResult.fromJson(data);
   }
 
   /// S9: Attendance History
   Future<Map<String, dynamic>> getAttendanceHistory() async {
-    final res = await http.get(
-      Uri.parse('$baseUrl/v1/me/attendance'),
-      headers: _headers,
-    );
+    late final http.Response res;
+    try {
+      res = await http
+          .get(
+            Uri.parse('$baseUrl/v1/me/attendance'),
+            headers: _headers,
+          )
+          .timeout(const Duration(seconds: 20));
+    } on http.ClientException catch (e) {
+      throw ApiNetworkException(
+          'Could not reach the campus server: ${e.message}');
+    } on TimeoutException {
+      throw const ApiNetworkException(
+          'Attendance history did not load in time.');
+    }
+    if (res.statusCode == 401) {
+      throw const ApiAuthenticationException();
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not fetch history.');
     }
     return data;
   }
+}
+
+class ApiActionException implements Exception {
+  final String code;
+  final String message;
+  final bool retryable;
+
+  const ApiActionException({
+    required this.code,
+    required this.message,
+    this.retryable = true,
+  });
+
+  @override
+  String toString() => message;
 }
 
 class ApiAuthenticationException implements Exception {

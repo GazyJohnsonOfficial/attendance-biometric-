@@ -3068,6 +3068,10 @@ router.post("/v1/checkin/submit", async (req, res): Promise<void> => {
         markedAt: now,
         flags,
         note: `Flagged by mobile verification: ${flags.join(", ")}`,
+        faceScore:
+          faceMatchCosineSimilarity == null
+            ? null
+            : faceMatchCosineSimilarity.toFixed(4),
         distanceM,
         accuracyM:
           parsed.data.accuracy_m == null
