@@ -41,11 +41,11 @@ class AppReleaseInfo {
 class AppUpdateService {
   static const String currentVersion = String.fromEnvironment(
     'APP_VERSION',
-    defaultValue: '1.1.2',
+    defaultValue: '1.1.3',
   );
   static const int currentBuildNumber = int.fromEnvironment(
     'APP_BUILD_NUMBER',
-    defaultValue: 3,
+    defaultValue: 4,
   );
 
   static Future<AppReleaseInfo?> checkForAvailableUpdate(ApiService api) async {

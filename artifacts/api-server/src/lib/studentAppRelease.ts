@@ -19,14 +19,14 @@ const RELEASE_SETTINGS_ID = "student_app_release";
 function getCodeDefaultRelease(): StudentAppReleaseInfo {
   const envBuild = Number.parseInt(process.env.STUDENT_APP_BUILD ?? "", 10);
   return {
-    version: process.env.STUDENT_APP_VERSION?.trim() || "1.1.2",
-    buildNumber: Number.isFinite(envBuild) && envBuild >= 1 ? envBuild : 3,
+    version: process.env.STUDENT_APP_VERSION?.trim() || "1.1.3",
+    buildNumber: Number.isFinite(envBuild) && envBuild >= 1 ? envBuild : 4,
     downloadUrl:
       process.env.STUDENT_APP_DOWNLOAD_URL?.trim() ||
       "https://rollcallgo-landing.vercel.app/downloads/rollcallgo-student.apk",
     releaseNotes:
       process.env.STUDENT_APP_RELEASE_NOTES?.trim() ||
-      "In-app real-time updates, saved biometric unlock, and updated RollcallGo launcher icon.",
+      "Faster department loading with automatic retry and cross-account duplicate-face enrollment protection.",
     mandatory: false,
     updatedAt: new Date().toISOString(),
   };

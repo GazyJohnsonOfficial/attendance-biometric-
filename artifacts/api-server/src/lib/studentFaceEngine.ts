@@ -369,3 +369,47 @@ export function runStudentFaceEngine(
     child.stdin.end(JSON.stringify(request));
   });
 }
+
+export function computeEmbeddingCosineSimilarity(
+  a: number[],
+  b: number[],
+): number {
+  if (a.length !== b.length || a.length === 0) return -1;
+  let dot = 0;
+  let normA = 0;
+  let normB = 0;
+  for (let i = 0; i < a.length; i++) {
+    const av = a[i];
+    const bv = b[i];
+    if (!Number.isFinite(av) || !Number.isFinite(bv)) return -1;
+    dot += av * bv;
+    normA += av * av;
+    normB += bv * bv;
+  }
+  const denom = Math.sqrt(normA) * Math.sqrt(normB);
+  return denom > 0 ? dot / denom : -1;
+}
+
+export function findDuplicateFaceMatch(params: {
+  candidateEmbedding: number[];
+  excludeStudentId: string;
+  existingTemplates: Array<{ studentId: string; embedding: number[] }>;
+  threshold?: number;
+}): { studentId: string; similarity: number } | null {
+  const threshold = params.threshold ?? 0.5;
+  let bestMatch: { studentId: string; similarity: number } | null = null;
+  for (const existing of params.existingTemplates) {
+    if (existing.studentId === params.excludeStudentId) continue;
+    const similarity = computeEmbeddingCosineSimilarity(
+      params.candidateEmbedding,
+      existing.embedding,
+    );
+    if (
+      similarity >= threshold &&
+      (!bestMatch || similarity > bestMatch.similarity)
+    ) {
+      bestMatch = { studentId: existing.studentId, similarity };
+    }
+  }
+  return bestMatch;
+}

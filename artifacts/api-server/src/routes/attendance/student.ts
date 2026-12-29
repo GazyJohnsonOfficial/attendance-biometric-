@@ -58,6 +58,7 @@ import {
 } from "../../lib/studentRosterMatch";
 import {
   BiometricEngineUnavailableError,
+  findDuplicateFaceMatch,
   runStudentFaceEngine,
 } from "../../lib/studentFaceEngine";
 import { resolveStudentCheckinStatus } from "../../lib/studentCheckinStatus";
@@ -168,6 +169,9 @@ const FACE_MATCH_COSINE_THRESHOLD_MIN = Number.parseFloat(
 );
 const FACE_MATCH_COSINE_THRESHOLD_MAX = Number.parseFloat(
   process.env.FACE_MATCH_COSINE_THRESHOLD_MAX ?? "1.0",
+);
+const FACE_DUPLICATE_COSINE_THRESHOLD = Number.parseFloat(
+  process.env.FACE_DUPLICATE_COSINE_THRESHOLD ?? "0.50",
 );
 const GEOFENCE_ACCURACY_ALLOWANCE_M = 30;
 
@@ -1533,6 +1537,67 @@ router.post(
     }
     if (!("embedding" in faceResult)) {
       throw new Error("Face enrollment returned no face embedding.");
+    }
+
+    const otherActiveProfiles = await db
+      .select({
+        studentId: studentBiometricProfilesTable.studentId,
+        encryptedTemplate: studentBiometricProfilesTable.encryptedTemplate,
+        encryptionKeyVersion:
+          studentBiometricProfilesTable.encryptionKeyVersion,
+      })
+      .from(studentBiometricProfilesTable)
+      .where(
+        and(
+          ne(studentBiometricProfilesTable.studentId, currentStudent.id),
+          eq(studentBiometricProfilesTable.status, "active"),
+        ),
+      );
+    const decryptedCandidates: Array<{
+      studentId: string;
+      embedding: number[];
+    }> = [];
+    for (const row of otherActiveProfiles) {
+      if (!row.encryptedTemplate || !row.encryptionKeyVersion) continue;
+      try {
+        decryptedCandidates.push({
+          studentId: row.studentId,
+          embedding: readFaceTemplate(
+            row.encryptedTemplate,
+            row.encryptionKeyVersion,
+            row.studentId,
+          ),
+        });
+      } catch {
+        // Ignore legacy/undecryptable templates when scanning active enrollments.
+      }
+    }
+    const duplicateMatch = findDuplicateFaceMatch({
+      candidateEmbedding: faceResult.embedding,
+      excludeStudentId: currentStudent.id,
+      existingTemplates: decryptedCandidates,
+      threshold: FACE_DUPLICATE_COSINE_THRESHOLD,
+    });
+    if (duplicateMatch) {
+      logSecurityAuditEvent({
+        eventType: "suspicious_pattern",
+        studentId: currentStudent.id,
+        indexNumber: currentStudent.indexNumber,
+        timestamp: new Date(),
+        details: {
+          reason: "duplicate_face_registration_blocked",
+          conflictingStudentId: duplicateMatch.studentId,
+          cosineSimilarity: duplicateMatch.similarity,
+          threshold: FACE_DUPLICATE_COSINE_THRESHOLD,
+          ip: req.ip,
+        },
+      });
+      res.status(409).json({
+        code: "DUPLICATE_FACE_DETECTED",
+        error:
+          "This face is already enrolled under another student account. Each student may register only one account.",
+      });
+      return;
     }
 
     let encryptedPortrait;

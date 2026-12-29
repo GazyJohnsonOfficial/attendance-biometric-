@@ -40,6 +40,8 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
 
   int _resendCooldown = 0;
   Timer? _resendTimer;
+  bool _showSlowDepartmentHint = false;
+  Timer? _departmentSlowTimer;
 
   late final AnimationController _animController;
   late final Animation<double> _fadeIn;
@@ -67,6 +69,7 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
   @override
   void dispose() {
     _resendTimer?.cancel();
+    _departmentSlowTimer?.cancel();
     _animController.dispose();
     _nameController.dispose();
     _indexController.dispose();
@@ -92,12 +95,20 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
   }
 
   Future<void> _loadDepartments() async {
+    _departmentSlowTimer?.cancel();
     setState(() {
       _isLoadingDepartments = true;
       _departmentsError = null;
+      _showSlowDepartmentHint = false;
+    });
+    _departmentSlowTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted && _isLoadingDepartments) {
+        setState(() => _showSlowDepartmentHint = true);
+      }
     });
     try {
       final departments = await widget.api.getStudentDepartments();
+      _departmentSlowTimer?.cancel();
       if (!mounted) return;
       setState(() {
         _departments = departments;
@@ -110,13 +121,16 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
               'No active departments are available. Contact student services.';
         }
         _isLoadingDepartments = false;
+        _showSlowDepartmentHint = false;
       });
     } catch (error) {
+      _departmentSlowTimer?.cancel();
       if (!mounted) return;
       setState(() {
         _departments = [];
         _departmentsError = error.toString().replaceAll('Exception: ', '');
         _isLoadingDepartments = false;
+        _showSlowDepartmentHint = false;
       });
     }
   }
@@ -319,8 +333,27 @@ class _S2RegisterScreenState extends State<S2RegisterScreen>
         ),
         const SizedBox(height: 14),
         if (_isLoadingDepartments)
-          const RollcallInlineSkeletonBar(
-            label: 'Loading university departments...',
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const RollcallInlineSkeletonBar(
+                label: 'Loading university departments...',
+              ),
+              if (_showSlowDepartmentHint) ...[
+                const SizedBox(height: 6),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    onPressed: _loadDepartments,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text(
+                      'Taking a moment — tap to retry',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ],
+            ],
           )
         else if (_departmentsError != null)
           AppErrorState(

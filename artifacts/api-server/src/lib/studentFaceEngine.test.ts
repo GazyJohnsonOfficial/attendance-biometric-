@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   BiometricEngineUnavailableError,
+  computeEmbeddingCosineSimilarity,
+  findDuplicateFaceMatch,
   parseFaceEngineResponse,
 } from "./studentFaceEngine";
 
@@ -80,4 +82,41 @@ test("accepts only known face-engine error codes", () => {
     () => parseFaceEngineResponse({ error: "UNKNOWN_ERROR" }),
     BiometricEngineUnavailableError,
   );
+});
+
+test("detects duplicate faces enrolled under another student account", () => {
+  const base = Array.from({ length: 128 }, (_, i) => (i === 0 ? 1 : 0));
+  const sameFace = Array.from({ length: 128 }, (_, i) =>
+    i === 0 ? 0.99 : i === 1 ? 0.14 : 0,
+  );
+  const differentFace = Array.from({ length: 128 }, (_, i) =>
+    i === 2 ? 1 : 0,
+  );
+
+  assert.ok(computeEmbeddingCosineSimilarity(base, sameFace) > 0.95);
+  assert.equal(
+    findDuplicateFaceMatch({
+      candidateEmbedding: base,
+      excludeStudentId: "student-a",
+      existingTemplates: [
+        { studentId: "student-a", embedding: base },
+        { studentId: "student-c", embedding: differentFace },
+      ],
+      threshold: 0.5,
+    }),
+    null,
+  );
+
+  const dup = findDuplicateFaceMatch({
+    candidateEmbedding: sameFace,
+    excludeStudentId: "student-b",
+    existingTemplates: [
+      { studentId: "student-b", embedding: differentFace },
+      { studentId: "student-a", embedding: base },
+    ],
+    threshold: 0.5,
+  });
+  assert.ok(dup);
+  assert.equal(dup.studentId, "student-a");
+  assert.ok(dup.similarity >= 0.5);
 });

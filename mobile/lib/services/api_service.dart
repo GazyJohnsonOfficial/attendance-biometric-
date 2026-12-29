@@ -318,17 +318,28 @@ class ApiService {
     required String department,
     String? phone,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/v1/auth/student/register/start'),
-      headers: _headers,
-      body: jsonEncode({
-        'fullName': fullName,
-        'indexNumber': indexNumber,
-        'email': email,
-        'department': department,
-        if (phone != null) 'phone': phone,
-      }),
-    );
+    late final http.Response res;
+    try {
+      res = await http
+          .post(
+            Uri.parse('$baseUrl/v1/auth/student/register/start'),
+            headers: _headers,
+            body: jsonEncode({
+              'fullName': fullName,
+              'indexNumber': indexNumber,
+              'email': email,
+              'department': department,
+              if (phone != null) 'phone': phone,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+    } on http.ClientException catch (e) {
+      throw ApiNetworkException(
+          'Could not reach the campus server: ${e.message}');
+    } on TimeoutException {
+      throw const ApiNetworkException(
+          'The campus server took too long to respond. Please try again.');
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not start registration.');
@@ -337,10 +348,28 @@ class ApiService {
   }
 
   Future<List<String>> getStudentDepartments() async {
-    final res = await http.get(
-      Uri.parse('$baseUrl/v1/auth/student/departments'),
-      headers: _headers,
-    );
+    late http.Response res;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      try {
+        res = await http
+            .get(
+              Uri.parse('$baseUrl/v1/auth/student/departments'),
+              headers: _headers,
+            )
+            .timeout(const Duration(seconds: 12));
+        break;
+      } on http.ClientException catch (e) {
+        if (attempt == 1) {
+          throw ApiNetworkException(
+              'Could not reach the campus server: ${e.message}');
+        }
+      } on TimeoutException {
+        if (attempt == 1) {
+          throw const ApiNetworkException(
+              'The campus server is taking longer than expected. Tap Try Again.');
+        }
+      }
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Could not load active departments.');
@@ -362,21 +391,32 @@ class ApiService {
     String? deviceId,
     String? deviceModel,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/v1/auth/student/register/verify'),
-      headers: _headers,
-      body: jsonEncode({
-        'indexNumber': indexNumber,
-        'email': email,
-        'code': code,
-        'password': password,
-        'consentGiven': consentGiven,
-        'deviceId': deviceId ??
-            'student_device_${DateTime.now().microsecondsSinceEpoch}',
-        'deviceModel': deviceModel ??
-            (kIsWeb ? 'Web Browser' : defaultTargetPlatform.name),
-      }),
-    );
+    late final http.Response res;
+    try {
+      res = await http
+          .post(
+            Uri.parse('$baseUrl/v1/auth/student/register/verify'),
+            headers: _headers,
+            body: jsonEncode({
+              'indexNumber': indexNumber,
+              'email': email,
+              'code': code,
+              'password': password,
+              'consentGiven': consentGiven,
+              'deviceId': deviceId ??
+                  'student_device_${DateTime.now().microsecondsSinceEpoch}',
+              'deviceModel': deviceModel ??
+                  (kIsWeb ? 'Web Browser' : defaultTargetPlatform.name),
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+    } on http.ClientException catch (e) {
+      throw ApiNetworkException(
+          'Could not reach the campus server: ${e.message}');
+    } on TimeoutException {
+      throw const ApiNetworkException(
+          'Account verification timed out. Check your connection and try again.');
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Registration verification failed.');
@@ -481,15 +521,26 @@ class ApiService {
     required String password,
     bool rememberMe = true,
   }) async {
-    final res = await http.post(
-      Uri.parse('$baseUrl/v1/auth/student/login'),
-      headers: _headers,
-      body: jsonEncode({
-        'indexOrEmail': indexOrEmail,
-        'password': password,
-        'rememberMe': rememberMe,
-      }),
-    );
+    late final http.Response res;
+    try {
+      res = await http
+          .post(
+            Uri.parse('$baseUrl/v1/auth/student/login'),
+            headers: _headers,
+            body: jsonEncode({
+              'indexOrEmail': indexOrEmail,
+              'password': password,
+              'rememberMe': rememberMe,
+            }),
+          )
+          .timeout(const Duration(seconds: 25));
+    } on http.ClientException catch (e) {
+      throw ApiNetworkException(
+          'Could not reach the campus server: ${e.message}');
+    } on TimeoutException {
+      throw const ApiNetworkException(
+          'Sign-in timed out. Check your internet connection and try again.');
+    }
     final data = jsonDecode(res.body);
     if (res.statusCode >= 400) {
       throw Exception(data['error'] ?? 'Login failed. Check your credentials.');
